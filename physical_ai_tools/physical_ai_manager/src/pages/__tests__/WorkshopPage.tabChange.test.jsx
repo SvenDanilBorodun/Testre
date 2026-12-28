@@ -551,6 +551,74 @@ describe('after a reload or a closed window a saved program is itself again', ()
     expect(blocks()).toEqual(['home', 'open_gripper', 'lift']);
   });
 
+  // The save arrived, its answer did not: the window was closed, or the net went. The database keeps its own order of the keys.
+  const reordered = (x) => {
+    if (Array.isArray(x)) return x.map(reordered);
+    return x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).reverse().map(([k, v]) => [k, reordered(v)])) : x;
+  };
+  const loseTheAnswer = () => cloud.updateWorkflow.mockImplementationOnce((_token, id, body) => {
+    Object.assign(cloud.rows[id], reordered(structuredClone(body)), { updated_at: '2026-12-02T11:00:00+00:00' });
+    return new Promise(() => {});
+  });
+
+  test.each(['A', 'python'])('the answer to its own save was lost: the same content is the same program, no second one and no word (%s)', async (id) => {
+    await opens(id);
+    await toTheSimulator();
+    if (id === 'A') await adds('lift');
+    else act(() => { seen.code.onFilesChange({ 'main.py': 'neu', 'hilfe.py': 'x' }); });
+    act(() => { seen.sim.onChange(table); });
+    await settled();
+    loseTheAnswer();
+    await save();
+    await reloads();
+    expect(status()).toBe('Nicht gespeichert');
+    said.mockClear();
+    await save();
+    expect([words(), cloud.createWorkflow.mock.calls.length, status()]).toEqual([[], 0, 'Gespeichert: gerade eben']);
+    expect(cloud.updateWorkflow.mock.calls.map(([, into]) => into)).toEqual([id, id]);
+  });
+
+  test.each([
+    ['another table', () => { cloud.rows.A.sim_scene = table; }],
+    ['another Ziel', () => { cloud.rows.A.blockly_json['edubotics-destinations'] = ZIEL; }],
+  ])('the same blocks with %s are not the same: both stay', async (_what, elsewhere) => {
+    await opens('A');
+    await adds('lift');
+    await settled();
+    loseTheAnswer();
+    await save();
+    elsewhere();
+    await reloads();
+    await save();
+    expect([words(), cloud.createWorkflow.mock.calls.length, cloud.updateWorkflow.mock.calls.length]).toEqual([[DE.SAVE_ROW_NEWER], 1, 1]);
+  });
+
+  test('other code in the row: both stay', async () => {
+    await opens('python');
+    act(() => { seen.code.onFilesChange({ 'main.py': 'neu', 'hilfe.py': 'x' }); });
+    await settled();
+    loseTheAnswer();
+    await save();
+    const elsewhere = { 'main.py': 'neu', 'hilfe.py': 'y' };
+    cloud.rows.python.code_files = elsewhere;
+    await reloads();
+    await save();
+    expect([words(), cloud.rows.python.code_files, cloud.rows.neu.code_files]).toEqual([[DE.SAVE_ROW_NEWER], elsewhere, { 'main.py': 'neu', 'hilfe.py': 'x' }]);
+  });
+
+  test('a file imported into it: the row is looked at all the same', async () => {
+    await opens('A');
+    await adds('lift');
+    await settled();
+    await reloads();
+    fireEvent.change(screen.getByTestId('import-file'), { target: { files: [new File([JSON.stringify(program('edubotics_home'))], 'f.json')] } });
+    await waitFor(() => expect(said.success).toHaveBeenCalled());
+    await settled(2000);
+    Object.assign(cloud.rows.A, { blockly_json: program('edubotics_close_gripper'), updated_at: '2026-12-03T08:00:00+00:00' });
+    await save();
+    expect([words(), blocksOf(cloud.rows.A.blockly_json), blocksOf(cloud.rows.neu.blockly_json)]).toEqual([[DE.SAVE_ROW_NEWER], ['close_gripper'], ['home']]);
+  });
+
   test('its own save, seconds before the window was closed, is not another PC\'s; the row is looked at once', async () => {
     await opens('A');
     await adds('lift');

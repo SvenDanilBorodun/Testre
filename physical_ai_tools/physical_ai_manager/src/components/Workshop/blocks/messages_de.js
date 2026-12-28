@@ -229,13 +229,14 @@ export const DE = {
   // A draft came back whose program was deleted meanwhile (WorkshopPage).
   DRAFT_ROW_GONE:
     'Dein gespeichertes Programm gibt es nicht mehr. Deine Arbeit ist als neues Programm wieder da – bitte speichern.',
-  // A save whose program is gone or another student's, or was saved at another
-  // PC since this PC's draft (WorkshopPage::runSave): the work gets a row of its own.
+  // A save whose program is gone or another student's, or was saved since this
+  // PC's draft, by whom nobody knows (WorkshopPage::runSave): the work gets a
+  // row of its own.
   SAVE_ROW_GONE:
     'In dieses Programm kannst du nicht speichern: Es wurde gelöscht oder gehört jemand anderem. '
     + 'Deine Arbeit ist jetzt als neues Programm gespeichert.',
   SAVE_ROW_NEWER:
-    'Dieses Programm wurde inzwischen an einem anderen PC gespeichert. Beide Stände bleiben: '
+    'Dieses Programm wurde inzwischen noch einmal gespeichert, vielleicht an einem anderen PC. Beide Stände bleiben: '
     + 'Deine Arbeit ist jetzt als neues Programm gespeichert.',
   AUTOSAVE_RESTORED: 'Letzte Sitzung wiederhergestellt.',
 

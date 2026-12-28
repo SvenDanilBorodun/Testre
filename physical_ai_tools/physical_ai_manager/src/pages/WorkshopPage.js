@@ -74,6 +74,7 @@ import SubmitButton from '../components/Workshop/code/SubmitButton';
 import { CODE_DE } from '../components/Workshop/code/codeMessagesDe';
 import { STARTER_FILES, isCodeLanguage, validateProject } from '../components/Workshop/code/codeProject';
 import { slimSavePayload } from '../utils/blocklyPayload';
+import { sameJson } from '../utils/sameJson';
 import {
   clearCounters,
   clearVariables,
@@ -1730,7 +1731,13 @@ function WorkshopPage({ isActive }) {
       if (targetId) {
         const rowStamp = rowRef.current.unchecked ? rowRef.current.stamp : null;
         try {
-          if (rowStamp && (await getWorkflow(token, targetId))?.updated_at !== rowStamp) word = DE.SAVE_ROW_NEWER;
+          const row = rowStamp ? await getWorkflow(token, targetId) : null;
+          // Saved since: by somebody else, or by this very program, whose
+          // window was closed before the answer came. Then it holds the same.
+          if (row && row.updated_at !== rowStamp && !sameJson(
+            [row.code_files || {}, slimSavePayload(row.blockly_json), row.sim_scene || EMPTY_SIM_SCENE],
+            [savingCode ? saveFiles : {}, documentJson, simScene],
+          )) word = DE.SAVE_ROW_NEWER;
           if (!word) {
             // A code PATCH echoes the document's OWN language (the cloud answers
             // 409 on any other value; it is immutable after create) and carries

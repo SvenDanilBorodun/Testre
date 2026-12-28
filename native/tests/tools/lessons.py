@@ -46,11 +46,16 @@ def _playwright(school: dict, *given, **environment) -> subprocess.CompletedProc
                           errors="replace", timeout=LESSON_S)
 
 
-def held(lesson: str, school: dict, folder: Path, python: Path, record_property, load: str = "calm") -> None:
-    """``load``: what the PC has to do besides, all the lesson long (``full_pc.KINDS``)."""
+def held(lesson: str, school: dict, folder: Path, python: Path, record_property, load: str = "calm", code: bool = False) -> None:
+    """``load``: what the PC has to do besides, all the lesson long (``full_pc.KINDS``). ``code``: Python and Java run in it, on Windows in the
+    product's sandbox. That is laid out once for all lessons, a download of Java included, or each would wait for it."""
     ours = {f"EDUBOTICS_E2E_{name}": str(value) for name, value in {
         **{name: value for name, value in school.items() if name.isupper()}, "REPO": student_build.REPO, "FOLDER": folder, "PYTHON": sys.executable,
         "APP_PYTHON": python, "LOAD": load}.items()}
+    if code and sys.platform == "win32":
+        import sandbox_rig
+
+        ours["EDUBOTICS_E2E_SANDBOX"] = str(sandbox_rig.windows_runtime())
     ran = _playwright(school, "-g", re.escape(lesson) + "$", **ours)
     assert ran.returncode == 0, "\n".join((ran.stdout[-60000:], ran.stderr[-4000:]))
     (test,) = [test for spec in _specs(json.loads((folder / "lessons.json").read_text("utf-8"))) for test in spec["tests"]]

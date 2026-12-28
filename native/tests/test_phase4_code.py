@@ -26,4 +26,4 @@ LESSONS = ["takes a cube with a program in Python", "takes a cube with a program
 
 @pytest.mark.parametrize("lesson", [LESSONS[0], pytest.param(LESSONS[1], marks=text_programs.needs_java)])
 def test_a_class_that_writes_code(lesson, school, tmp_path, product_python, record_property):  # noqa: F811
-    lessons.held(lesson, school, tmp_path, product_python, record_property)
+    lessons.held(lesson, school, tmp_path, product_python, record_property, code=True)

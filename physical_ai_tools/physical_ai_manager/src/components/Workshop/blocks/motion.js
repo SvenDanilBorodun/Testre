@@ -8,6 +8,7 @@
 import * as Blockly from 'blockly/core';
 import { DE, WORKSPACE_BOUNDS_M } from './messages_de';
 import { apiTooltip } from './apiDocs';
+import { HOME_CHOICES, HOME_CHOICE_FIELD, homeChoiceExtension } from './homeChoice';
 
 const MOTION_COLOR = '#3b82f6';
 
@@ -38,11 +39,12 @@ const WAIT_SECONDS_MAX = 300;
 export const MOTION_BLOCKS = [
   {
     type: 'edubotics_home',
-    message0: DE.HOME,
+    message0: '%1',
+    args0: [{ type: 'field_dropdown', name: HOME_CHOICE_FIELD, options: HOME_CHOICES }],
     previousStatement: null,
     nextStatement: null,
     colour: MOTION_COLOR,
-    tooltip: apiTooltip('edubotics_home'),
+    extensions: ['edubotics_home_choice'],
   },
   {
     type: 'edubotics_open_gripper',
@@ -218,6 +220,9 @@ export const MOTION_VALIDATORS = {
 };
 
 export function registerMotionBlocks() {
+  if (!Blockly.Extensions.isRegistered('edubotics_home_choice')) {
+    Blockly.Extensions.register('edubotics_home_choice', homeChoiceExtension);
+  }
   // Skip re-definition on HMR / Jest re-import. Audit round-3 §A.
   const toDefine = MOTION_BLOCKS.filter(
     (def) => !(def && def.type && Blockly.Blocks[def.type])

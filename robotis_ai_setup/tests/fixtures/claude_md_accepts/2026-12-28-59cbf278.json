@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-28",
+ "reason": "C7-01: what a pupil's program can read is said as it is: in an installation for the whole PC Windows opens the app's own files to it",
+ "changes": [
+  ".claude/rules/native-sandbox.md: mentions added ['native/tests/test_installed_app.py']",
+  ".claude/rules/native-sandbox.md: 3 line(s) removed or changed, 3 added or changed (see git diff)",
+  "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

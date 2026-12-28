@@ -11,8 +11,14 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import traceback
+import types
+
+import pytest
 
 from physical_ai_server.workflow import code_errors_de as ce
+from physical_ai_server.workflow.code_program import CodeProgram
+from physical_ai_server.workflow.handlers.motion import WorkflowError
 
 _REPO = Path(__file__).resolve().parents[3]
 
@@ -214,3 +220,75 @@ def test_a_missing_main_class_has_its_own_sentence():
     assert ce.sentence('other', file='Main.java', line=4, exc_type='ClassNotFoundException') \
         == ('Zeile 4 in Main.java: Das Programm ist mit einem Fehler abgebrochen '
             '(ClassNotFoundException).')
+
+
+# ── what the interpreter's own line says and its exception class does not ────
+_UMLAUT_QUOTES = 'print(„Hallo“)'
+MISTAKES = [
+    ('zahl = 0\ndef plus():\n    zahl = zahl + 1\nplus()', '„zahl“ hat in dieser Funktion noch keinen Wert — soll es die '
+     'Variable von außerhalb sein, gehört „global zahl“ in die erste Zeile der Funktion, oder „nonlocal zahl“, wenn die '
+     'Variable zu einer Funktion außen herum gehört.'),
+    ('def zähle():\n    n = 0\n    def plus():\n        n = n + 1\n    plus()\nzähle()', '„nonlocal n“, wenn die Variable zu '
+     'einer Funktion außen herum gehört.'),
+    ('def f(an):\n    if an:\n        größe = 1\n    return größe\nf(False)', '„größe“ hat in dieser Funktion noch keinen Wert'),
+    ('print("Anzahl: " + 3)', 'Ein Text und eine Zahl lassen sich nicht mit + verbinden'),
+    ('print(3 + " Würfel")', 'Ein Text und eine Zahl lassen sich nicht mit + verbinden'),
+    ('n = 2.5\nn += "a"', 'Ein Text und eine Zahl lassen sich nicht mit + verbinden'),
+    ('if "3" > 2:\n    pass', 'Ein Text und eine Zahl lassen sich nicht vergleichen'),
+    ('if 2 <= "3":\n    pass', 'Ein Text und eine Zahl lassen sich nicht vergleichen'),
+    ('for i in 5:\n    pass', 'zum Zählen gibt es range(…)'),
+    ('for i in range(3)\n    pass', 'Hier fehlt ein Doppelpunkt'),
+    ('x = 1\nif x == 1:\n    pass\nelse if x == 2:\n    pass', '„Sonst wenn“ heißt elif.'),
+    ('print((1 + 2)', 'Die Klammer „(“ wird nicht wieder geschlossen.'),
+    ('x = [1, 2', 'Die Klammer „[“ wird nicht wieder geschlossen.'),
+    ('x = 1)', 'Zur Klammer „)“ gibt es keine öffnende.'),
+    ('print("Hallo)', 'das Anführungszeichen am Ende fehlt'),
+    ('x = 1\nprint(f"{x})', 'das Anführungszeichen am Ende fehlt'),
+    ('x = 3\nif x = 3:\n    pass', 'zwei Gleichheitszeichen'),
+    ('print "Hallo"', 'Für print sind Klammern nötig'),
+    ('x = [1 2]', 'Hier fehlt vielleicht ein Komma.'),
+    (_UMLAUT_QUOTES, 'Das Zeichen „ versteht Python hier nicht. Ein Text steht zwischen geraden Anführungszeichen'),
+    ('print(Hallo €)', 'Das Zeichen € versteht Python hier nicht. Ein Text steht zwischen geraden Anführungszeichen'),
+    ('x = 3 – 1', 'Das Zeichen – ist für Python kein Minus — das richtige liegt auf der Tastatur: -'),
+    ('x = 3 − 1', 'Das Zeichen − ist für Python kein Minus — das richtige liegt auf der Tastatur: -'),
+    ('x = 3 × 2', 'Zum Malnehmen nimmt Python den Stern *, nicht ×.'),
+    ('x = 3 · 2', 'Zum Malnehmen nimmt Python den Stern *, nicht ·.'),
+    ('x = 6 ÷ 2', 'Zum Teilen nimmt Python den Schrägstrich /, nicht ÷.'),
+    ('if 3 ≤ 4:\n    pass', 'Das Zeichen ≤ kennt Python nicht — es schreibt <=, >= und !=.'),
+    # nothing better is known: the kind's own sentence
+    ('len(1, 2)', 'Ein Aufruf hat falsche oder fehlende Angaben'),
+    ('"a" + [1]', 'Ein Aufruf hat falsche oder fehlende Angaben'),
+    ('x = 1\nx++', 'prüfe Klammern, Doppelpunkte und Anführungszeichen'),
+]
+_KIND = {'UnboundLocalError': 'name', 'TypeError': 'type', 'SyntaxError': 'syntax'}
+
+
+@pytest.mark.parametrize('program,said', MISTAKES, ids=[m[0][:24].replace('\n', ' ') for m in MISTAKES])
+def test_an_ordinary_mistake_gets_the_sentence_that_is_true_for_it(program, said):
+    """Written by THIS interpreter (3.12 as in the image, 3.13 as in the native app), reported as the runner reports it:
+    the exception's kind and the last line of its traceback."""
+    with pytest.raises((NameError, TypeError, SyntaxError)) as raised:
+        exec(compile(program, 'main.py', 'exec'), {})
+    kind = _KIND[type(raised.value).__name__]
+    detail = traceback.format_exception_only(raised.value)[-1].strip()
+    sentence = ce.sentence(kind, file='main.py', line=2, exc_type=type(raised.value).__name__, detail=detail)
+    assert sentence.startswith('Zeile 2 in main.py: ') and said in sentence, (detail, sentence)
+
+
+def test_the_interpreters_words_never_reach_the_sentence():
+    """A program can raise anything: only a whole line of CPython's own is read, and only a name or a sign taken from it."""
+    for kind, detail in (('type', 'TypeError: can only concatenate str (not "int") to str, sagt mein Programm'),
+                         ('syntax', "SyntaxError: '<b>' was never closed"),
+                         ('name', "UnboundLocalError: cannot access local variable 'a b' where it is not associated with a value")):
+        assert ce.sentence(kind, file='main.py', line=1, name='x', detail=detail) == ce.sentence(
+            kind, file='main.py', line=1, name='x')
+
+
+def test_a_run_that_faults_ends_with_that_sentence_and_keeps_the_interpreters_line():
+    log = []
+    info = {'kind': 'type', 'file': 'main.py', 'line': 1, 'exc_type': 'TypeError', 'name': '',
+            'detail_line': "TypeError: 'int' object is not iterable"}
+    with pytest.raises(WorkflowError) as raised:
+        CodeProgram._raise_error(None, types.SimpleNamespace(log=log.append), lambda *_a: None, None, info)
+    assert 'zum Zählen gibt es range(…)' in str(raised.value)
+    assert log == ["[TECHNIK] TypeError: 'int' object is not iterable"]

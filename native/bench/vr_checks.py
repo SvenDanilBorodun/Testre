@@ -52,7 +52,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import flash_image  # noqa: E402
 import hil_checklist  # noqa: E402
-from lib import announce, bench_bus, driver_ast, hat_bars, hat_link, keyboard, record  # noqa: E402
+from lib import announce, before, bench_bus, driver_ast, hat_bars, hat_link, keyboard, record  # noqa: E402
 
 from edubotics_armlink import discovery  # noqa: E402 - lib puts it on the path
 from edubotics_boardproto import codes  # noqa: E402
@@ -80,12 +80,10 @@ CLAW_RATIO = 18 / 19
 BAR_CLAW_RATIO = 0.03
 PROVISION_TIMEOUT_S = 0.2            # the provisioning tool's own reply timeout (its main())
 KIT, KIT_IMAGE = "KIT-ASSEMBLY", "prod"
-ESP32_SOCKET = "ESP32 socket (printed ESP32-USB: the outer one, farther from the yellow plug)"        # the words of lib/before.py
-SERVO_SOCKET = "servo socket (printed Bus Servo: the one next to the yellow plug)"
 # The discovery's verdicts, each with what to do about it.
 KIT_WORDS = {
-    "no_board": f"no HAT is on this computer: is a USB cable in its {ESP32_SOCKET}?",
-    "port_silent": f"a cable is in, and nothing answers there. That is no dead board: does it stick in the {ESP32_SOCKET}? Was the board flashed?",
+    "no_board": f"no HAT is on this computer: is a USB cable in its {before.ESP32_SOCKET}?",
+    "port_silent": f"a cable is in, and nothing answers there. That is no dead board: does it stick in the {before.ESP32_SOCKET}? Was the board flashed?",
     "port_busy": "another program has the port: close the app and every other bench window",
     "unconverted_follower": "SW1 is still pushed to USB: the 12 V off, push it to ESP32, the 12 V on",
     "board_bus_silent": "the board answers, and not one servo answers the board: is the 12 V on, the arm's servo cable in, SW1 pushed to ESP32 all the way?",
@@ -380,7 +378,7 @@ def kit_problem(found, about):
     if (other := flash_image.other_build(ack, about)):
         return f"{other}: flash „prod“"
     if not others:
-        return f"the servo socket was not looked at: a second USB cable from this computer into the {SERVO_SOCKET}"
+        return f"the servo socket was not looked at: a second USB cable from this computer into the {before.SERVO_SOCKET}"
     if others != ["silent"]:
         return "something else answers on this computer: only this kit's two USB cables belong here, no other arm, no leader, and SW1 to ESP32 all the way"
     return None

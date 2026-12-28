@@ -1,0 +1,537 @@
+// Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+//
+// Proprietary and confidential. Licensed under the EduBotics End-User
+// Licence Agreement; see LICENSE at the repository root.
+
+// The Phase 4 end-to-end run (spec C, C4-12, acceptance 8 and 9): whole lessons through the real student build, the real station, robot tier,
+// arm link and capture process, with a simulated V1 at the end of its cable and a simulated kit before its camera. What a step reaches is
+// asked of the servos, the camera and the disk (lesson_rig.py), never of the page alone.
+//
+//   npx playwright test native/tests/e2e/phase4.spec.mjs        (first: npm ci here and in physical_ai_manager, make_dev_venv.sh)
+import { T_LINK_S, drawnArm, expect, follows, near, shows, test, TOKEN } from './lesson.mjs';
+
+const HOME = [0, 0.64, 0.64, 0, 0];
+const TO_THE_FRONT = [0.1, 0.95, 1.05, -0.4, 0.1];
+
+async function signsIn({ page }) {
+  await page.getByLabel('Benutzername').fill('anna');
+  await page.getByLabel('Passwort').fill('richtig-1');
+  await page.getByRole('button', { name: 'Anmelden' }).click();
+  await expect(page.getByTitle('anna@edubotics.local').first()).toBeVisible();
+}
+
+const goesTo = (page, tab) => page.locator('aside').getByRole('button', { name: tab, exact: true }).click();
+
+/** The camera gets its place, the tower its switch, and the environment runs. */
+async function startsTheEnvironment({ pc, page }) {
+  await goesTo(page, 'System');
+  await page.getByRole('button', { name: 'Kameras suchen' }).click();
+  await page.getByRole('combobox', { name: /^Rolle für/ }).selectOption({ label: 'Szene' });
+  await page.getByRole('button', { name: 'Zuordnung speichern' }).click();
+  await expect(page.getByText('1 Kamera(s) zugeordnet.')).toBeVisible();
+  const tower = page.getByRole('checkbox', { name: /Turm-Kamera/ });
+  await tower.click();
+  await expect(page.getByText('Turm-Kamera ausgewählt.')).toBeVisible();           // it was tried first: twenty pictures of its own
+  await expect(tower).toBeChecked();
+  expect((await pc.ask('arm')).powered, 'nothing has switched the arm on yet').toBe(false);
+  await page.getByRole('button', { name: 'Umgebung starten' }).click();
+  await expect(page.getByText('Die Roboter-Umgebung läuft.')).toBeVisible({ timeout: 120_000 });
+  await expect.poll(async () => pc.ask('arm')).toMatchObject({ powered: true, held: true });
+}
+
+async function activates({ pc, page }) {
+  await goesTo(page, 'Start');
+  await expect(page.getByText('Gelenke live')).toBeVisible();          // until it knows how the arm stands the page draws it at 0, 0, 0, 0, 0, and says so
+  await expect.poll(async () => near((await drawnArm(page)) || [9, 9, 9, 9, 9], (await pc.ask('arm')).joints, 0.01), 'the drawn arm stands as the arm does').toBe(true);
+  await page.getByRole('button', { name: 'Roboter aktivieren' }).click();
+  await follows(pc, page);
+  await expect(page.getByRole('img', { name: 'aktiv', exact: true })).toBeVisible();
+  const { joints } = await pc.ask('arm');
+  expect(near(joints, HOME, 0.02), `„aktiv“, and the arm stands at ${joints}`).toBe(true);
+}
+
+const RESTS_S = 5;                                                    // longer than the arm check rests at any pose (service.py, FIRST_DWELL_S)
+const ENOUGH_POSES = 14;                                              // the product's own (arm_check.MIN_POSES); a slow PC's pictures miss some of the 20
+const STOPS_S = 2;                                                     // a click's way through page, station and robot tier on a full PC
+const ATTACHED_DE = 'Am Greifer steckt noch das Kalibrier-Ziel. Bitte abnehmen.';
+const editor = (page) => page.locator('.blocklySvg').first();
+const calibration = (page) => page.getByRole('region', { name: 'Kalibrierung' });
+
+/** The student takes the target off, and the camera sees it: its pictures are on their way for a moment, so „Erneut prüfen“ is pressed again, as
+ *  anybody would. Then the panel asks for the student's word as well. */
+async function takesTheTargetOff({ pc, page }) {
+  const panel = calibration(page);
+  const says = panel.getByRole('button', { name: 'Kalibrier-Ziel ist abgenommen' });
+  await pc.ask('clip', { on: false });
+  await expect(async () => {
+    await panel.getByRole('button', { name: 'Erneut prüfen' }).click({ timeout: 5_000 });
+    await expect(says).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 60_000 });
+  await says.click();
+}
+
+/** The panel sees an arm without the target first, then the student puts it on and starts: the arm goes through twenty poses by itself. */
+async function startsTheArmCheck({ pc, page }) {
+  await pc.ask('clip', { on: false });
+  await goesTo(page, 'Roboter Studio');
+  const panel = calibration(page);
+  await expect(panel.getByText('Dieser Roboter ist noch nicht eingemessen.')).toBeVisible();
+  await pc.ask('clip', { on: true });
+  await panel.getByRole('button', { name: 'Arm-Check starten' }).click();
+  await expect(panel.getByText('Arm-Check läuft: Pose 1 von 20.')).toBeVisible();
+}
+
+/** From „noch nicht eingemessen“ to a calibration, as a class does it with a new kit. */
+async function calibrates({ pc, page }) {
+  await startsTheArmCheck({ pc, page });
+  const panel = calibration(page);
+  const removed = panel.getByRole('button', { name: 'Kalibrier-Ziel ist abgenommen' });
+  await expect(removed).toBeVisible({ timeout: 400_000 });             // 20 poses and a rest at each: 150 s on a workstation
+  const found = await pc.ask('calibration');
+  test.info().annotations.push({ type: 'the calibration found', description: JSON.stringify(found) });
+  expect(found.poses).toBeGreaterThanOrEqual(ENOUGH_POSES);
+  expect(found.lens_off_mm, JSON.stringify(found)).toBeLessThan(3);
+  expect(found.focal_off_percent, JSON.stringify(found)).toBeLessThan(1);
+  await removed.click();                                               // and has forgotten it
+  await expect(panel.getByText(ATTACHED_DE).first()).toBeVisible();
+  await expect(editor(page)).toHaveCount(0);
+  await takesTheTargetOff({ pc, page });
+  await expect(editor(page)).toBeVisible();
+}
+
+/** A block out of the box, on the workspace, under what is there already. */
+async function drags(page, category, block, x, y) {
+  await page.getByRole('treeitem', { name: category }).click();
+  const from = page.locator('.blocklyFlyout .blocklyDraggable', { hasText: block }).first();
+  await expect(from).toBeVisible();
+  await from.hover({ position: { x: 12, y: 12 } });
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 12 });
+  await page.mouse.up();
+}
+
+/** A place of the mat before the arm, as parts of the picture's width and height. „bewege zu“ brings the fingertips over it, so high above the table
+ *  (motion.py, DROP_HEIGHT_M), or the claw runs into what lies there. */
+const PLACE = { across: 0.3, down: 0.45 };
+const ABOVE_MM = 50;
+const NEAR_MM = 15;
+const startKey = (page) => page.getByRole('button', { name: 'Start', exact: true }).last();
+const isHome = async (pc, by = 0.03) => near((await pc.ask('arm')).joints, HOME, by);
+
+/** A program as a pupil's first ones are: close the claw, go to the place that was clicked in the camera's picture, open the claw, go home. */
+async function writesAProgram({ page }) {
+  const [x0, y0, wide, high] = await page.getByRole('img', { name: '/scene/image_raw/compressed' }).evaluate((img) => {
+    const [{ x, y, width, height }, { naturalWidth: w, naturalHeight: h }] = [img.getBoundingClientRect(), img];
+    const by = Math.min(width / w, height / h);                       // the whole picture is shown, in the middle, with a border where it does not fit
+    return [x + (width - w * by) / 2, y + (height - h * by) / 2, w * by, h * by];
+  });
+  await page.mouse.click(x0 + wide * PLACE.across, y0 + high * PLACE.down);
+  await expect(page.getByText('Ziel „Ziel 1" gesetzt.')).toBeVisible();
+  const box = await editor(page).boundingBox();
+  const [x, y] = [box.x + box.width * 0.5, box.y + 80];
+  await drags(page, 'Arm', 'Greifer schließen', x, y);
+  await drags(page, 'Ziele', 'bewege zu', x, y + 40);
+  await drags(page, 'Arm', 'Greifer öffnen', x, y + 64);
+  await drags(page, 'Arm', 'Heimposition', x, y + 88);
+}
+
+/** The program runs and ends. What it did is asked of the servos: closed, there, open again, at home. */
+async function theProgramRuns({ pc, page }) {
+  const done = page.getByText('Workflow abgeschlossen.');
+  await expect(done, 'the one before').toHaveCount(0);
+  const began = Date.now();
+  await startKey(page).click();
+  await expect(done).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Bereit', { exact: true })).toBeVisible();
+  const within = { within_s: (Date.now() - began) / 1000 };
+  expect(await pc.ask('claw', within), 'the first block').toBeLessThan(0.05);
+  const { beside, above } = await pc.ask('reached', { ...PLACE, ...within });
+  test.info().annotations.push({ type: 'the place that was clicked', description: `${beside.toFixed(1)} mm beside it, ${above.toFixed(1)} mm above the table` });
+  expect(beside, 'the second one: over the place that was clicked').toBeLessThan(NEAR_MM);
+  expect(Math.abs(above - ABOVE_MM), `the second one: as high as it should be, and not at ${above} mm`).toBeLessThan(NEAR_MM);
+  expect((await pc.ask('arm')).claw, 'the third one').toBeGreaterThan(0.85);
+  expect(await isHome(pc), 'the last one').toBe(true);
+}
+
+/** „Stopp“ of the editor while the arm is on its way: it stands, it is held, and no other block comes. */
+async function theProgramIsStopped(lesson) {
+  const { pc, page } = lesson;
+  await startKey(page).click();
+  await expect.poll(() => isHome(pc, 0.1), { intervals: [30], timeout: 15_000 }).toBe(false);
+  const stood = await aPressAndTheArmStands(lesson, page.getByRole('button', { name: 'Stopp', exact: true }).last());
+  test.info().annotations.push({ type: '„Stopp“ of a program', description: `${stood} s` });
+  expect(stood, '„Stopp“ takes too long').toBeLessThan(STOPS_S);
+  await page.waitForTimeout(RESTS_S * 1000);
+  expect(await pc.ask('moves', { within_s: RESTS_S - 1 }), 'it goes on by itself').toBe(false);
+  expect(await isHome(pc, 0.1), 'it went home').toBe(false);
+  const arm = await pc.ask('arm');
+  expect(arm).toMatchObject({ powered: true, held: true });
+  expect(arm.claw, 'the block after it never came').toBeLessThan(0.05);
+}
+
+/** The X of the app's window; without one the page hears what that window's X tells it. */
+async function pressesTheX({ pc, page, window }) {
+  if (window) await pc.ask('x');
+  else expect(await page.evaluate(await pc.ask('close_requested')), 'the page takes the X').toBe(true);
+}
+
+/** „Stoppen“ from the Grundstellung, from where the arm falls forward: nothing has to be asked. Before the robot has said so on this tab, the
+ *  page asks, and says that nobody knows. Then the arm stands under power and nobody holds it, which the page says as long as it is so. */
+async function stops({ pc, page }) {
+  await goesTo(page, 'System');
+  const [stop, asks] = [page.getByRole('button', { name: 'Stoppen' }), page.getByRole('alertdialog')];
+  await expect(async () => {
+    await pc.ask('lets_go');
+    await stop.click();
+    await expect(asks.or(page.getByRole('button', { name: 'Wird gestoppt …' })).or(page.getByText('Roboter-Umgebung gestoppt.')).first()).toBeVisible();
+    if (await asks.count() === 0) return;
+    await expect(asks).toContainText(/Wohin, weiß EduBotics gerade nicht\.|nach vorne fallen\./);
+    await asks.getByRole('button', { name: 'Abbrechen' }).click();
+    throw new Error('it asked: the robot has not said yet where the arm would fall');
+  }).toPass({ timeout: 60_000 });
+  await expect(page.getByRole('button', { name: 'Umgebung starten' })).toBeEnabled({ timeout: 120_000 });
+  expect((await pc.ask('ended', { name: 'robot tier' })).at(-1), 'it was told to end, and nobody had to kill it').toBe(0);
+  await expect.poll(async () => (await pc.ask('arm')).held).toBe(false);
+  await expect(page.getByText('Die Roboter-Umgebung hält den Arm nicht mehr. Steht er noch unter Strom')).toBeVisible();
+  expect((await pc.ask('arm')).powered, '„Stoppen“ leaves the motors as they are; if not, what the page says of it is not true').toBe(true);
+}
+
+/** On a workstation others use as well (`EDUBOTICS_E2E_LIGHTLY`), for a moment: the lesson is tried, and nothing proven. */
+const LIGHTLY = !!process.env.EDUBOTICS_E2E_LIGHTLY;
+
+/** An arm that moves by itself for two and a half minutes: the arm check. */
+async function theArmMoves(lesson) {
+  await test.step('signs in', () => signsIn(lesson));
+  await test.step('starts the environment', () => startsTheEnvironment(lesson));
+  await test.step('activates the arm', () => activates(lesson));
+  await test.step('the arm check begins', () => startsTheArmCheck(lesson));
+}
+
+/** What a click on a key does to a moving arm: the student sees the key and presses there. `page.mouse`, because `locator.click` first waits for two
+ *  pictures of the page, which nobody does. Seconds to the arm's last movement, from the press. */
+async function aPressAndTheArmStands({ pc, page }, button) {
+  const { x, y, width, height } = await button.boundingBox();
+  const pressed = Date.now() / 1000;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  return pc.ask('stood', { since: pressed });
+}
+
+/** The same while the PC has much to do. */
+async function aClickAndTheArmStands(lesson, button, kind) {
+  const { pc, page } = lesson;
+  await page.evaluate(() => {
+    window.addEventListener('pointerdown', (event) => { window.lesson.heard = performance.now() - event.timeStamp; }, { capture: true, once: true });
+  });
+  await expect(button).toBeVisible();
+  await pc.ask('fills_the_pc', { kind });
+  await page.waitForTimeout(2000);
+  await expect.poll(async () => pc.ask('moves')).toBe(true);
+  const stood = await aPressAndTheArmStands(lesson, button);
+  await pc.ask('fills_the_pc', { kind: 'calm' });
+  return { kind, stood_s: stood, page_s: Math.round(await page.evaluate(() => window.lesson.heard)) / 1000 };
+}
+
+test.describe('a PC that has other things to do as well', () => {
+  /** Nobody clicks, and the page may be as slow as it is. What the board heard, and whether the arm stopped, is asked of the board. */
+  test('lets the arm go on', async ({ lesson }) => {
+    const { pc, page } = lesson;
+    await theArmMoves(lesson);
+    if (lesson.window) {
+      const [holdsTheArm, studentSees] = [0x80, 0x8000];             // edubotics_proc/spawn.py
+      expect(await pc.ask('places')).toEqual({ 'arm link': holdsTheArm, 'robot tier': holdsTheArm, camera: studentSees, station: studentSees,
+        window: studentSees, browser: [studentSees] });
+    }
+    await test.step('without them, and beside them', async () => {
+      const told = await pc.ask('goes_on', { phases: ['calm', 'ordinary', 'ordinary'], seconds: LIGHTLY ? 8 : 30 });
+      for (const each of told) {
+        test.info().annotations.push({ type: `longest without a heartbeat, ${each.kind}`,
+          description: `${each.longest_s} s (a bare program ${each.bare_s} s, the robot blind ${each.blind_s} s); had of a processor: ${JSON.stringify(each.took)}` });
+      }
+      console.log(told.map(({ worked, ...each }) => [JSON.stringify(each), ...worked].join('\n  ')).join('\n'));
+      expect.soft(told.filter((each) => each.longest_s > T_LINK_S || each.stopped_for.length), 'the board is without a heartbeat for too long').toEqual([]);
+      expect.soft(told.map((each) => each.moved_s > 0), 'it moved in each').toEqual(told.map(() => true));
+    });
+    await test.step('and the arm check has come through', async () => {
+      const through = calibration(page).getByRole('button', { name: 'Kalibrier-Ziel ist abgenommen' });
+      await expect(through.or(calibration(page).getByRole('button', { name: 'Arm-Check starten' })).first()).toBeVisible({ timeout: 400_000 });
+      await expect(through, 'other programs ended the lesson').toBeVisible({ timeout: 5000 });
+      const found = await pc.ask('calibration');
+      test.info().annotations.push({ type: 'the calibration found', description: JSON.stringify(found) });
+      expect(found.poses).toBeGreaterThanOrEqual(ENOUGH_POSES);
+    });
+  });
+
+  test('is stopped by a click', async ({ lesson }) => {
+    const { pc, page } = lesson;
+    const stops = [];
+    await signsIn(lesson);
+    await startsTheEnvironment(lesson);
+    await activates(lesson);
+    for (const kind of ['ordinary', 'ordinary']) {
+      await test.step(`„Stopp“ of the arm check, ${kind}`, async () => {
+        await startsTheArmCheck(lesson);
+        stops.push(await aClickAndTheArmStands(lesson, calibration(page).getByRole('button', { name: 'Stopp', exact: true }), kind));
+        await goesTo(page, 'Start');
+        await page.getByRole('button', { name: /^(Roboter aktivieren|Grundstellung erneut anfahren)$/ }).click();
+        await expect.poll(async () => near((await pc.ask('arm')).joints, HOME, 0.02)).toBe(true);
+        await expect(page.getByRole('img', { name: 'aktiv', exact: true })).toBeVisible();
+      });
+    }
+    for (const { kind, ...took } of stops) test.info().annotations.push({ type: `„Stopp“, ${kind}`, description: JSON.stringify(took) });
+    console.log(`STOPS ${JSON.stringify(stops)}`);
+    expect(stops.filter((each) => each.stood_s > STOPS_S), '„Stopp“ takes too long').toEqual([]);
+  });
+});
+
+/** The robot tier alone stands still for 5 s, as on a PC that froze; page, station and arm link go on. What had the arm is over then: when the tier
+ *  wakes nothing moves by itself, also where the arm had been resting and the board had nothing to stop. The page says why, and what to press. */
+async function theTierStandsStill(lesson, given) {
+  const { pc, page } = lesson;
+  const was = await pc.ask('freezes_the_tier', { seconds: 5, ...given });
+  test.info().annotations.push({ type: 'the tier stood still', description: JSON.stringify(was) });
+  expect(was.beats_meanwhile, 'nobody answers for it').toBe(0);
+  expect(was.moved_until_s).toBeLessThan(T_LINK_S + 0.5);              // the board slows down on the path
+  await expect(page.getByText(/Der Arm hat angehalten und hält seine Stellung\. Zum Weitermachen bitte auf der Startseite „Roboter aktivieren“ drücken\./).first()).toBeVisible();
+  await page.waitForTimeout(RESTS_S * 1000);
+  expect(await pc.ask('moves', { within_s: RESTS_S }), 'it goes on by itself').toBe(false);
+  expect((await pc.ask('arm')).powered, 'it is held').toBe(true);
+}
+
+test('is over when the robot tier stood still between two poses', async ({ lesson }) => {
+  const { pc, page } = lesson;
+  await theArmMoves(lesson);
+  await expect.poll(async () => pc.ask('moves')).toBe(true);
+  await test.step('while the arm rests', () => theTierStandsStill(lesson, { resting: true }));
+  await expect(calibration(page).getByText('Arm-Check abgebrochen. Es wurde nichts gespeichert.')).toBeVisible();
+});
+
+test('a first lesson with a new kit', async ({ lesson }) => {
+  await test.step('signs in', () => signsIn(lesson));
+  await test.step('starts the environment', () => startsTheEnvironment(lesson));
+  await test.step('activates the arm', () => activates(lesson));
+  await test.step('the arm check measures the kit', () => calibrates(lesson));
+  await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
+});
+
+test.describe('a kit that was measured', () => {
+  test.use({ flags: [['--measured'], { option: true }] });
+
+  test('is over when the robot tier stood still in a program', async ({ lesson }) => {
+    const { pc, page } = lesson;
+    await signsIn(lesson);
+    await startsTheEnvironment(lesson);
+    await activates(lesson);
+    await goesTo(page, 'Roboter Studio');
+    await expect(editor(page)).toBeVisible();
+    const box = await page.locator('.blocklySvg').first().boundingBox();
+    const [x, y] = [box.x + box.width * 0.5, box.y + 80];
+    await drags(page, 'Arm', 'Greifer schließen', x, y);
+    await drags(page, 'Arm', 'Greifer öffnen', x, y + 40);
+    await page.getByRole('button', { name: 'Start', exact: true }).last().click();
+    await test.step('in the first block', () => theTierStandsStill(lesson, { into_s: 0.1 }));
+    expect((await pc.ask('arm')).claw, 'the second block never came').toBeLessThan(0.05);
+    await expect(page.getByText('Bereit', { exact: true })).toBeVisible();
+    await test.step('and what the page says to press helps', async () => {
+      await goesTo(page, 'Start');
+      await page.getByRole('button', { name: /^(Roboter aktivieren|Grundstellung erneut anfahren)$/ }).click();
+      await expect(page.getByRole('img', { name: 'aktiv', exact: true })).toBeVisible({ timeout: 60_000 });
+      expect((await pc.ask('arm')).claw, 'the Grundstellung has it open').toBeGreaterThan(0.85);
+    });
+  });
+
+  test('a lesson', async ({ lesson }) => {
+    const { pc, page } = lesson;
+    await test.step('signs in', () => signsIn(lesson));
+    await test.step('starts the environment', () => startsTheEnvironment(lesson));
+    await test.step('activates the arm, and the drawn one goes with it', () => activates(lesson));
+    await test.step('the camera shows new pictures on the Startseite', async () => {
+      const opened = Date.now();
+      await page.getByRole('button', { name: 'Kamera', exact: true }).click();
+      await shows(pc, page.getByRole('img', { name: 'Livebild der Kamera /scene/image_raw' }), 'the Startseite', opened);
+    });
+    const opened = Date.now();
+    await test.step('the mat is checked at the door of Roboter Studio, and that is all', async () => {
+      await goesTo(page, 'Roboter Studio');
+      await expect(editor(page)).toBeVisible();
+    });
+    await test.step('the camera shows new pictures there', () => shows(pc, page.getByRole('img', { name: '/scene/image_raw/compressed' }), 'Roboter Studio', opened));
+    await test.step('the panel says what the camera sees now', async () => {
+      await page.getByRole('button', { name: 'Kalibrierung', exact: true }).click();
+      await expect(calibration(page).getByText('Kalibrierung in Ordnung.')).toBeVisible();
+      await pc.ask('clip', { on: true });
+      await calibration(page).getByRole('button', { name: 'Erneut prüfen' }).click();
+      await expect(calibration(page).getByText(ATTACHED_DE).first()).toBeVisible();
+      await takesTheTargetOff(lesson);
+      await expect(calibration(page).getByText('Kalibrierung in Ordnung.')).toBeVisible();
+      await calibration(page).getByRole('button', { name: 'Weiter zum Editor' }).click();
+      await expect(editor(page)).toBeVisible();
+    });
+    await test.step('a program goes to a place in the camera\'s picture and home again', async () => {
+      await writesAProgram(lesson);
+      await theProgramRuns(lesson);
+    });
+    await test.step('„Stopp“ on the way, and the arm stands', () => theProgramIsStopped(lesson));
+    await test.step('the next program runs', () => theProgramRuns(lesson));
+    await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
+  });
+});
+
+test.describe('an arm that lies toward the tower', () => {
+  test.use({ flags: [['--fallen-back'], { option: true }] });
+
+  test('is brought to the front first, and nobody lets it fall', async ({ lesson }) => {
+    const { pc, page } = lesson;
+    const hint = page.getByText('Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu nahe käme.');
+    const asks = page.getByRole('alertdialog', { name: 'Achtung: Der Arm kann weich werden' });
+    await test.step('signs in', () => signsIn(lesson));
+    await test.step('starts the environment', () => startsTheEnvironment(lesson));
+    await test.step('the Startseite does not offer the way home', async () => {
+      await goesTo(page, 'Start');
+      await expect(hint).toBeVisible();
+      await expect(page.locator('[data-tower-hint="forward"] img')).toHaveJSProperty('complete', true);
+      await expect(page.getByRole('button', { name: 'Roboter aktivieren' })).toBeDisabled();
+    });
+    await test.step('„Stoppen“ asks, and so does the X of the window', async () => {
+      await goesTo(page, 'System');
+      await page.getByRole('button', { name: 'Stoppen' }).click();
+      await expect(asks).toContainText('aus dieser Lage nach hinten zum Kameraturm fallen');
+      await asks.getByRole('button', { name: 'Abbrechen' }).click();
+      await pressesTheX(lesson);
+      await expect(asks).toContainText('Aus dieser Lage würde er nach hinten zum Kameraturm fallen');
+      await asks.getByRole('button', { name: 'Abbrechen' }).click();
+      await expect(asks).toHaveCount(0);
+      expect(await pc.ask('arm')).toMatchObject({ powered: true, held: true });
+    });
+    await test.step('the student frees it, lays it to the front, and sets it fast', async () => {
+      await goesTo(page, 'Start');
+      await page.getByRole('button', { name: 'Arm lockern' }).click();
+      await expect(page.getByText('Halte den Arm mit einer Hand – gleich wird er weich.')).toBeVisible();
+      expect((await pc.ask('arm')).powered, 'not before a hand is on it').toBe(true);
+      await page.getByRole('button', { name: 'Ich halte ihn' }).click();
+      await expect(page.getByText('Der Arm ist jetzt weich.')).toBeVisible();
+      await expect(hint).toHaveCount(0);
+      await expect(page.getByText(/ist bestromt|bleibt es, bis du/)).toHaveCount(0);
+      await expect.poll(async () => (await pc.ask('arm')).powered, { timeout: STOPS_S * 1000 }).toBe(false);
+      await pc.ask('hand', { joints: TO_THE_FRONT });
+      await page.getByRole('button', { name: 'Arm festsetzen' }).click();
+      await expect(page.getByText('Der Arm ist jetzt weich.')).toHaveCount(0);
+      await expect(hint).toHaveCount(0);
+      await expect.poll(async () => (await pc.ask('arm')).powered, { timeout: STOPS_S * 1000 }).toBe(true);
+      const arm = await pc.ask('arm');
+      expect(near(arm.joints, TO_THE_FRONT, 0.05), JSON.stringify(arm)).toBe(true);
+    });
+    await test.step('now it goes home', () => activates(lesson));
+    await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
+  });
+});
+
+/** A take of `seconds`, `takes` of them; the page is where somebody presses „Aufnahme starten“. The arm follows its leader (robot_stand.py). */
+async function getsReadyToRecord({ pc, page }, { seconds, takes }) {
+  await goesTo(page, 'Start');
+  await page.getByLabel('Hugging-Face-Token').fill(TOKEN);
+  await page.getByRole('button', { name: 'Token speichern' }).click();
+  await expect(page.getByText('auf dem Roboter aktiv')).toBeVisible();
+  await activates({ pc, page });
+  await pc.ask('lead', { on: true });
+  await goesTo(page, 'Aufnahme');
+  await page.getByLabel('Aufgabenname').fill('Würfel');
+  await page.getByLabel('Aufgabenanweisung').fill('Lege den Würfel in die Schale.');
+  for (const [name, wanted] of [['Aufwärmen', '1s'], ['Episode', `${seconds}s`], ['Zurücksetzen', '1s'], ['Episoden', `${takes}`]]) {
+    const shown = page.getByRole('status', { name, exact: true });
+    await expect(async () => {
+      const [is, wants] = [parseInt(await shown.innerText(), 10), parseInt(wanted, 10)];
+      if (is !== wants) await page.getByRole('button', { name: `${name} ${is > wants ? 'verringern' : 'erhöhen'}`, exact: true }).click({ timeout: 5_000 });
+      expect(await shown.innerText()).toBe(wanted);
+    }).toPass({ intervals: [50], timeout: 30_000 });
+  }
+  await shows(pc, scene(page), 'the Aufnahme before a take');
+}
+const scene = (page) => page.getByRole('img', { name: '/scene/image_raw', exact: true });
+const DATASET = 'lena-schmidt/v1_studio_Wuerfel';
+
+/** What a take of the led arm has to hold: its length, every picture after the one before, and an arm that went where it was led. */
+function isWhole(take, seconds) {
+  expect(Math.abs(take.frames - 30 * seconds), JSON.stringify(take)).toBeLessThanOrEqual(1);
+  expect(take.task).toBe('Lege den Würfel in die Schale.');
+  take.numbers.forEach((number, at) => expect(number, JSON.stringify(take.numbers)).toBeGreaterThan(at ? take.numbers[at - 1] : 0));
+  for (const turned of [take.state, take.action]) expect(turned[1] - turned[0], JSON.stringify(take)).toBeGreaterThan(0.2);
+}
+
+test.describe('an arm that somebody leads', () => {
+  test.use({ flags: [['--leader'], { option: true }] });
+
+  test('is recorded, and the takes are in „Daten“', async ({ lesson }) => {
+    const { pc, page, cloud } = lesson;
+    await test.step('signs in', () => signsIn(lesson));
+    await test.step('starts the environment', () => startsTheEnvironment(lesson));
+    await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 2 }));
+    await test.step('two takes', async () => {
+      await page.getByRole('button', { name: /^Aufnahme starten/ }).click();
+      await expect(page.getByText(/^REC\b/)).toBeVisible();
+      await shows(pc, scene(page), 'the Aufnahme during a take');
+      await expect(page.getByRole('heading', { name: 'Dein Datensatz ist bereit' })).toBeVisible({ timeout: 120_000 });
+      await pc.ask('lead', { on: false });
+    });
+    await test.step('they are what the camera and the arm did', async () => {
+      const { [DATASET]: takes, ...others } = await pc.ask('takes');
+      expect(others).toEqual({});
+      expect(takes).toHaveLength(2);
+      takes.forEach((take) => isWhole(take, 8));
+    });
+    await test.step('and they are in „Daten“', async () => {
+      await goesTo(page, 'Daten');
+      const card = page.getByRole('article').filter({ hasText: DATASET });
+      await expect(card.getByRole('definition').first()).toHaveText('2');
+      expect(cloud.datasets.map((each) => each.hf_repo_id || each.repo_id)).toEqual([DATASET]);
+    });
+    await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
+  });
+
+  for (const [ends, how] of Object.entries({
+    'the window is closed': async ({ pc, page, window }) => {
+      await pressesTheX({ pc, page, window });
+      const asks = page.getByRole('alertdialog');
+      await expect(asks).toContainText('eine laufende Aufnahme wird vorher noch gespeichert');
+      await pc.ask('lets_go');
+      await asks.getByRole('button', { name: 'Trotzdem schließen' }).click();
+      await expect(page.getByRole('heading', { name: 'EduBotics wird beendet' })).toBeVisible();
+      return pc.ask('ends', { how: 'closes' });
+    },
+    'Windows logs off': async ({ pc }) => {
+      await pc.ask('lets_go');
+      const ended = await pc.ask('ends', { how: 'logs_off' });
+      expect(ended.seconds, 'what Windows waits for').toBeLessThan(6);
+      // The arm link is told nothing at a logoff: it ends with the station's job, which only Windows has.
+      return { ...ended, left: ended.left.filter((each) => process.platform === 'win32' || !each.includes('edubotics_armlink')) };
+    },
+    'the window is killed': async ({ pc }) => {
+      await pc.ask('lets_go');
+      return pc.ask('ends', { how: 'dies' });
+    },
+  })) {
+    test(`keeps its take when ${ends} in the middle of the next`, async ({ lesson }) => {
+      const { pc, page } = lesson;
+      await test.step('signs in', () => signsIn(lesson));
+      await test.step('starts the environment', () => startsTheEnvironment(lesson));
+      await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 3 }));
+      await test.step('a take, and the next one has begun', async () => {
+        await page.getByRole('button', { name: /^Aufnahme starten/ }).click();
+        await expect(page.getByText('1 gespeichert', { exact: true })).toBeVisible({ timeout: 60_000 });       // the count: it stays, the chip goes after a second
+        await expect(page.getByText(/^REC\b/)).toBeVisible();
+        await page.waitForTimeout(2_000);
+      });
+      await test.step(ends, async () => {
+        const began = Date.now();
+        const ended = await how(lesson);
+        lesson.closed = true;
+        test.info().annotations.push({ type: 'seconds to the end', description: `${((Date.now() - began) / 1000).toFixed(1)}, the station alone ${ended.seconds.toFixed(1)}` });
+        expect(ended).toMatchObject({ code: 0, left: [] });
+      });
+      await test.step('the take is there', async () => {
+        const { [DATASET]: takes } = await pc.ask('takes');
+        expect(takes).toHaveLength(1);
+        isWhole(takes[0], 8);
+      });
+    });
+  }
+});

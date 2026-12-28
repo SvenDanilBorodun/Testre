@@ -14,9 +14,12 @@ session); 2 bad arguments; 3 the handle is not a usable pipe end; 4 no valid ``I
 ``IPC_HELLO_WAIT_S`` (120 s), a begun frame not completed within 2.0 s, or a frame beyond the IPC bound. Anything
 else is a crash; the board then latches by mode within 1.0 s and holds.
 
-**Order** (revision 10, C3): ``sys.setswitchinterval(SWITCH_INTERVAL_S)`` (0.5 ms; CPython's 5 ms default lets the
+**Order** (revision 10, C3): ``sys.setswitchinterval(SWITCH_INTERVAL_S)`` (1 ms; CPython's 5 ms default lets the
 board reader and the IPC threads hold the GIL across a relay tick) is the first thing ``main`` does, before any
-thread starts; then the Windows power-throttling opt-out (no-op elsewhere), the handle, discovery, the threads.
+thread starts; then the Windows power-throttling opt-out and the fine clock (no-op elsewhere), the handle, discovery, the threads.
+**Never below 1 ms.** Windows waits for Python's lock in whole milliseconds, so half a one is none: every thread that
+wanted the lock asked again without a pause and filled a processor; tied to two of them such a program stood still up to
+0.77 s, a hundred times in two minutes (C4-12b).
 
 **Threads**: the board reader (the transport's), the IPC reader (``poll`` + ``recv_bytes``; a heartbeat goes to the
 board on this thread at once), the request worker (one request at a time: a request waiting for the board never
@@ -35,7 +38,7 @@ import os
 import sys
 import threading
 
-SWITCH_INTERVAL_S = 0.0005
+SWITCH_INTERVAL_S = 0.001
 POLL_S = 0.01
 SUPERVISE_S = 0.1
 LOG_BYTES = 1_000_000
@@ -103,6 +106,7 @@ def main(argv=None, *, discover=None, clock=None) -> int:
 
     clock = clock or _clock.SYSTEM
     teleop.opt_out_of_power_throttling()
+    teleop.fine_clock()
     try:
         conn = ipc.connection_from_handle(args.ipc_handle)
     except ipc.HandleError as exc:

@@ -45,8 +45,9 @@ the board's 100 Hz cycle and leave one cycle with two frames and the next with n
 
 **Windows** (revision 7, seam SB1): ``opt_out_of_power_throttling`` sets ``ProcessPowerThrottling`` with
 ``ControlMask`` = EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION and ``StateMask`` 0 (the process is never EcoQoS and its
-timers are never coarsened, whatever window its parent owns), reads both masks back and logs them; ``mmcss`` puts
-the relay thread into the MMCSS task „Pro Audio". Both are no-ops elsewhere and never stop the arm link: a refusal
+timers are never coarsened, whatever window its parent owns), reads both masks back and logs them; ``fine_clock``
+asks for waits on a clock of 1 ms; ``mmcss`` puts
+the relay thread into the MMCSS task „Pro Audio". All are no-ops elsewhere and never stop the arm link: a refusal
 is logged in English (spike S11 decides whether that is enough).
 """
 
@@ -323,6 +324,25 @@ def opt_out_of_power_throttling(kernel32=None, platform: str = sys.platform) -> 
     except Exception as exc:  # noqa: BLE001 - scheduling never stops the arm link
         log.warning("power throttling could not be set (%s: %s); running on", type(exc).__name__, exc)
         return {"applied": False, "reason": type(exc).__name__}
+
+
+def fine_clock(winmm=None, platform: str = sys.platform) -> bool:
+    """The waits of this process that are not ``time.sleep`` (a condition's, Python's for its own lock) end on a clock of
+    1 ms, not of 15.6: Windows gives it to whoever asks. Never raises."""
+    if platform != "win32":
+        return False
+    try:
+        if winmm is None:
+            import ctypes  # noqa: PLC0415 - only where it is used
+
+            winmm = ctypes.WinDLL("winmm")
+        given = winmm.timeBeginPeriod(1) == 0
+    except Exception as exc:  # noqa: BLE001 - scheduling never stops the arm link
+        log.warning("the clock of 1 ms could not be asked for (%s: %s); running on", type(exc).__name__, exc)
+        return False
+    if not given:
+        log.warning("timeBeginPeriod(1) was refused; running on")
+    return given
 
 
 def mmcss_enter(task: str = MMCSS_TASK, avrt=None, platform: str = sys.platform):

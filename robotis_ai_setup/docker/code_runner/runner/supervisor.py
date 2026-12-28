@@ -83,15 +83,16 @@ _PATH_RE = re.compile(L.CODE_PATH_RE)
 _TOKEN_RE = re.compile(L.RUN_TOKEN_RE)
 _RUN_ID_MAX = 80
 _RUN_DIR_SAFE_RE = re.compile(r'[^A-Za-z0-9_-]')
-_JAVAC_ERROR_RE = re.compile(r'^(?P<file>[^\s:]+\.java):(?P<line>\d+): error: (?P<text>.*)$',
-                             re.MULTILINE)
+# In German (``L.JAVAC_GERMAN_FLAGS``); in English from a JDK without the German words.
+_JAVAC_ERROR_RE = re.compile(
+    r'^(?P<file>[^\s:]+\.java):(?P<line>\d+): (?:Fehler|error): (?P<text>.*)$', re.MULTILINE)
 # javac names a missing symbol on a line of its own below the error (N9).
-_JAVAC_SYMBOL_RE = re.compile(r'^\s+symbol:\s+(?P<symbol>.+)$', re.MULTILINE)
+_JAVAC_SYMBOL_RE = re.compile(r'^\s+(?P<word>[Ss]ymbol):\s+(?P<symbol>.+)$', re.MULTILINE)
 
 
 def parse_javac_output(text: str) -> dict:
     """The first javac error as ``{file, line, text}`` — with the following
-    ``symbol:`` line of THAT error appended (N9: „cannot find symbol" alone
+    ``Symbol:`` line of THAT error appended (N9: „Symbol nicht gefunden" alone
     does not say which), or the first non-empty line when no error line
     matches."""
     match = _JAVAC_ERROR_RE.search(text)
@@ -103,7 +104,7 @@ def parse_javac_output(text: str) -> dict:
     end = following.start() if following else len(text)
     symbol = _JAVAC_SYMBOL_RE.search(text, match.end(), end)
     if symbol:
-        reported += ' — symbol: ' + ' '.join(symbol.group('symbol').split())
+        reported += f' — {symbol.group("word")}: ' + ' '.join(symbol.group('symbol').split())
     # javac names a file the platform's way; the project's names have slashes.
     return {'file': match.group('file').replace('\\', '/')[:80], 'line': int(match.group('line')),
             'text': reported[:L.STDOUT_MAX_LINE_BYTES]}
@@ -640,7 +641,7 @@ class Run:
         # -g: the JVM's own null message then names the variable („"s" is
         # null"), which the [TECHNIK] line shows.
         argv = [L.PYTHON_BIN, '-I', _SANDBOX_EXEC, 'java', L.JAVAC_BIN,
-                *(f'-J{flag}' for flag in L.JAVA_FLAGS),
+                *(f'-J{flag}' for flag in (*L.JAVA_FLAGS, *L.JAVAC_GERMAN_FLAGS)),
                 '-g', '-encoding', 'UTF-8', '-d', os.path.join(self.run_dir, 'out'),
                 '-cp', L.JAVA_CLASSES_DIR, *self._java_sources()]
         return self._compile(argv, env={})

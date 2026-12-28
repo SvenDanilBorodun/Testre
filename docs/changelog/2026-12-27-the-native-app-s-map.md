@@ -1,0 +1,6 @@
+# 2026-12-27 — The native app's map (C4-13)
+
+- **`docs/NATIVE-ARCHITECTURE.md`**: the processes and who starts whom, what crosses between them, a lesson from the click to the end, what happens when each one dies, where data lies, which old code runs in it, and how to run the whole app from a checkout with a simulated arm. Until now this stood in thirteen rule files, a spec and the docstrings.
+- **`docs/NATIVE-SCHOOL-PC.md`**: the one sheet for what only a school's PC shows, in the order one goes: before the install, the first start, the window, arm and cameras, datasets under the scanner, the pupils' programs, two accounts. It collects what the packages before had each left to „a school PC".
+- **CLAUDE.md says which of its sentences are about which product**: since 3.0.0 `main` builds no WSL product, and most of the file still described one. Room for that came from what was no longer true: the counts of tests of 21 November (349 files of the page; there are 386), a pointer to a folder of another computer, and the smoke tests in an image that `main` no longer builds.
+- **The safety poster is right for the schools' product and wrong for the new one** in its most important rule: there the arm does not fall at „Stoppen" but minutes later. Written down as a condition of the first release (`docs/KNOWN-ISSUES.md`), not changed: the way the arm ends is C5-04's.

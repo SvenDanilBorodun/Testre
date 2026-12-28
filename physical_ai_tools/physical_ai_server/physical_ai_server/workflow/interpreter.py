@@ -40,7 +40,11 @@ import threading
 import time
 from typing import Any, Callable, Iterable
 
-from physical_ai_server.workflow.handlers import STATEMENT_HANDLERS, VALUE_EVALUATORS
+from physical_ai_server.workflow.handlers import (
+    STATEMENT_HANDLERS,
+    VALUE_EVALUATORS,
+    statement_command,
+)
 from physical_ai_server.workflow.student_text import student_text
 from physical_ai_server.workflow.handlers.motion import (
     WorkflowError,
@@ -891,7 +895,7 @@ class Interpreter:
             except Exception as e:
                 raise _unexpected_block_error(btype, e, value=False)
 
-            handler = STATEMENT_HANDLERS.get(btype)
+            handler = STATEMENT_HANDLERS.get(statement_command(block))
             if handler is None:
                 # A PARKED value block. It has no previousStatement, so Blockly
                 # can only leave it lying at the top level, where it does

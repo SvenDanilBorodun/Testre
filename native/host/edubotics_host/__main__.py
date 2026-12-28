@@ -122,8 +122,11 @@ def main(argv=None) -> int:
     for name in [name for name in os.environ if name.upper().startswith("WEBVIEW2_")]:
         del os.environ[name]                     # another program's wishes for its own window: its folder, its switches
     from edubotics_host import app_window as window
-    from edubotics_host import host, single_instance, texts_de
+    from edubotics_host import host, single_instance, smart_app_control, texts_de
 
+    if smart_app_control.forbids(HOME):
+        window.box_without_a_window(texts_de.SAC_BLOCKS_PILOT_DE)
+        return 0
     mutex = single_instance.Mutex()
     other = single_instance.show_the_other() if mutex.taken else 0
     if other == single_instance.SHOWN:
@@ -148,6 +151,10 @@ def main(argv=None) -> int:
     try:
         from edubotics_station.policy import STATION
 
+        try:
+            spawn.this_process_goes(spawn.STUDENT_SEES)
+        except OSError as error:                 # a full PC is then slower to hear a click
+            log(f"the window keeps its priority ({error})")
         shown = window.Window(Path(os.environ["LOCALAPPDATA"]) / STATION / "webview", args.parts, log)
         shown.open()
     except Exception as error:   # noqa: BLE001 - whatever it is, there is no window to say it in

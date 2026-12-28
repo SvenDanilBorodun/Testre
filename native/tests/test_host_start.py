@@ -20,7 +20,7 @@ NATIVE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(NATIVE / "tests" / "tools"), str(NATIVE / "host"), str(NATIVE / "engine")]
 import product_path  # noqa: E402
 from fake_webview2 import Pc, until  # noqa: E402
-from edubotics_host import __main__ as start, app_window as window, host, single_instance, texts_de  # noqa: E402
+from edubotics_host import __main__ as start, app_window as window, host, single_instance, smart_app_control, texts_de  # noqa: E402
 from edubotics_proc import log_drain  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -46,6 +46,11 @@ def lines_of(root: Path) -> str:
 
 def test_a_start_shows_the_window_first_and_the_host_gets_what_it_needs(account, monkeypatch):
     pc, given = Pc().install(monkeypatch), {}
+
+    def goes(priority: int) -> None:
+        given["place"] = priority
+        raise OSError("5: access denied")                    # it costs a line, not the window
+    monkeypatch.setattr(start.spawn, "this_process_goes", goes)
     monkeypatch.setenv("WEBVIEW2_USER_DATA_FOLDER", "/somewhere")
     monkeypatch.setenv("WebView2_Additional_Browser_Arguments", "--remote-debugging-port=9222")
 
@@ -63,6 +68,7 @@ def test_a_start_shows_the_window_first_and_the_host_gets_what_it_needs(account,
     assert given["arm"] == 0.0 and not (account / "kit").exists(), "nobody has had the robot, and nothing is written to say so"
     assert given["lock"] and given["run"] == account / "run" and given["version"] == (NATIVE.parent / "VERSION").read_text().strip()
     assert "before the folder is known" in lines_of(account)
+    assert given["place"] == start.spawn.STUDENT_SEES and "the window keeps its priority" in lines_of(account)
     assert (account / "logs" / "host-crash.txt").exists(), "a crash of this one would be written there"
     assert not [name for name in os.environ if name.upper().startswith("WEBVIEW2_")], "another program's wishes"
     assert (account / "run" / "host.lock").read_bytes() == b"", "it came to its own end"
@@ -228,3 +234,13 @@ def test_the_browser_s_folder_never_follows_the_data(account, monkeypatch):
     opened = []
     monkeypatch.setattr(window.Window, "open", lambda self: (opened.append(self.profile), 1 // 0))              # meant
     assert start.main([]) == 3 and opened == [account / "webview"]
+
+
+def test_an_unsigned_app_starts_nothing_where_smart_app_control_would_stop_it(monkeypatch):
+    """C7-01. What decides is ``test_selftest.py``'s."""
+    said: list = []
+    monkeypatch.setattr(smart_app_control, "forbids", lambda home: home == start.HOME)
+    monkeypatch.setattr(window, "box_without_a_window", said.append)
+    monkeypatch.setattr(single_instance, "Mutex", lambda: pytest.fail("it went on"))
+    monkeypatch.setattr(start.crash_report, "keep_memory_out", lambda: None)
+    assert start.main([]) == 0 and said == [texts_de.SAC_BLOCKS_PILOT_DE]

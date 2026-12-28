@@ -248,8 +248,7 @@ if account := values.pop("ACCOUNT", None):           # one of this PC's: its num
     kit_calib.ensure_own_folder = lambda root, sid, _: ((own := Path(root, "calib", sid)).mkdir(parents=True, exist_ok=True), own)[1]
     alone = policy.read
     policy.read = lambda *given: alone(*given)._replace(kit_root=Path(account[2]))
-board, own_arm_link, pc = values.pop("BOARD", None), values.pop("ARM_LINK", None), values.pop("CAMERAS", None)
-leader = values.pop("LEADER", None) or "none"
+board, own_arm_link, pc, tier = (values.pop(name, None) for name in ("BOARD", "ARM_LINK", "CAMERAS", "TIER"))
 if values.pop("THREADS", False):                     # which ones there are at the start of each child
     spawned = supervisor.spawn.spawn_child
     def noted(*given, **more):
@@ -268,12 +267,16 @@ if board or own_arm_link:                            # the product's own childre
         def argv(self, ipc_handle):
             if own_arm_link:                         # … or how its arm link begins (``test_whole_chain``)
                 return spawn.python_argv("-c", own_arm_link, "--ipc-handle", str(ipc_handle))
-            return [*super().argv(ipc_handle), "--follower", board, "--leader", leader]
+            return [*super().argv(ipc_handle), "--follower", board, "--leader", "none"]
     supervisor.children = lambda: {**the_products(), "arm_link": AtThatPort(), **cameras}
     cameras = {}
     if pc:                                           # its capture process with the cameras of a simulated PC
         import capture_rig, types
         cameras["capture"] = capture_rig.Adapter(types.SimpleNamespace(folder=Path(pc)))
+    if tier:                                         # its robot tier, and what runs in it first (``lesson_leader``)
+        import product_path
+        code = product_path.CODE + f"sys.path.append({tools!r}); {tier}; from edubotics_robot.__main__ import main; sys.exit(main())"
+        cameras["tier"] = lambda *given: spawn.python_argv("-c", code, *supervisor.tier_argv(*given)[-(4 + given[2]):])
 station.entry(sys.argv[1:])
 """
 
@@ -349,10 +352,10 @@ def a_port_of_its_own() -> int:
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
     is stopped, killed or left alone. ``values`` replace constants of ``supervisor`` or ``arm_watch``; ``HANGS``, ``REFUSED``
-    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD``, ``LEADER``, ``ARM_LINK`` and ``CAMERAS``; without ``reads`` the
-    host lives and reads nothing the station says. ``python``: the interpreter it and its children run on."""
+    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD``, ``ARM_LINK``, ``CAMERAS`` and ``TIER``; without ``reads`` the
+    host lives and reads nothing the station says. ``python``: the interpreter it and its children run on. ``web``: a build of the page."""
 
-    def __init__(self, folder: Path, values=None, reads: bool = True, python=None, **orders) -> None:
+    def __init__(self, folder: Path, values=None, reads: bool = True, python=None, web=None, **orders) -> None:
         import json
         import secrets
         import threading
@@ -370,7 +373,7 @@ class StationProcess:
         self._given = port
         self.channel, end = channel.pair()
         argv = spawn.python_argv("-c", STATION, str(Path(__file__).resolve().parent), str(self.stage.folder), json.dumps(values or {}),
-                                 "--control", str(end.number), "--web", str(write_web(folder)))
+                                 "--control", str(end.number), "--web", str(web or write_web(folder)))
         argv[0] = str(python or argv[0])
         environment = {name: value for name, value in os.environ.items() if not name.startswith(("EDUBOTICS_", "HF_"))}
         self.key = secrets.token_urlsafe(32)

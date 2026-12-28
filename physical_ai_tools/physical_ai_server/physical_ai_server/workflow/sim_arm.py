@@ -78,9 +78,12 @@ _HELD_BLOCKED_GRIPPER_RAD = -0.1
 _HELD_BLOCK_OFFSET_RAD = 0.25
 
 # How close (metres) the virtual end-effector XY must be to a placed object's XY
-# for the close to count as "on the object" for the held simulation. Generous so
-# IK round-trip rounding + the ~1.6 mm EE y-offset the IK ignores are covered.
-_GRASP_CAPTURE_RADIUS_M = 0.06
+# for the close to count as "on the object" for the held simulation: what the
+# real claws forgive with the 30 mm cube (about 15 mm), and a little for IK
+# rounding and the ~1.6 mm EE y-offset the IK ignores. It was 60 mm, where a
+# program that misses on the robot took the cube in the simulator. The 3D view
+# uses the same number (SimScene.jsx::CAPTURE_RADIUS_M).
+_GRASP_CAPTURE_RADIUS_M = 0.02
 
 
 # Longest single wait inside the player. Only a fence: `Condition.wait` raises

@@ -684,11 +684,16 @@ class _Spy:
 
 
 class _Scripted:
-    """a guard that refuses exactly the legs ``refuse(k, a, b)`` names (k = the 1-based count of judged legs)."""
+    """a guard that refuses exactly the legs ``refuse(k, a, b)`` names (k = the 1-based count of judged legs). ``too_near``: it refuses
+    the pose the arm stands in as well."""
 
-    def __init__(self, refuse=lambda k, a, b: False):
+    def __init__(self, refuse=lambda k, a, b: False, too_near=False):
         self.refuse = refuse
+        self.too_near = too_near
         self.legs = 0
+
+    def judge_pose(self, _q, _g):
+        return fg().Verdict(self.too_near, 'too_close' if self.too_near else 'clear', None)
 
     def judge_leg(self, a, b, _ga, _gb):
         self.legs += 1
@@ -925,8 +930,8 @@ def _descend_the_guard_refuses(arm, ik, guard):
 def test_wiring_a_pickup_whose_descend_the_guard_refuses_stops_at_the_hover(arm, monkeypatch):
     """Verify R-1 (fails when the choke point judges nothing): with the real guard (no arm check yet), a pickup whose
     hover leg is clear and whose descend the guard refuses — judged only at the publish choke point — is refused
-    with TOWER_TOO_CLOSE_DE after the open and the hover: nothing descends, closes or lifts into the refused
-    region."""
+    with TOWER_TOO_CLOSE_DE before the arm moves at all; and were that judgement missing, the choke point still refuses
+    it after the open and the hover: nothing descends, closes or lifts into the refused region."""
     monkeypatch.setattr(M, 'chunked_publish', _fast_publish)
     ik = _arm_ik(arm)
     guard = _guard_on(arm, ik, calibrated=False)
@@ -934,6 +939,10 @@ def test_wiring_a_pickup_whose_descend_the_guard_refuses_stops_at_the_hover(arm,
     assert found is not None
     grasp_xyz, grasp, hover = found
     ctx = _Run(arm, [float(v) for v in H.HOME[arm]] + [H.GR[arm]['open']], guard=guard, ik=ik)
+    with pytest.raises(M.WorkflowError) as excinfo:
+        M._execute_pickup(ctx, grasp_xyz, M.DEFAULT_APPROACH_HEIGHT_M, M.GRASP_ROLL_RAD, H.GR[arm]['closed'])
+    assert str(excinfo.value) == _TOO_CLOSE_DE and ctx.published == []
+    monkeypatch.setattr(M, '_refuse_grasp_at_the_tower', lambda *_a: None)
     with pytest.raises(M.WorkflowError) as excinfo:
         M._execute_pickup(ctx, grasp_xyz, M.DEFAULT_APPROACH_HEIGHT_M, M.GRASP_ROLL_RAD, H.GR[arm]['closed'])
     assert str(excinfo.value) == _TOO_CLOSE_DE
@@ -1040,7 +1049,7 @@ def test_wiring_a_jog_into_the_block_is_refused(tmp_path, monkeypatch):
     start = [0.82, 0.64, 2.38, -0.14, 0.0, H.GR['v1']['open']]
     with pytest.raises(M.WorkflowError) as excinfo:
         node.jog_joint(start, 2, 0.10)
-    assert str(excinfo.value) == _TOO_CLOSE_DE
+    assert str(excinfo.value) == M.TOWER_ARM_STANDS_DE          # 0.10 rad before the block it stands too near already
 
 
 def _arm_check_record(profile_id, tower_pose=(0.0, 0.0, 0.0)):
@@ -1127,7 +1136,7 @@ def test_wiring_scope_unknown_profile_guards_the_manual_paths_legacy_does_not(ar
             assert g.residual_m == SF.TOWER_RESIDUAL_UNCALIBRATED_M[arm]
         with pytest.raises(M.WorkflowError) as excinfo:
             node.jog_joint(start, 0, delta)
-        assert str(excinfo.value) == _TOO_CLOSE_DE
+        assert str(excinfo.value) == M.TOWER_ARM_STANDS_DE      # without an arm check 0.05 rad more are too near as well
 
 
 def test_wiring_both_managers_ask_the_node_for_their_guard(tmp_path, monkeypatch):
@@ -1220,7 +1229,7 @@ def test_wiring_a_stored_tower_pose_moves_the_jog_refusal_by_the_columns_arc(tmp
             try:
                 node.jog_joint(list(start) + [gripper], 0, 0.02)
             except M.WorkflowError as e:
-                assert str(e) == _TOO_CLOSE_DE
+                assert str(e) in (_TOO_CLOSE_DE, M.TOWER_ARM_STANDS_DE)
                 return True
             return False
         lo, hi = SCOPE_BRACKET[arm]                      # passes at the far end, refused at the near one
@@ -1240,7 +1249,7 @@ def test_wiring_a_stored_tower_pose_moves_the_jog_refusal_by_the_columns_arc(tmp
 
 def _replay_node(arm, guard_fn=None, ik=None):
     """a stub node for /workshop/replay with the real callback (and ``_fixture_guard`` when given)."""
-    fns = _node_fns('workshop_replay_callback')
+    fns = _node_fns('workshop_replay_callback', extra={'_ARM_FREED_DE': _FREED_DE})
     node = types.SimpleNamespace()
     node.published, node.replay_runs, node.notices = [], [], []
     node._arm_profile = PROFILES[arm]
@@ -1260,6 +1269,7 @@ def _replay_node(arm, guard_fn=None, ik=None):
     node._assert_no_other_active = lambda mode: (True, '')
     node._manual_leader_blocks = lambda: (False, '')
     node._profile_n = lambda: 5
+    node._manual_freed_gen = None
     model = ik if ik is not None else _arm_ik(arm)
     node._build_ik_solver = lambda: model
     node._build_replay_lead_floor_check = lambda: None
@@ -1593,15 +1603,19 @@ def test_wiring_the_chunked_replay_check_refuses_exactly_what_the_whole_polyline
 
 _REPLAY_ENDED_DE = ('Wiedergabe abgebrochen — der Handbetrieb wurde beendet, bevor sich der Arm bewegt hat. Bitte '
                     'erneut abspielen.')
+_FREED_DE = 'der Arm wurde inzwischen freigeschaltet und bleibt frei beweglich.'
+_REPLAY_FREED_DE = f'Wiedergabe abgebrochen — {_FREED_DE}'
 
 
+@pytest.mark.parametrize('who', ['beenden', 'weich'])
 @pytest.mark.parametrize('when', ['take', 'lead_in'])
-def test_wiring_a_stop_during_a_manual_replays_tower_check_starts_nothing(when):
+def test_wiring_a_stop_during_a_manual_replays_tower_check_starts_nothing(when, who):
     """X-REPLAYCHECK (R-5): „Stopp" (the universal manual abort, hand_guide(false), which bumps the exit generation)
     while /workshop/replay judges the take ends the check at its next chunk, and one that lands after the take's
     last chunk (here: while the lead-in is judged) refuses the claim: the answer is the stop sentence, no replay
     thread starts and no claim is left behind. Before, the replay claimed with the generation of AFTER the Stop and
-    drove the whole take."""
+    drove the whole take. A „weich" answered yes in that check is the same, with its own sentence: the arm is limp in
+    somebody's hand by then."""
     arm = 'v1'
     ik = _arm_ik(arm)
     g = H.GR[arm]['open']
@@ -1613,11 +1627,12 @@ def test_wiring_a_stop_during_a_manual_replays_tower_check_starts_nothing(when):
         if k == (1 if when == 'take' else 2):
             with node._mode_lock:
                 node._manual_exit_gen += 1
+                node._manual_freed_gen = node._manual_exit_gen if who == 'weich' else None
     spy = _Counting(_guard_on(arm, ik), on_call=beenden)
     node = _replay_node(arm, guard_fn=lambda: spy, ik=ik)
     node.joints = rows[0][:6]
     resp = node.callback(_replay_request(rows), _response())
-    assert resp.success is False and resp.message == _REPLAY_ENDED_DE, resp.message
+    assert resp.success is False and resp.message == (_REPLAY_ENDED_DE if who == 'beenden' else _REPLAY_FREED_DE)
     assert node.replay_runs == [] and node.published == []
     assert node._manual_transient_ops == 0 and node.on_manual is False
     if when == 'take':
@@ -1985,3 +2000,39 @@ def test_the_node_hands_the_guard_the_slopes_the_arm_model_reads():
     src = (_PKG / 'physical_ai_server.py').read_text(encoding='utf-8')
     assert "'tilt': calibration['tilt']" in src
     assert "'tilt': (0.0, 0.0) if simulated else got.data.get('tilt')" in src
+
+
+@pytest.mark.parametrize('too_near', (False, True))
+@pytest.mark.parametrize('what', ('a move', 'a Position', 'the way home', 'the way home by hand'))
+def test_a_refusal_speaks_of_the_arm_when_no_other_target_would_help(what, too_near, monkeypatch):
+    """Led to the tower by a hand, the arm was refused every program and every click with „bitte ein Ziel weiter vorne … wählen“, and the
+    block „Grundstellung“ said so too, which has no target."""
+    from physical_ai_server.workflow import home_planner
+    monkeypatch.setattr(M, 'chunked_publish', _fast_publish)
+    a, b = list(_hover('v1', 0.18, 20.0)) + [0.9], list(_hover('v1', 0.18, -20.0)) + [0.9]
+    guard = _Scripted(lambda _k, _a, _b: True, too_near=too_near)
+    ctx = _Run('v1', a, guard=guard)
+    does = {'a move': lambda: M.safe_move(ctx, a, b, 2.5), 'a Position': lambda: M._move_to_position(ctx, 'Hier', b[:5], None),
+            'the way home': lambda: M.home(ctx, {}),
+            'the way home by hand': lambda: home_planner.plan_floor_checked_home_route(ctx, a, list(H.HOME['v1']) + [0.9], 3.0, tower=guard)}
+    with pytest.raises(M.WorkflowError) as excinfo:
+        does[what]()
+    other = home_planner.TOWER_HOME_REFUSED_DE if 'home' in what else _TOO_CLOSE_DE
+    assert str(excinfo.value) == (M.TOWER_ARM_STANDS_DE if too_near else other) and ctx.published == []
+
+
+def test_an_arm_that_no_way_leaves_is_never_told_to_choose_another_target():
+    """FAILS FIRST. The guard adds the space between two samples (1.5 mm) to every way it looks at closely, not to a leg of no length. An
+    arm that stood within these 1.5 mm was refused every program and read „bitte ein Ziel weiter vorne … wählen“ each time."""
+    guard = fg().make_guard(H.PROFILE['v1'], _arm_ik('v1').guard_frames, base_axis_x=_arm_ik('v1').base_axis_x)
+    stand = lambda j1: [j1, 0.62, 0.504, -0.417, 0.735, 0.862]                          # beside the mast, the arm's back toward it
+    clear, near = 0.0, 0.9
+    assert guard.judge_pose(stand(clear)[:5], 0.862).margin_m > 0.0 > guard.judge_pose(stand(near)[:5], 0.862).margin_m
+    for _ in range(40):
+        middle = 0.5 * (clear + near)
+        clear, near = (middle, near) if guard.judge_pose(stand(middle)[:5], 0.862).margin_m > -0.5 * SF.TOWER_SAMPLE_M else (clear, middle)
+    here = stand(near)
+    assert M.tower_leg_verdict(guard, here, here, 5) is None                             # the leg of no length passes
+    for target in (list(H.HOME['v1']), list(_hover('v1', 0.18, 20.0)), list(_hover('v1', 0.18, -20.0)), [near, 1.0, 0.9, 0.0, 0.735]):
+        refused = M.tower_leg_verdict(guard, here, target + [0.862], 5)
+        assert refused is not None and str(M.tower_refusal(refused, guard, here, 5)) == M.TOWER_ARM_STANDS_DE, target

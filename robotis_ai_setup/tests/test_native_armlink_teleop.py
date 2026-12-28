@@ -37,6 +37,7 @@ for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "nativ
 
 import arm_spec  # noqa: E402
 import hostbuild  # noqa: E402
+import reference_paths  # noqa: E402
 from edubotics_armlink import __main__ as armlink_main  # noqa: E402
 from edubotics_armlink import client as C  # noqa: E402
 from edubotics_armlink import ipc  # noqa: E402
@@ -2249,7 +2250,7 @@ class Process(unittest.TestCase):
         main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
         body = [s for s in main.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))]
         self.assertEqual(ast.unparse(body[0]), "sys.setswitchinterval(SWITCH_INTERVAL_S)")
-        self.assertEqual(armlink_main.SWITCH_INTERVAL_S, 0.0005)
+        self.assertEqual(armlink_main.SWITCH_INTERVAL_S, 0.001)
         # Nothing in the package starts a thread when it is imported: the first thread comes after main's first line.
         for name in ("client", "link", "ipc", "teleop", "board_client", "rail", "discovery", "transport"):
             with self.subTest(module=name):
@@ -2271,7 +2272,29 @@ class Process(unittest.TestCase):
         self.assertEqual(child.wait(HANG_GUARD_S), 0, child.said)
         with open(report, encoding="utf-8") as fh:
             up = json.loads(fh.readline())
-        self.assertEqual(up["switch_interval"], 0.0005)
+        self.assertEqual(up["switch_interval"], 0.001)
+
+    def test_nobody_asks_for_a_turn_that_windows_cannot_wait_for(self):
+        """CPython on Windows waits for its lock ``(DWORD)(us / 1000)`` milliseconds (``Python/condvar.h``). Below one that is none, and each thread
+        that wants the lock asks again without a pause and fills a processor. No other system shows it, so the value itself is held here, for
+        every process of ours. ``last_error.py`` is none: it shows how a reason gets lost between two calls when another thread gets its
+        turn there, and needs threads that ask without a pause for it."""
+        asked = {}
+        for root in ("native", reference_paths.SERVER_PACKAGE, os.path.join("robotis_ai_setup", "docker")):
+            for folder, _, names in os.walk(os.path.join(_REPO, root)):
+                for name in (each for each in names if each.endswith(".py")):
+                    path = os.path.join(folder, name)
+                    with open(path, encoding="utf-8") as fh:
+                        text = fh.read()
+                    if "setswitchinterval" not in text:
+                        continue
+                    tree = ast.parse(text)
+                    known = {ast.unparse(n.targets[0]): n.value for n in tree.body if isinstance(n, ast.Assign)}
+                    for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func).endswith("setswitchinterval")):
+                        value = known.get(ast.unparse(call.args[0]), call.args[0])
+                        asked[os.path.relpath(path, _REPO).replace(os.sep, "/"), call.lineno] = ast.literal_eval(value)
+        self.assertEqual({where for (where, _), s in asked.items() if s < 0.001}, {"native/tests/tools/last_error.py"},
+                         "Windows makes nothing of it")
 
 
 if __name__ == "__main__":

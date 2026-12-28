@@ -554,6 +554,12 @@ def pieces(rig) -> list:
     return [given[2] for what, given in rig.asked() if what == "trajectory"]
 
 
+def sets_out(rig, number: int = 1) -> None:
+    """The node's ``number``-th movement is on its way. Asked for is not: what falls between its number and its place in the pipe keeps it from
+    setting out at all, and then there is nothing to stop (GitHub's Linux, 2026-12-28)."""
+    rig.until(lambda: pieces(rig).count("program") == number and rig.link.state == "moving")
+
+
 REFUSED = ["busy", "session", "overtaken", "torque_off", "latched", "bus_fault", "collision_latched", "link_stale", "bad_mode", "non_finite",
            "unknown_joints", "time_range", "traj_too_large", "armlink_gone"]
 
@@ -622,7 +628,7 @@ def test_a_second_without_a_heartbeat_ends_a_program_that_was_waiting_and_nothin
 def test_whoever_wakes_first_after_a_standstill_nothing_goes_to_the_arm(quick, first):
     """The heartbeat, the program and the reading come back in any order."""
     quick.student.starts(("replay",))
-    quick.until(lambda: pieces(quick).count("program") == 1)
+    sets_out(quick)
     quick.link.on_its_thread(lambda: setattr(quick.link, "sampling", False))
     sent, beat = len(pieces(quick)), quick.bridge.heartbeat
     if first == "the program":                   # the node's sensor loop has not turned yet, so no heartbeat goes out
@@ -673,7 +679,7 @@ def row():
 def test_a_movement_that_was_on_its_way_when_the_cable_went_is_no_second_news(swift):
     """Its answer comes after the rail was shut, and says less."""
     swift.student.starts(("replay",), ("home",), seconds=1)
-    swift.until(lambda: pieces(swift).count("program") == 1)
+    sets_out(swift)
     time.sleep(0.3)                              # it has its answer, and the next one is not on its way yet
     swift.link.lose("trajectory")
     swift.link.meanwhile("trajectory", lambda: swift.link.link_state("lost", "absent", "no_board"))
@@ -778,7 +784,7 @@ def test_the_same_fault_after_the_next_press_is_news(swift):
 def test_a_board_that_restarted_under_a_motion_is_said_and_under_a_resting_arm_the_card_says_it(swift, moves):
     if moves:
         swift.student.plays(10)
-        swift.until(lambda: pieces(swift).count("program") == 1)
+        sets_out(swift)
     swift.link.restart(holding=False)
     assert swift.state("failed")["message"] == ours.ARM_BOARD_RESTARTED_DE
     swift.until(lambda: swift.server._manual_replay_thread is None)
@@ -882,7 +888,7 @@ def test_a_program_that_gets_no_torque_while_the_rail_is_shut_is_told_what_leads
 def test_whoever_locks_the_arm_after_a_moment_without_readings_disturbs_no_program(quick):
     """The arm link stood still for less than the board's second: the newest reading says nothing any more, and the program moves."""
     quick.student.starts(("replay",), ("home",), seconds=4)
-    quick.until(lambda: pieces(quick).count("program") == 1)
+    sets_out(quick)
     before = len(quick.asked())
     quick.link.sampling = False
     time.sleep(0.55)                             # more than ``AGE_S``, and far from the second that is a break
@@ -947,7 +953,7 @@ def test_a_movement_in_the_very_moment_of_the_press_does_not_outrun_it(swift):
         time.sleep(0.1)
         return looks()
     swift.student.starts(("replay",), ("home",), ("wait", 5.0), ("home",), seconds=1)
-    swift.until(lambda: pieces(swift).count("program") == 1)
+    sets_out(swift)
     motions.under_way = and_a_movement
     assert swift.activate().success
     assert swift.state("active")["message"] == "Der Roboter ist aktiv."

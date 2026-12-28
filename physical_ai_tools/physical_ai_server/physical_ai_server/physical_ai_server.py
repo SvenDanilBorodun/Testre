@@ -122,6 +122,7 @@ from physical_ai_server import signal_status
 from physical_ai_server.communication.capture_timeline import GridSampler, SlotSampler, TakeIntegrity
 from physical_ai_server.communication.communicator import Communicator
 from physical_ai_server.communication.patience import Patience, WAIT_MAX_S
+from physical_ai_server.data_processing import camera_pictures
 from physical_ai_server.data_processing import dataset_paths
 from physical_ai_server.data_processing import dataset_sync
 from physical_ai_server.data_processing import frame_timing
@@ -231,6 +232,8 @@ _HOME_GLIDE_REJUDGE_RAD = 2 * 2.0 * math.pi / 4096
 # German rather than queueing (the callbacks run on the reentrant preempt group,
 # so a refusal is immediate and never starves the heartbeat).
 _MANUAL_LOCK_TIMEOUT_S = 2.0
+# The end of the sentence for whoever's order an „Arm freischalten" has overtaken.
+_ARM_FREED_DE = 'der Arm wurde inzwischen freigeschaltet und bleibt frei beweglich.'
 # F6 — a follower JointState older than this (seconds) is treated as STALE: a
 # driven jog/replay refuses rather than seed from a frozen pose.
 _FOLLOWER_JOINT_MAX_AGE_S = 1.0
@@ -405,12 +408,16 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
         # + persistent flag are mutated ONLY under _mode_lock, so the derived
         # on_manual can never be cleared while another manual op still owns the arm.
         #   INVARIANT: on_manual == (_manual_persistent or _manual_transient_ops > 0)
-        # _manual_exit_gen is bumped by every „Beenden" hard-exit so a jog/replay
+        # _manual_exit_gen is bumped by every „Beenden" hard-exit, and by every
+        # „weich" answered yes (the person's hand comes last), so a jog/replay
         # that committed (snapshotted the old generation) but has not driven yet
         # ABORTS instead of driving the arm after the session was torn down.
+        # _manual_freed_gen is the number the last „weich" gave: whoever aborts
+        # reads from it which of the two it was.
         self._manual_transient_ops = 0
         self._manual_persistent = False
         self._manual_exit_gen = 0
+        self._manual_freed_gen = None
 
         # D8 — leader-arm Vormachen. A SEPARATE claim from the manual arbiter: the follower
         # is teleoperated (torqued, driven by the leader broadcaster), so on_manual must NOT
@@ -2965,10 +2972,7 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
             # SourceWatch's (owner decision 2026-12-13). Every frozen camera is named in the log,
             # each at most every 5 s on its own throttle, so a second frozen camera is never
             # swallowed by the first one's.
-            seen = run.camera_pictures.get(name)
-            if seen is None or seen[0] != data:
-                run.camera_pictures[name] = (data, now)
-            elif now - seen[1] > thr:
+            if run.camera_pictures.same_for_s(name, data, now) > thr:
                 stale.append(name)
                 if now - run.stale_warned_at.get(name, -math.inf) >= 5.0:
                     run.stale_warned_at[name] = now
@@ -5018,7 +5022,7 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
         if guard is not None:
             verdict = _motion.tower_leg_verdict(guard, arm + [grip], q_end, n)
             if verdict is not None:
-                raise _motion.tower_refusal(verdict)
+                raise _motion.tower_refusal(verdict, guard, arm + [grip], n)
 
         world = (0.0, 0.0, 0.0)
         fk = ik.fk(q_end[:n])
@@ -5105,7 +5109,9 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                 # generation while we waited on _manual_lock means the session was
                 # torn down; do NOT drive the (re-torqued) arm after it.
                 if self._manual_exit_gen != exit_gen:
-                    response.message = 'Handbetrieb wurde beendet.'
+                    response.message = (f'Bewegung nicht ausgeführt — {_ARM_FREED_DE}'
+                                        if self._manual_exit_gen == self._manual_freed_gen
+                                        else 'Handbetrieb wurde beendet.')
                     return response
                 # F2 — re-validate the record flag INSIDE _manual_lock: a record
                 # start could have grabbed the lock first between our pre-check and
@@ -5276,10 +5282,6 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
         home = getattr(profile, 'home_joints_rad', None)
         if home is None or len(home) != n:
             home = _motion.HOME_JOINTS_RAD
-        q_start = [float(v) for v in joints[:n + 1]]
-        q_home = [float(v) for v in home] + [q_start[n]]
-        if target is not None:
-            q_home = [float(v) for v in target[:n + 1]]
 
         def _log(text):
             if quiet:
@@ -5298,7 +5300,11 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
             zones=None,
             log=_log,
             num_arm_joints=n,
+            home_joints_rad=home,
+            observe_pose_joints=getattr(profile, 'observe_pose_joints', None),
         )
+        q_start = _motion.start_pose(shim, [float(v) for v in joints[:n + 1]])
+        q_home = [float(v) for v in (target[:n + 1] if target is not None else [*home, q_start[n]])]
         fixture_guard = getattr(self, '_fixture_guard', None)
         guard = fixture_guard() if callable(fixture_guard) else None
         if guard is None:
@@ -5566,6 +5572,8 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                     return
                 if getattr(self, '_manual_record_active', False):
                     return
+                if time.monotonic() - self._manual_last_activity_mono < _MANUAL_IDLE_RETORQUE_S:
+                    return  # somebody freed the arm between the look above and the lock
                 # Re-torque (idempotent) so a limp arm is re-locked; keep on_manual
                 # if it fails so we retry next cycle rather than releasing onto a
                 # limp arm. A confirmed-ON torque state needs no switch.
@@ -5651,7 +5659,17 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                                     'aus — bitte kurz warten.')
                 return response
             try:
-                # Persistent session already claimed under _mode_lock above.
+                # A „Beenden" that got the arm first has closed the session claimed
+                # above. Open it again, or say who owns the arm since: a program
+                # could start over a limp arm without one.
+                with self._mode_lock:
+                    ok, msg = self._assert_no_other_active('manual')
+                    if ok:
+                        self._manual_persistent = True
+                        self._recompute_on_manual_locked()
+                if not ok:
+                    response.message = msg
+                    return response
                 if not self._set_follower_torque(False):
                     # Could not make the arm limp; it stays torqued (SAFE, not
                     # limp) → restore the prior persistent state rather than dangle
@@ -5663,9 +5681,20 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                                         '— bitte die Umgebung neu starten.'
                                         + self._last_torque_reason())
                     return response
+                # The hand comes last and wins: whoever was given an order before
+                # this yes and still waits (for the arm, or for a playback's check)
+                # finds the number changed and neither locks nor moves the arm.
+                with self._mode_lock:
+                    self._manual_exit_gen += 1
+                    self._manual_freed_gen = self._manual_exit_gen
                 response.success = True
-                response.message = ('Arm ist frei beweglich — du kannst ihn von '
-                                    'Hand führen.')
+                # An open take by hand locks the arm at its end; whoever records holds
+                # it. No refusal: Vormachen's keepalive answers one with a „fest",
+                # which would end another page's take.
+                response.message = (
+                    'Arm ist frei beweglich, bis die laufende Aufnahme endet.'
+                    if self._manual_record_timer is not None else
+                    'Arm ist frei beweglich — du kannst ihn von Hand führen.')
                 return response
             finally:
                 try:
@@ -5674,6 +5703,7 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                     pass
 
         # enabled == False → exit manual mode / re-lock.
+        was_held = self._follower_torque_on is not False
         self._manual_last_activity_mono = time.monotonic()
         # FIX 4 — register the „Beenden" intent BEFORE the re-torque (and before we
         # even block on _manual_lock) so a committed jog/replay that snapshotted the
@@ -5690,6 +5720,12 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                                 'und erneut „Beenden" drücken.')
             return response
         try:
+            if was_held and self._follower_torque_on is False:
+                # Held when this was pressed, limp now: somebody freed the arm while
+                # this waited for it, and has it in a hand. An arm that was limp
+                # already is always locked: the page's own keepalive is a „weich" too.
+                response.message = _ARM_FREED_DE[0].upper() + _ARM_FREED_DE[1:]
+                return response
             # Stop any active recording session first (its timer + limp arm).
             self._manual_record_active = False
             self._cancel_manual_record_cap_timer()  # F4 one-shot no longer needed
@@ -5799,7 +5835,17 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                         self._recompute_on_manual_locked()
                     response.message = 'Es läuft bereits eine Aufnahme.'
                     return response
-                # Persistent session already claimed under _mode_lock above.
+                # A „Beenden" that got the arm first has closed the session claimed
+                # above. Open it again, or say who owns the arm since: a program
+                # could start over a limp arm without one.
+                with self._mode_lock:
+                    ok, msg = self._assert_no_other_active('manual')
+                    if ok:
+                        self._manual_persistent = True
+                        self._recompute_on_manual_locked()
+                if not ok:
+                    response.message = msg
+                    return response
                 if not self._set_follower_torque(False):
                     # Arm stays torqued (SAFE, not limp) → restore prior state.
                     with self._mode_lock:
@@ -5836,6 +5882,7 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                     pass
 
         if action in ('stop', 'cancel'):
+            was_held = self._follower_torque_on is not False
             self._manual_last_activity_mono = time.monotonic()
             acquired = self._manual_lock.acquire(timeout=6.0)
             if not acquired:
@@ -5843,6 +5890,9 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                                     'warten und erneut versuchen.')
                 return response
             try:
+                # As „fest" does: held when this was pressed (its take was over),
+                # limp now — somebody has freed the arm since, and it stays free.
+                freed = was_held and self._follower_torque_on is False
                 self._manual_record_active = False
                 # Cancel the F4 cap-finish one-shot (if the RECORD_MAX_S auto-stop
                 # scheduled it) so it doesn't re-torque / re-clear behind us.
@@ -5858,11 +5908,12 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                 buf = list(self._handguide_buffer)
                 if action == 'cancel':
                     self._handguide_buffer = []
-                    if not self._retorque_follower_or_keep_locked(response):
-                        return response  # keep the session (arm may be limp)
-                    with self._mode_lock:
-                        self._manual_persistent = False
-                        self._recompute_on_manual_locked()
+                    if not freed:
+                        if not self._retorque_follower_or_keep_locked(response):
+                            return response  # keep the session (arm may be limp)
+                        with self._mode_lock:
+                            self._manual_persistent = False
+                            self._recompute_on_manual_locked()
                     response.success = True
                     response.message = 'Aufnahme verworfen.'
                     return response
@@ -5874,7 +5925,7 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                 points_json = json.dumps({
                     'fps': _MANUAL_RECORD_FPS, 'points': points,
                 })
-                if not self._retorque_follower_or_keep_locked(response):
+                if not freed and not self._retorque_follower_or_keep_locked(response):
                     # The arm could not be re-locked (e.g. a Feetech joint parked
                     # on its position-map edge). The session stays claimed — that
                     # safety half is unchanged — but the TAKE is returned anyway:
@@ -6312,6 +6363,10 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
         with self._mode_lock:
             session_gen = self._manual_exit_gen
 
+        def _ended_de():
+            return (f'Wiedergabe abgebrochen — {_ARM_FREED_DE}'
+                    if self._manual_exit_gen == self._manual_freed_gen else MANUAL_REPLAY_ENDED_DE)
+
         def _notice(text):
             # Resolved at call time: the ast-loaded node stubs of the manual
             # tests carry no _publish_manual_notice.
@@ -6397,7 +6452,7 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                 judge_replay_tower(guard, [p[:n + 1] for p in points], n, notice=_notice,
                                    should_stop=lambda: self._manual_exit_gen != session_gen)
         except TowerCheckStopped:
-            return _answer(MANUAL_REPLAY_ENDED_DE)
+            return _answer(_ended_de())
         except WorkflowError as e:
             return _answer(str(e))
         speed = clamp_speed(request.speed)
@@ -6502,9 +6557,9 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
             if ok and existing is not None and existing.is_alive():
                 ok, msg = False, 'Es läuft bereits eine Wiedergabe.'
             if ok and self._manual_exit_gen != session_gen:
-                # X-REPLAYCHECK — a „Beenden" after the take's last piece or
-                # while the lead-in was judged: never drive after it.
-                ok, msg = False, MANUAL_REPLAY_ENDED_DE
+                # X-REPLAYCHECK — a „Beenden" or a „weich" after the take's last
+                # piece or while the lead-in was judged: never drive after it.
+                ok, msg = False, _ended_de()
             if ok:
                 # FIX 1 — a replay is a TRANSIENT op: it claims a refcount slot for the
                 # duration of the drive (released in _run_replay's finally), instead of
@@ -6611,12 +6666,15 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                     'Bewegung beschäftigt. Bitte erneut abspielen.')
                 return
             # FIX 4 — a „Beenden" bumped the exit generation while we waited on
-            # _manual_lock → the session was torn down; do NOT drive after it.
+            # _manual_lock → the session was torn down; do NOT drive after it. So
+            # did a „weich": the arm is limp in somebody's hand.
             if self._manual_exit_gen != exit_gen:
                 self.get_logger().warning(
-                    'replay aborted — Handbetrieb was ended before the drive '
-                    'started.')
-                self._publish_manual_notice(MANUAL_REPLAY_ENDED_DE)
+                    'replay aborted — Handbetrieb was ended, or the arm freed, before '
+                    'the drive started.')
+                self._publish_manual_notice(
+                    f'Wiedergabe abgebrochen — {_ARM_FREED_DE}'
+                    if self._manual_exit_gen == self._manual_freed_gen else MANUAL_REPLAY_ENDED_DE)
                 return
             # FIX 2 — a record start seized the (limp) arm between the callback's
             # claim and here; driving now would fight the student's hand. Mirror
@@ -8245,7 +8303,7 @@ class _CloudRun:
         self.sources = None                # cloud_schedule.SourceWatch, built with the schedule
         self.withholding = False           # observations withheld for a stale source (logged on change)
         self.stale_camera = None           # the FIRST frozen expected camera, or None
-        self.camera_pictures = {}          # expected camera -> (JPEG bytes, time they last changed)
+        self.camera_pictures = camera_pictures.CameraPictures()
         self.stale_warned_at = {}          # expected camera -> time its stale line was last logged
         self.extra_cameras_warned = False
         self.last_leader_check = -math.inf

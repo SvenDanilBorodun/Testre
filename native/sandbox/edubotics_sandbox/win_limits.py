@@ -38,7 +38,7 @@ CPU_HARD_CAP = 0x1 | 0x4                                     # ENABLE | HARD_CAP
 # The JVM writes UTF-8 whatever the PC's code page, and keeps its temporary files in the run's folder. The rest is what the
 # container gives a program without a word: a priority that is no priority (on Windows the highest one would be the engine's
 # own), no screen, so that a window ends in the same exception instead of opening where nobody sees it, and English numbers
-# and messages on every PC (parse_javac_output reads javac's: a German Windows would say „Fehler:").
+# and messages on every PC; only javac speaks German (runner_limits.JAVAC_GERMAN_FLAGS, last on its line).
 JAVA_FLAGS = ("-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Djava.io.tmpdir={run_dir}",
               "-Djdk.net.unixdomain.tmpdir={run_dir}", f"-XX:MaxRAM={JVM_RAM_BYTES}", "-XX:-UseThreadPriorities",
               "-Djava.awt.headless=true", "-Duser.language=en", "-Duser.country=US")

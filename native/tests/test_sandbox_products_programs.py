@@ -61,7 +61,7 @@ def _run_all(rig, language: str) -> None:  # noqa: F811
         program = rig.run({ENTRY[language]: text}, language, answers=answers)
         if program.end != {"ev": "exited", "code": 0} or (name in methods and name not in [method for method, _ in program.calls]):
             wrong[name] = program.story()
-    assert len(programs) == 36 and wrong == {}, "one starter, 33 calls, 2 types"
+    assert len(programs) == 37 and wrong == {}, "one starter, 34 calls, 2 types"
 
 
 @pytest.mark.depsfree

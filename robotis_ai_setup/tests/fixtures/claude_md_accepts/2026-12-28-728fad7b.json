@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-28",
+ "reason": "C7-01, the check of 2026-12-28: a line nobody can read is not no line, one setup at a time, what stays is said, the self-test under DataRoot",
+ "changes": [
+  ".claude/rules/native-packaging.md: 3 line(s) removed or changed, 3 added or changed (see git diff)"
+ ]
+}

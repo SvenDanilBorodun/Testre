@@ -147,7 +147,8 @@ class Stage:
     """The simulated PC of a process, from outside: ``cameras`` are ``Camera``'s arguments, in their sockets 1, 2, …"""
 
     def __init__(self, folder: Path, cameras: list, verdict=("", ""), **values) -> None:
-        """``values``: constants of the package's modules and of today's, as the process has them."""
+        """``values``: constants of the package's modules and of today's, as the process has them. A camera with ``kit``, the port of
+        a ``kit_camera.Truth``, looks at that kit."""
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         (self.folder / "pc.json").write_text(json.dumps({"cameras": cameras, "verdict": verdict, "values": values}), "utf-8")
@@ -264,6 +265,11 @@ def _main() -> None:
         assert having, name
         for module in having:
             setattr(module, name, value)
+    for how in given["cameras"]:
+        if kit := how.pop("kit", None):
+            import kit_camera
+
+            how["eye"] = kit_camera.Eye(kit)
     drawer = {how["name"]: fake_pc.Camera(**{**how, "kind": tuple(how.get("kind", fake_pc.TOWER_KIND))}) for how in given["cameras"]}
     pc = fake_pc.PC(*drawer.values())
     done = 0

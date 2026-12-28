@@ -106,9 +106,7 @@ import hashlib
 import json
 import math
 import os
-import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -944,24 +942,18 @@ def _refuse_the_key(path: str) -> None:
 
 
 def _signed_by_openssl(key: str, message: bytes) -> bytes:
-    """The DER signature of ``message``. openssl alone gets the key's path; it asks
-    for the passphrase on the terminal itself, and what it writes to stderr names
-    the path, so it is not shown."""
-    with tempfile.TemporaryDirectory() as folder:
-        challenge = os.path.join(folder, 'challenge')
-        with open(challenge, 'wb') as fh:
-            fh.write(message)
-        try:
-            done = subprocess.run(  # noqa: S603
-                ['openssl', 'dgst', '-sha256', '-sign', key, challenge],  # noqa: S607
-                capture_output=True)
-        except OSError:
-            raise SystemExit('[FEHLER] openssl wurde nicht gefunden: Es muss im '
-                             'PATH dieses Fensters stehen.') from None
-    if done.returncode != 0:
+    """The DER signature of ``message``; openssl alone gets the key's path."""
+    sys.path.insert(0, str(_NATIVE / 'firmware' / 'hat_a'))
+    import sig_der_to_raw
+
+    try:
+        return sig_der_to_raw.signed_by_openssl(key, message)
+    except sig_der_to_raw.NoOpenssl:
+        raise SystemExit('[FEHLER] openssl wurde nicht gefunden: Es muss im '
+                         'PATH dieses Fensters stehen.') from None
+    except sig_der_to_raw.NotSigned:
         raise SystemExit('[FEHLER] openssl hat nicht unterschrieben: Stimmt das '
-                         'Passwort, und ist das Medium noch da?')
-    return done.stdout
+                         'Passwort, und ist das Medium noch da?') from None
 
 
 def _ask_about_the_jig(bus, signs) -> None:

@@ -65,10 +65,10 @@ def ends(rig, within_s: float = 30.0) -> dict:
 
 def without_its_leader(rig, sentence_de: str) -> dict:
     """The arm is home and well, and only the leader is not: the robot is active, and its card says so and why."""
-    card = ends(rig)
+    boxes, card = rig.notices(), ends(rig)
     assert (card["state"], card["message"], card["has_leader"]) == ("active", texts_de.lead_again(sentence_de), False)
     assert asked(rig)[-1] == "off" and rig.bridge.rail.shut_de == "" and not rig.bridge.rail.claimed
-    assert rig.link.state == "hold" and rig.notices() == [], "the card is enough"
+    assert rig.link.state == "hold" and rig.notices() == boxes, "the card is enough"
     return card
 
 
@@ -183,12 +183,14 @@ def refusal(kind: str):
     from physical_ai_server.workflow.handlers.motion import WorkflowError
 
     return {"floor": home_planner.FloorRefusal("… Grundstellung …"),
-            "tower": home_planner.TowerRefusal("… Grundstellung …", "too_close"),
+            "tower": home_planner.TowerRefusal(home_planner.TOWER_HOME_REFUSED_DE, "too_close"),
+            "beside the tower": home_planner.TowerRefusal("Der Arm steht zu nah am Kameraturm.", "too_close"),
             "unjudged": home_planner.TowerRefusal("Der Abstand zum Kameraturm lässt sich nicht prüfen.", "unjudgeable"),
             "no model": WorkflowError("Roboter-Beschreibung nicht verfügbar.")}[kind]
 
 
 @pytest.mark.parametrize("kind, says", [("floor", texts_de.LEADER_TOO_LOW_DE), ("tower", texts_de.LEADER_AT_THE_TOWER_DE),
+                                        ("beside the tower", "Der Arm steht zu nah am Kameraturm."),
                                         ("unjudged", "Der Abstand zum Kameraturm lässt sich nicht prüfen."),
                                         ("no model", "Roboter-Beschreibung nicht verfügbar.")])
 def test_a_way_the_planner_refuses_moves_nothing(rig, link, kind, says):
@@ -216,6 +218,19 @@ def test_what_a_busy_pc_misses_is_asked_again(rig, link, code):
 def test_what_a_busy_pc_misses_three_times_is_said(rig, link):
     link.answer("teleop_on", "busy", "busy", "busy")
     without_its_leader(rig, sentence("busy"))
+
+
+def test_after_a_stop_the_arm_is_moved_again_without_its_leader(rig, link):
+    """What the STOP key has shut only an activation opens, and one whose leader cannot lead is one: „aktiv“ on the card, and each step by
+    hand refused, would be the worst of both."""
+    assert ends(rig)["message"] == agent.MSG_ACTIVE_TELEOP
+    link.latch("stop_key")
+    rig.state("failed")
+    link.answer("teleop_prepare", "leader_fingerprint")
+    without_its_leader(rig, sentence("leader_fingerprint"))
+    there = [*HOME[:4], 0.2, HOME[5]]
+    rig.server.rail.publish(bridge_rig.message([(0.5, there)]))
+    rig.until(lambda: link.position == pytest.approx(there))
 
 
 def test_an_arm_nobody_sees_any_more_is_no_active_one(rig, link):

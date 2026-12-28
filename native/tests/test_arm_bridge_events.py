@@ -258,14 +258,15 @@ def test_a_leader_the_arm_link_found_in_part_is_named_in_its_row(rig):
 def test_a_station_that_reads_nothing_holds_nobody_up(rig):
     """The pipe is full: whoever writes into it waits. The heartbeats and the readings do not."""
     held = threading.Event()
-    rig.control.send = lambda event, **fields: held.wait(10)
+    rig.control.send = lambda event, **fields: held.wait(60)     # longer than anything here is waited for
     rig.link.link_state("ok", "ok", "ok")
     time.sleep(0.6)
     begun, heard = time.monotonic(), len(rig.joints)
-    time.sleep(1.0)
-    sent = [call for call in rig.link.calls if call.what == "heartbeat" and call.at > begun]
-    held.set()
-    assert len(sent) >= 18 and len(rig.joints) - heard > 40
+    try:                                         # however long a busy PC takes for them: who waits behind the pipe sends none
+        rig.until(lambda: sum(call.what == "heartbeat" and call.at > begun for call in list(rig.link.calls)) >= 18
+                  and len(rig.joints) - heard > 40)
+    finally:
+        held.set()
 
 
 def test_a_row_goes_out_when_something_of_it_is_new_or_nothing_was_for_two_seconds(rig):

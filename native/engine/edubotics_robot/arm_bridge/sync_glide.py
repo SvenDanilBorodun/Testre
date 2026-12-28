@@ -182,7 +182,8 @@ class _Way:
         except home_planner.FloorRefusal:
             raise _Over(texts_de.LEADER_TOO_LOW_DE) from None
         except home_planner.TowerRefusal as refused:
-            raise _Over(texts_de.LEADER_AT_THE_TOWER_DE if refused.reason == "too_close" else str(refused)) from None
+            says_de = str(refused)               # that the arm itself stands too near is so wherever the leader is
+            raise _Over(texts_de.LEADER_AT_THE_TOWER_DE if says_de == home_planner.TOWER_HOME_REFUSED_DE else says_de) from None
         except WorkflowError as refused:
             raise _Over(str(refused)) from None
 

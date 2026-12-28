@@ -341,6 +341,11 @@ def test_a_leader_that_is_not_limp_is_named_and_the_robot_is_active_without_it(t
         assert lesson.kernel()["state_name"] == "hold" and "MODE" not in orders(lesson)[orders(lesson).index("TRAJ") + 1:], "asked once"
 
         assert lesson.end_of(lesson.starts(*MOVES)) == ("finished", ""), "at once"
+        lesson.board.press_the_key()
+        page.state("failed", 10.0)
+        lesson.board.press_the_key(False)
+        lesson.activates()
+        assert lesson.jogs(delta=0.05)["success"], "behind a stop as well"
         answer = lesson.presses_leader("enable")
         assert (answer["ok"], answer["message"]) == (False, says)
         assert lesson.presses_leader("check")["message"] == says

@@ -35,6 +35,9 @@ export const STATION_ARM_TITLE_DE = 'Achtung: Der Arm kann weich werden';
 export const STATION_ARM_DE =
   'Der Roboterarm steht vielleicht noch unter Strom. Seine Motoren können sich jederzeit abschalten, dann fällt er. Halte ihn fest oder lege ihn vorher ab, keine Hand darunter.';
 export const CONNECT_ANYWAY_DE = 'Trotzdem verbinden';
+// „Daten zurücksetzen": it ends the environment, and the arm's power stays as it is.
+export const STATION_RESET_DE =
+  'Dabei wird die Roboter-Umgebung beendet, danach hält niemand mehr den Arm. Steht er unter Strom, kann er jederzeit weich werden, dann fällt er. Halte ihn danach fest oder lege ihn vorher ab, keine Hand darunter.';
 // The station is gone, or hangs, and its environment ran when it last answered:
 // then nobody else says that the arm may let go.
 export const STATION_SILENT_ARM_DE =

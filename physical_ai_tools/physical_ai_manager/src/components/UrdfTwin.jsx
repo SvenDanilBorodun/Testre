@@ -188,6 +188,18 @@ const JOINT_QUEUE_LENGTH = 1;
 // a live stream from a resting arm, which never stops sending — so the model
 // never rests a fraction of a milliradian short of the data.
 const RENDER_DEADBAND_RAD = 1e-3;
+// An arm that has stood still for this long (jointStateInterpolator's quietMs: no
+// pose further than a servo's flicker from the first of them) is drawn, and the
+// loop sleeps until one is. Well past INTERP_DELAY_MS, so the last pose of a
+// movement has landed.
+const REST_AFTER_MS = 500;
+// Where the picture is made by the processor the twin is a guest among the arm's
+// own programs: ten pictures a second, and none sharper than the page. It is
+// known by the renderer's name, or by the time SLOW_PICTURES pictures took
+// (their median): one that takes this long is not drawn more often anyway.
+const SOFTWARE_FRAME_MS = 100;
+const SLOW_PICTURE_MS = 80;
+const SLOW_PICTURES = 5;
 // How long without a JointState before the twin admits it is no longer live.
 // `hasJointData` used to be a ONE-WAY latch — `setHasJointData(true)` was its
 // only setter, with no false path and no timer — so when the feed died (rosbridge
@@ -434,7 +446,6 @@ export default function UrdfTwin({
   const jointSet = useMemo(() => new Set(armGeo.jointNames), [armGeo]);
   const annulus = useMemo(() => reachAnnulus(caps), [caps]);
   const jointSetRef = useRef(jointSet);
-  useEffect(() => { jointSetRef.current = jointSet; }, [jointSet]);
   const gripperJointRef = useRef(armGeo.gripperJointName);
   useEffect(() => { gripperJointRef.current = armGeo.gripperJointName; }, [armGeo]);
 
@@ -452,7 +463,12 @@ export default function UrdfTwin({
   // Kept in a ref so the rosbridge effect can call robot.setJointValue without
   // re-running when the scene rebuilds.
   const robotRef = useRef(null);
-  const requestRenderRef = useRef(() => {});
+  const requestRenderRef = useRef(() => {}); // draws the next frame
+  const wakeRef = useRef(() => {}); // looks at the next frame whether there is something to draw
+  useEffect(() => {
+    jointSetRef.current = jointSet;
+    wakeRef.current();
+  }, [jointSet]);
   // viewPreset: the live camera + controls (set by the mount effect, null after
   // its teardown), the last framing (centre + camera distance; before the first
   // framing, the mount's own default view), whether the student has orbited
@@ -592,6 +608,7 @@ export default function UrdfTwin({
         && step.version === interp.version) {
       return false;
     }
+    if (!fresh && step.interp === interp && interp.quietMs(nowMs) >= REST_AFTER_MS) return false;
     const { pose, pending, moving } = interp.frame(nowMs);
     step.interp = interp;
     step.version = interp.version;
@@ -680,7 +697,10 @@ export default function UrdfTwin({
   // The source went away: its ghost goes with it, and a later source starts
   // from scratch.
   useEffect(() => {
-    if (poseDriven) return;
+    if (poseDriven) {
+      wakeRef.current();
+      return;
+    }
     if (sourceGhostRef.current) {
       dropSourceGhost(sceneRef.current);
       requestRenderRef.current();
@@ -757,7 +777,17 @@ export default function UrdfTwin({
 
     let disposed = false;
     let animationId = null;
+    let animate = () => {};
+    // The loop runs only while something moves (stillMoves below) and is woken by
+    // whoever changes the scene: every such place asks for a picture.
+    const wake = () => {
+      if (!disposed && animationId === null) animationId = window.requestAnimationFrame(() => animate());
+    };
     let needsRender = true; // render-on-demand: only paint when something moved
+    const requestRender = () => {
+      needsRender = true;
+      wake();
+    };
 
     const width = mount.clientWidth || 480;
     const height = mount.clientHeight || 360;
@@ -778,7 +808,8 @@ export default function UrdfTwin({
     } catch {
       softwareGlRef.current = false;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const setSharpness = () => renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, softwareGlRef.current ? 1 : 2));
+    setSharpness();
     renderer.setSize(width, height);
     mount.appendChild(renderer.domElement);
 
@@ -827,7 +858,7 @@ export default function UrdfTwin({
     controls.enableDamping = true;
     controls.dampingFactor = 0.12;
     controls.target.set(0, 0.12, 0);
-    controls.addEventListener('change', () => { needsRender = true; });
+    controls.addEventListener('change', requestRender);
     cameraRef.current = camera;
     controlsRef.current = controls;
     viewFrameRef.current = DEFAULT_VIEW_FRAME;
@@ -843,8 +874,8 @@ export default function UrdfTwin({
     userTookCameraRef.current = false;
     controls.addEventListener('start', () => { userTookCameraRef.current = true; });
 
-    const requestRender = () => { needsRender = true; };
     requestRenderRef.current = requestRender;
+    wakeRef.current = wake;
 
     // Mesh loader: urdf-loader hands us each resolved STL path; we load it with
     // three's STLLoader and wrap the geometry in a lit Mesh (urdf-loader does
@@ -927,7 +958,7 @@ export default function UrdfTwin({
         robotReadyRef.current = robot;
         setRobotReadyTick((t) => t + 1);
       }
-      needsRender = true;
+      requestRender();
     };
 
     const loader = new URDFLoader(loadingManager);
@@ -957,7 +988,7 @@ export default function UrdfTwin({
           if (palette.sucher) mesh.material = material;
           // THE fix for (1): mark the frame dirty as each link lands, so the arm
           // also paints PROGRESSIVELY instead of all at once.
-          needsRender = true;
+          requestRender();
           settle();
         },
         undefined,
@@ -971,7 +1002,7 @@ export default function UrdfTwin({
     // Belt only: a repaint when the manager's batch ends. It can no longer
     // frame early — finishLoad waits for this twin's own meshes.
     loadingManager.onLoad = () => {
-      needsRender = true;
+      requestRender();
       finishLoad();
     };
 
@@ -1021,7 +1052,7 @@ export default function UrdfTwin({
         if (showFramesRef.current) {
           buildFrameTriads(robot, axesBaseRef, axesTcpRef);
         }
-        needsRender = true;
+        requestRender();
       },
       undefined,
       () => {
@@ -1036,7 +1067,7 @@ export default function UrdfTwin({
       renderer.setSize(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      needsRender = true;
+      requestRender();
     };
     window.addEventListener('resize', onResize);
     // Also re-fit on CONTAINER resize (the dock/panel divider drag, or the whole
@@ -1048,29 +1079,69 @@ export default function UrdfTwin({
       resizeObserver.observe(mount);
     }
 
-    const animate = () => {
-      animationId = window.requestAnimationFrame(animate);
+    // How long the first pictures of the whole arm took, each waited for: a
+    // picture is only ordered by render(), and reading a pixel waits for it.
+    const pictures = [];
+    const draw = () => {
+      const measured = loadFinished && !softwareGlRef.current && pictures.length < SLOW_PICTURES;
+      const began = performance.now();
+      renderer.render(scene, camera);
+      needsRender = false;
+      if (!measured) return;
+      try {
+        const gl = renderer.getContext();
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      } catch {
+        // No pixel to read: the picture counts as a quick one.
+      }
+      pictures.push(performance.now() - began);
+      if (pictures.length < SLOW_PICTURES) return;
+      if ([...pictures].sort((a, b) => a - b)[SLOW_PICTURES >> 1] < SLOW_PICTURE_MS) return;
+      softwareGlRef.current = true;
+      dropChrono(scene);
+      setSharpness();
+      onResize();
+    };
+
+    // Whether the next frame can differ although nobody asks for one.
+    const stillMoves = (nowMs) => {
+      // A recorded pose is asked for: it has no other way to say that it moved.
+      if (poseSourceRef.current) return true;
+      const interp = interpRef.current;
+      const step = stepStateRef.current;
+      if (!interp || (step.interp === interp && step.settled && step.version === interp.version)) return false;
+      return interp.quietMs(nowMs) < REST_AFTER_MS;
+    };
+
+    let lookedAt = -Infinity;
+    animate = () => {
+      animationId = null;
+      const nowMs = performance.now();
+      if (softwareGlRef.current && nowMs - lookedAt < SOFTWARE_FRAME_MS) {
+        wake();
+        return;
+      }
+      lookedAt = nowMs;
       // OrbitControls damping keeps the scene "alive" for a few frames after a
       // drag — controlsUpdated is true while damping settles, so we keep
       // rendering until it stops, then idle.
       const controlsUpdated = controls.update();
       // Move the arm to THIS frame's interpolated pose. While the stream carries
       // motion this dirties every frame (60 fps motion from ~30 Hz data); at rest
-      // it returns false and the loop idles as before.
-      const nowMs = performance.now();
+      // it returns false and the loop sleeps.
       if (stepPose(nowMs)) needsRender = true;
       if (poseSourceRef.current && stepSource()) needsRender = true;
-      if (chronoRef.current && stepChrono(nowMs)) needsRender = true;
-      if (needsRender || controlsUpdated) {
-        renderer.render(scene, camera);
-        needsRender = false;
-      }
+      const fades = !!chronoRef.current && stepChrono(nowMs);
+      const moved = needsRender || controlsUpdated || fades;
+      if (moved) draw();
+      if (moved || stillMoves(nowMs)) wake();
     };
-    animate();
+    wake();
 
     return () => {
       disposed = true;
       requestRenderRef.current = () => {};
+      wakeRef.current = () => {};
       robotRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
@@ -1708,6 +1779,7 @@ export default function UrdfTwin({
         // (nothing to blend from), which is also what a hidden tab — whose
         // animation frames are paused — keeps doing.
         if (stepPose(now)) requestRenderRef.current();
+        else if (interp.quietMs(now) < REST_AFTER_MS) wakeRef.current();
       });
 
     return () => {

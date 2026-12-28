@@ -24,6 +24,10 @@ of these markers:
 * ``firmware`` — the native stack, Docker and the board's two flash images (``tools/emulated_board.py``), so it is deselected
   everywhere but where ``EDUBOTICS_FIRMWARE_IMAGES=1`` says they are there: ci.yml's ``firmware-build``, which has just built them.
 
+* ``app`` — the app that was built: ``EDUBOTICS_APP`` names its folder (``app-<version>``), a stage or an installed one. Deselected
+  everywhere but in ``.github/workflows/native-build.yml``, which builds it. ``installer`` — the same for the installers of a small app
+  (``EDUBOTICS_SETUPS``, made by ``tools/small_app.py``), ``elevated`` for those an administrator tries (``EDUBOTICS_ELEVATED``), ``pupil`` for the installed app, tried as a pupil (``EDUBOTICS_INSTALLED``).
+
 A test without one of these markers, or with two, stops the run before any test runs.
 
 After every file ``leaves.nothing_is_left_behind`` holds what it left in the process: threads, open files, memory. A test's own
@@ -59,9 +63,10 @@ if not sys.flags.no_site:
     _ROOTS = {str(_REPO / root) for root in runpy.run_path(str(_REPO / "native/packaging/import_roots.py"))["ROOTS"]}
     sys.path[:] = [path for path in sys.path if path not in _ROOTS]
 
-PLACEMENT_MARKERS = ("depsfree", "stack", "windows", "linux", "reference", "firmware")
+PLACEMENT_MARKERS = ("depsfree", "stack", "windows", "linux", "reference", "firmware", "app", "installer", "elevated", "pupil")
 _PLATFORM_OF_MARKER = {"windows": "win32", "linux": "linux"}
-_VARIABLE_OF_MARKER = {"reference": "EDUBOTICS_REFERENCE_STACK", "firmware": "EDUBOTICS_FIRMWARE_IMAGES"}
+_VARIABLE_OF_MARKER = {"reference": "EDUBOTICS_REFERENCE_STACK", "firmware": "EDUBOTICS_FIRMWARE_IMAGES", "app": "EDUBOTICS_APP",
+                       "installer": "EDUBOTICS_SETUPS", "elevated": "EDUBOTICS_ELEVATED", "pupil": "EDUBOTICS_INSTALLED"}
 THREADS = "error::pytest.PytestUnhandledThreadExceptionWarning"
 
 
@@ -84,6 +89,10 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "windows: the native stack on the Windows leg only")
     config.addinivalue_line("markers", "linux: the native stack on the Linux leg only")
     config.addinivalue_line("markers", "reference: the trainer's packages (EDUBOTICS_REFERENCE_STACK=1)")
+    config.addinivalue_line("markers", "app: the built app (EDUBOTICS_APP names its folder)")
+    config.addinivalue_line("markers", "installer: the installers of a small app (EDUBOTICS_SETUPS names their folder)")
+    config.addinivalue_line("markers", "elevated: the installer for a whole PC, as an administrator (EDUBOTICS_ELEVATED=1)")
+    config.addinivalue_line("markers", "pupil: the installed app (EDUBOTICS_INSTALLED names its folder)")
     config.addinivalue_line("markers", "firmware: Docker and the board's flash images (EDUBOTICS_FIRMWARE_IMAGES=1)")
 
 
@@ -95,7 +104,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             wrong.append(f"{item.nodeid}: {placed or 'no placement marker'}")
             continue
         platform, variable = _PLATFORM_OF_MARKER.get(placed[0]), _VARIABLE_OF_MARKER.get(placed[0])
-        elsewhere = platform is not None and sys.platform != platform or variable is not None and os.environ.get(variable) != "1"
+        elsewhere = platform is not None and sys.platform != platform or variable is not None and os.environ.get(variable, "0") in ("", "0")
         (drop if elsewhere else keep).append(item)
         item.add_marker(pytest.mark.filterwarnings(THREADS), append=False)       # below the test's own marks, or none would count
     if wrong:

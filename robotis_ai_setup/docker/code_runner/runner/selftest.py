@@ -482,7 +482,8 @@ def rung_end_to_end() -> None:
         events = _events(conn, {'exited', 'compile_error'}, 120)
         conn.close()
         _check(events[-1].get('ev') == 'compile_error' and events[-1].get('file') == 'Main.java'
-               and events[-1].get('line') == 1 and events[-1].get('text'), f'javac: {events}')
+               and events[-1].get('line') == 1
+               and events[-1].get('text') == 'Unzulässiger Ausdrucksbeginn', f'javac: {events}')
 
         # 6. a breakpoint applied mid-run over the control socket, busy, then kill
         paused_before = server.paused

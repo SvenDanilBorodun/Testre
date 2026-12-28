@@ -70,8 +70,8 @@ LEADER_IS_OFF_BY_DE = "Der Leader-Arm weicht an Gelenk {joint} um {degrees} Grad
 
 def lead_again(sentence_de: str) -> str:
     """Why the leader does not lead on a robot that is active, what works all the same, and the way on."""
-    return (f"[WARNUNG] {plain(sentence_de)} Der Roboter ist aktiv: Alles, was ohne den Leader-Arm geht, funktioniert. Mit ihm geht es "
-            "dann im Roboter Studio weiter: „Leader verbinden“.")
+    return (f"[WARNUNG] {plain(sentence_de)} Alles, was ohne den Leader-Arm geht, funktioniert. Mit ihm geht es dann im Roboter Studio "
+            "weiter: „Leader verbinden“.")
 
 
 def over(sentence_de: str) -> str:

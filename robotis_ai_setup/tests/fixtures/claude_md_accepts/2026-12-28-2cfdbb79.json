@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-28",
+ "reason": "C7-01: the self-test's loader imports every package's module by the name of its file, the one named exception of the import fence",
+ "changes": [
+  ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

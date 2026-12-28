@@ -25,13 +25,13 @@ import family  # noqa: E402
 import kit_tier  # noqa: E402,F401  (the app's roots)
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402
-from physical_ai_server.workflow import home_planner  # noqa: E402
+from physical_ai_server.workflow.handlers import motion  # noqa: E402
 from studio_lesson import A_CYCLE_RAD, GO_HOME, HOME, Lesson, pin, repeat, replay, to  # noqa: E402
 
 pytestmark = pytest.mark.stack
 A, B = [0.4, 0.9, 0.9, 0.0, 0.3, 0.9], [-0.4, 1.1, 0.8, 0.1, -0.3, 0.3]
 TAUGHT = [0.3, 1.2, 1.1, -0.6, 0.1, 0.8]
-BESIDE_THE_TOWER = [0.9, 0.3, 0.3, 0.0, 0.0, 0.5]                 # upright, and home leads past the mast
+BESIDE_THE_TOWER = [0.9, 0.3, 0.3, 0.0, 0.0, 0.5]                 # upright at the mast
 STOPP_DE = "Fahrt in die Grundstellung gestoppt — der Arm hält seine aktuelle Position."
 
 
@@ -122,6 +122,33 @@ def test_a_claw_that_a_hand_opened_wider_than_its_button_does_is_closed_with_the
             assert said["success"], (wide, degrees, stood, said["message"])
             assert lesson.stands(0.5) and lesson.pose()[5] == pytest.approx(stood - math.radians(degrees), abs=0.01)
             assert lesson.goals.largest_step(since) < A_CYCLE_RAD
+
+
+def test_each_button_of_a_direction_moves_the_claw_along_that_one_and_back(lesson):
+    """X, Y and Z of the table: the pupil looks at the arm, and sees at once when one goes the other way."""
+    assert lesson.jogs(mode="drive_to", target_x=0.2, target_y=0.03)["success"]
+    tip = lambda: lesson.mat.claw(lesson.told())     # noqa: E731
+    for index, name in enumerate("XYZ"):
+        for delta in (0.02, -0.02):
+            before = tip()
+            said = lesson.jogs(mode="cartesian", index=index, delta=delta)
+            assert said["success"], (name, delta, said["message"])
+            moved = [b - a for a, b in zip(before, tip())]
+            assert moved == pytest.approx([delta if axis == index else 0.0 for axis in range(3)], abs=0.003), (name, delta)
+
+
+def test_a_take_is_played_at_the_speed_that_was_set(lesson):
+    """The way to its beginning takes the same time at each speed, so it is the differences that count."""
+    take = recorded(lesson)["points_json"]
+    lasted = {}
+    for speed in (1.0, 2.0, 0.5):
+        since = lesson.goals.now()
+        assert lesson.plays(take, speed)["success"]
+        is_over(lesson)
+        moves = lesson.goals.moves(since)
+        lasted[speed] = moves[-1] - moves[0]
+    the_take = 2 * (lasted[1.0] - lasted[2.0])
+    assert the_take > 3.0 and lasted[0.5] - lasted[1.0] == pytest.approx(the_take, rel=0.15), lasted
 
 
 def test_vormachen_by_hand_becomes_a_program_that_runs_twice_in_a_row(lesson):
@@ -289,7 +316,7 @@ def test_the_way_home_past_the_tower_is_refused_and_the_page_knows_it_before(les
     assert lesson.guides(False)["success"] and is_said("refused")
     since = lesson.goals.now()
     said = lesson.jogs(mode="home")
-    assert (said["success"], said["message"]) == (False, home_planner.TOWER_HOME_REFUSED_DE)
+    assert (said["success"], said["message"]) == (False, motion.TOWER_ARM_STANDS_DE), "and no way begins there"
     assert lesson.goals.moves(since) == [] and lesson.told() == pytest.approx(BESIDE_THE_TOWER, abs=0.005)
     assert lesson.guides(True)["success"]
     lesson.by_hand([0.3, *HOME[1:]])
@@ -355,6 +382,7 @@ def test_the_arm_that_is_guided_by_hand_when_the_key_falls_can_be_held_and_activ
     lesson.by_hand(A)
     presses_the_key(lesson)
     lesson.by_hand(B)
+    time.sleep(0.5)                              # as in ``recorded``: a take ends with the last reading before the click
     take = lesson.records("stop")
     assert take["success"] and take["sample_count"] > 40 and lesson.guides(False)["success"]
     assert lesson.told() == pytest.approx(B, abs=0.01)

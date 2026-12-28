@@ -114,7 +114,7 @@ def kit(tmp_path):
     for tool in made.tools:
         tool.kill()
     made.line.close()
-    assert made.line.failed is None
+    serial_line.none_broke([made.line])
     made.board.close()
 
 

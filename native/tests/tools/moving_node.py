@@ -59,6 +59,7 @@ class MovingServer(bridge_rig.Server):
         self._mode_lock, self._manual_lock, self._dxl_torque_lock = threading.Lock(), threading.Lock(), threading.Lock()
         self._manual_stop_event = threading.Event()
         self._manual_transient_ops = self._manual_exit_gen = self._manual_torque_fail_count = 0
+        self._manual_freed_gen = None
         self._manual_persistent = self._manual_record_active = self._manual_record_cap_reached = False
         self._manual_record_timer = self._manual_record_cap_timer = self._manual_replay_thread = self._follower_torque_on = None
         self._manual_last_activity_mono = 0.0

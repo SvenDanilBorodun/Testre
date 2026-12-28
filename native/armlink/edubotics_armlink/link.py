@@ -29,7 +29,7 @@ within ``LEADER_RANGE_MARGIN_TICKS`` of the follower's window, the last within t
 leader read ≈ 100 Hz from then on (``I_LEADER``) and no setpoint. A reading past the margin also ends a PREPARED that
 an earlier PREPARE left (spec C's PREPARE → glide → PREPARE), as the relay would. ``teleop_on``:
 a PREPARE at most 10 s old (``teleop_prepare_stale``), a whole follower STATE (``busy``) and a whole leader sample
-(``leader_lost``) at most 50 ms old, every joint — the claw included — within the bound of the mapped leader
+(``leader_lost``) at most 50 ms old, every joint within the bound of the mapped leader, the claw by its goal (``follows_from``)
 (``teleop_not_synced``, ``detail`` the first joint), then the board's MODE TELEOP. **The same is judged once more, by what
 the first setpoint is made of and in the hold that sends it** (owner, 2026-12-24,
 ``D-20261224-first-step-of-a-teleop-start``), and a third time when the board has answered that it arrived; with that teleop is

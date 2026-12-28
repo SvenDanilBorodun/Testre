@@ -23,7 +23,6 @@ from __future__ import annotations
 import contextlib
 import os
 from pathlib import Path
-import secrets
 import shutil
 
 from edubotics_proc import sandbox
@@ -201,4 +200,4 @@ class Place:
             # it goes with the tier, as it goes with the container in the images.
             "HF_DATASETS_CACHE": str(self.root / READ_CACHE),
             "CODE_PACKAGE_SID": sandbox.package_sid(),
-            "CODE_CONTROL_PIPE": rf"\\.\pipe\edubotics-code-{secrets.token_urlsafe(16)}"}
+            **sandbox.named_pipe()}

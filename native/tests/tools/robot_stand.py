@@ -16,8 +16,10 @@ arm four times a second as every tab does. ``wrong`` holds the two against each 
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import json
+import math
 from pathlib import Path
 import socket
 import sys
@@ -30,16 +32,19 @@ import family  # noqa: E402
 import product_path  # noqa: E402
 import station_rig  # noqa: E402
 
-sys.path.append(str(product_path.REPO / "native" / "devboard"))
+DEVBOARD = str(product_path.REPO / "native" / "devboard")
+sys.path.append(DEVBOARD)
 
 SAMPLED_S = 0.05
 HELD_S = 1.0                             # the board's own ``T_LINK``
+SEEN_S, REMEMBERED_S = 0.02, 120.0       # ``Apart``: how often it says how the arm stands, and how long that is known
 
 
 class Truth(NamedTuple):
     at: float
     powered: bool                        # one servo at least holds, so the arm falls when it lets go
     beaten: bool                         # a heartbeat reached the board within ``HELD_S``
+    latch: int = 0                       # what the board has stopped for (``softboard.LATCH``)
 
 
 class Robot:
@@ -130,7 +135,8 @@ class Robot:
         now = time.monotonic()
         if not self.truths or now - self.truths[-1].at >= SAMPLED_S:
             powered = any(self.arm.torque(servo.id) for servo in self.arm.servos)
-            self.truths.append(Truth(now, powered, began + clock.now_us / 1e6 - self._beaten_at < HELD_S))
+            beaten = began + clock.now_us / 1e6 - self._beaten_at < HELD_S
+            self.truths.append(Truth(now, powered, beaten, self.board.view()["latch"]))
 
     def exchange(self, chip: int) -> None:
         """Another arm on the same cable: another board, on servos of its own. The old one is switched off."""
@@ -162,61 +168,180 @@ class Robot:
             time.sleep(0.02)
 
 
+class _OnALine(Robot):
+    """At the end of a serial line, not of a network's (``serial_line.Line``): the arm link reads and writes it with the port of its own system,
+    as an adapter's, and nothing that looks into a PC's network stands between them."""
+
+    def __enter__(self) -> "Robot":
+        from edubotics_devboard import serial_line
+
+        self._server.close()
+        self._wire.timeout = serial_line.IDLE_S
+        self.line = serial_line.Line(self)
+        self.url = self.line.port
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.line.close()
+        self.board.close()
+
+    # ── the device at its far end ──────────────────────────────────────────
+    def write(self, data: bytes) -> None:
+        self._wire.write(data)
+
+    def read(self, size: int) -> bytes:
+        said = self._wire.read(size)
+        self._look()
+        return said
+
+
 class Leader:
-    """``with Leader(hand) as leader``: a leader arm's servos behind a serial port that is a socket. ``hand(when)``: the six joints."""
+    """``with Leader(hand) as leader``: a leader arm's servos on a line of their own. ``hand(when)``: where somebody holds it, the six joints."""
 
     def __init__(self, hand) -> None:
-        import math
-
         from edubotics_boardproto import convert
         from edubotics_devboard import feetech_sim, serial_line
 
         self.hand = hand
-        servos = feetech_sim.leader_arm(state="provisioned", clock=feetech_sim.RealClock())
-        for joint, servo in enumerate(servos.servos):
-            servo.reading = lambda joint=joint: 2048 + self.hand(time.monotonic())[joint] * convert.JOINT_SIGNS[joint] * 2048 / math.pi
-        self.servos, self._bus = servos, serial_line.FeetechBus(servos)
-        self._server = socket.create_server(("127.0.0.1", 0))
-        self._server.settimeout(0.05)
-        self.url = f"socket://127.0.0.1:{self._server.getsockname()[1]}"
-        self._over = threading.Event()
-        self._thread = threading.Thread(target=self._run, daemon=True, name="leader-stand")
+        self.servos = feetech_sim.leader_arm(state="provisioned", clock=feetech_sim.RealClock())
+        for joint, servo in enumerate(self.servos.servos):
+            servo.reading = lambda joint=joint: (
+                convert.CENTER_TICK + self.hand(time.monotonic())[joint] * convert.JOINT_SIGNS[joint] / convert.RAD_PER_TICK)
+        self.line = serial_line.Line(serial_line.FeetechBus(self.servos))
 
     def __enter__(self) -> "Leader":
-        self._thread.start()
         return self
 
     def __exit__(self, *exc) -> None:
-        self._over.set()
-        self._thread.join(10)
-        self._server.close()
+        self.line.close()
 
-    def _run(self) -> None:
-        while not self._over.is_set():
-            with contextlib.suppress(TimeoutError, OSError):
-                connection = self._server.accept()[0]
-                with connection:
-                    connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                    connection.settimeout(0.001)
-                    while not self._over.is_set():
-                        with contextlib.suppress(TimeoutError):
-                            if not (asked := connection.recv(4096)):
-                                break
-                            self._bus.write(asked)
-                        if said := self._bus.read(4096):
-                            connection.sendall(said)
+
+class Hand:
+    """Somebody's: the leader lies in its holder until he takes it. Then he turns joint 1 to and fro, and lays the leader down where it is."""
+
+    SWING_RAD, SWING_S = 0.3, 6.0
+
+    def __init__(self) -> None:
+        from edubotics_boardproto import arm_spec_gen as spec
+
+        self._has = (*spec.HOME_JOINTS_RAD, spec.GRIPPER_OPEN_RAD), None           # where it lies or was taken, and when
+
+    def goes(self, on: bool) -> None:
+        now = time.monotonic()
+        self._has = tuple(self(now)), now if on else None
+
+    def __call__(self, when: float) -> list:
+        lies, since = self._has
+        turned = 0.0 if since is None else self.SWING_RAD * (1 - math.cos(2 * math.pi * (when - since) / self.SWING_S)) / 2
+        return [lies[0] + turned, *lies[1:]]
+
+
+def arm_link_at(port: str, leader: str = "none") -> str:
+    """``STATION``'s ``ARM_LINK``: the product's own, told where the board is, and its leader."""
+    from edubotics_devboard import serial_line
+
+    return (f"{product_path.CODE}sys.path.append({DEVBOARD!r})\n{serial_line.SETUP}\nsys.argv += ['--follower', {port!r}, '--leader', {leader!r}]\n"
+            "import edubotics_armlink.__main__ as arm_link; arm_link.entry()")
+
+
+class Apart:
+    """``Robot`` in a process of its own, above every program: a real board hears whatever the PC does, and one that is a thread of a busy process
+    does not. ``poses``: when, and how the arm stood; ``truths`` and ``beats`` as there. ``leader``: it has one, at the port of that name."""
+
+    def __init__(self, *pose, leader: bool = False) -> None:
+        import full_pc
+
+        self.process = full_pc.starts(str(Path(__file__).resolve()), json.dumps([pose, leader]), place="HIGH", talks=True)
+        self.truths, self.beats, self._laid = [], [], threading.Event()
+        self.poses: collections.deque = collections.deque(maxlen=int(REMEMBERED_S / SEEN_S))
+        self.state = None
+        said = json.loads(self.process.stdout.readline())
+        self.url, self.chip, self.leader = said["url"], said["chip"], said["leader"]
+        self._hears(self.process.stdout.readline())
+        self._thread = threading.Thread(target=lambda: [self._hears(line) for line in self.process.stdout], daemon=True, name="robot-apart")
+        self._thread.start()
+
+    def _hears(self, line: str) -> None:
+        at, pose, powered, beaten, latch, self.state, beats, laid = json.loads(line)
+        self.beats += beats
+        self.poses.append((at, pose))
+        self.truths.append(Truth(at, powered, beaten, latch))
+        if laid:
+            self._laid.set()
+
+    @property
+    def now(self) -> Truth:
+        return self.truths[-1]
+
+    def lay(self, joints: list) -> None:
+        """Somebody turns the limp arm there, within a second."""
+        self._is_told(joints)
+
+    def lead(self, on: bool) -> None:
+        """Somebody takes the leader in the hand, or lays it down."""
+        self._is_told(on)
+
+    def _is_told(self, order) -> None:
+        self._laid.clear()
+        self.process.stdin.write(json.dumps(order) + "\n")
+        self.process.stdin.flush()
+        assert self._laid.wait(station_rig.WITHIN_S)
+
+    def close(self) -> None:
+        self.process.stdin.close()
+        self.process.wait(station_rig.WITHIN_S)
+        self._thread.join(station_rig.WITHIN_S)
+        self.process.stdout.close()
+
+
+def _apart(pose: list, with_leader: bool) -> None:
+    """``Apart``'s process: a line on how it stands every ``SEEN_S``, until nobody asks any more."""
+    import kit_camera
+    from edubotics_boardproto import convert
+
+    over, told, laid = threading.Event(), 0, [0]
+
+    def hand() -> None:
+        for line in sys.stdin:
+            order, begins = json.loads(line), kit_camera.where_the_arm_stands(robot.arm)
+            if isinstance(order, bool):
+                leader.hand.goes(order)
+            else:
+                for step in range(1, 51):
+                    for servo, sign, a, b in zip(robot.arm.servos, convert.JOINT_SIGNS, begins, order):
+                        servo.p = convert.CENTER_TICK + (a + (b - a) * step / 50) * sign / convert.RAD_PER_TICK
+                    time.sleep(0.02)
+            laid[0] = 1
+        over.set()
+    with _OnALine(*[pose] if pose else []) as robot:
+        while not robot.truths:
+            time.sleep(0.001)
+        leader = Leader(Hand()) if with_leader else None
+        lines = [robot.line, *([leader.line] if leader else [])]
+        print(json.dumps({"url": robot.url, "chip": robot.board.chip, "leader": leader.line.port if leader else "none"}), flush=True)
+        threading.Thread(target=hand, daemon=True, name="somebodys-hand").start()
+        while not over.wait(SEEN_S):
+            assert [line.failed for line in lines] == [None] * len(lines), [line.failed for line in lines]
+            count, view, now, done = len(robot.beats), robot.board.view(), robot.now, laid[0]
+            print(json.dumps([time.monotonic(), kit_camera.where_the_arm_stands(robot.arm), now.powered, now.beaten, view["latch"],
+                              view["state_name"], robot.beats[told:count], done]), flush=True)
+            told = count
+            laid[0] -= done
+        if leader:
+            leader.line.close()
 
 
 class Station(station_rig.StationProcess):
-    """``account``: its number and its name; ``shared``: the folder of the robot's lock, the same for every account; ``leader``: a
-    ``Leader``, the kit's;
-    ``cameras``: the folder of a ``capture_rig.Stage``, the PC whose cameras its capture process has."""
+    """``account``: its number and its name; ``shared``: the folder of the robot's lock, the same for every account; ``leader``: the kit's;
+    ``cameras``: the folder of a ``capture_rig.Stage``, the PC whose cameras its capture process has; ``web``: a build of the page."""
 
     def __init__(self, folder: Path, robot: Robot, python: Path, *, account=("S-1-5-21-1", "Anna"), shared: Path,
-                 cameras=None, leader=None, **values) -> None:
+                 cameras=None, web=None, leader=None, **values) -> None:
         folder.mkdir(exist_ok=True)
+        if leader is not None:
+            values["ARM_LINK"] = arm_link_at(robot.url, leader.line.port)
         super().__init__(folder, {"BOARD": robot.url, "ACCOUNT": [*account, str(shared)],
-                                  "CAMERAS": cameras and str(cameras), "LEADER": leader and leader.url, **values}, python=python)
+                                  "CAMERAS": cameras and str(cameras), **values}, python=python, web=web)
         self.warnings: list = []                 # (when it was asked, what the page showed)
         self._closed = threading.Event()
         self._tab = threading.Thread(target=self._watches, daemon=True, name="tab")
@@ -349,3 +474,8 @@ def wrong(robot: Robot, station: Station, silent_s: float) -> list:
         if not said and always(lambda truth: truth.powered and not truth.beaten, at - silent_s - late, at):
             found.append((round(at, 1), "nobody says that it can fall"))
     return found
+
+
+if __name__ == "__main__":
+    given, has_a_leader = json.loads(sys.argv[1])
+    _apart(given[0] if given else None, has_a_leader)

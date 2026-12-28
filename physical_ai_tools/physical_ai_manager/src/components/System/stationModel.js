@@ -57,6 +57,8 @@ export const STATION_DE = Object.freeze({
   noPreview: 'Von dieser Kamera kommt gerade kein Vorschaubild.',
   sandbox: 'Eigene Python- und Java-Programme sind auf diesem PC gerade nicht verfügbar.',
   managed: 'Neue Versionen installiert die IT deiner Schule.',
+  earlierTitle: 'Frühere EduBotics-Version',
+  earlierRead: 'Verstanden',
   unmanaged: 'Diese Version aktualisiert sich nicht von selbst. Neue Versionen bekommt dieser PC von deiner Lehrkraft oder der IT.',
 });
 
@@ -132,6 +134,13 @@ function ownLineOf(check) {
   return { skipped: false, text: `Arm-Check${from}${own === true ? ' (dein Konto)' : `, erstellt von ${by}`}` };
 }
 
+/** What the station tells of the product before this one, until this PC's account has read it: '' then, and on the page of
+ *  another device, which is not that account (C7-05). */
+function earlierOf({ zone, legacy_product: product }) {
+  const { acknowledged, message } = objectOf(product);
+  return zone === 'local' && acknowledged !== true ? textOf(message) : '';
+}
+
 function untrustedLineOf(count) {
   if (!Number.isInteger(count) || count < 1) return '';
   return `${count} Kalibrier-Ordner auf diesem PC ${count === 1 ? 'wird' : 'werden'} nicht verwendet. Bitte die IT ansprechen.`;
@@ -191,6 +200,7 @@ export function readStation(status, { starting = false, stopping = false, silent
     kitLine: kitLineOf(kit.arm_check),
     untrustedLine: untrustedLineOf(kit.untrusted_folders),
     version: textOf(said.agent_version),
+    earlier: earlierOf(said),
     updateLine: said.update_mode === 'managed' ? STATION_DE.managed : STATION_DE.unmanaged,
   };
 }

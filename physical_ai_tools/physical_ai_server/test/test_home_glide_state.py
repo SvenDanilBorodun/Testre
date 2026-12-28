@@ -126,9 +126,9 @@ def _press_verdict(node, joints):
     try:
         node._plan_manual_home_legs(joints)
     except HP.TowerRefusal as e:
-        assert str(e) in (T._HOME_REFUSED_DE, T._UNJUDGEABLE_DE,
+        assert str(e) in (T._HOME_REFUSED_DE, M.TOWER_ARM_STANDS_DE, T._UNJUDGEABLE_DE,
                           T.fg().TOWER_DROOP_UNJUDGEABLE_DE)
-        return 'refused' if str(e) == T._HOME_REFUSED_DE else 'unjudgeable'
+        return 'refused' if str(e) in (T._HOME_REFUSED_DE, M.TOWER_ARM_STANDS_DE) else 'unjudgeable'
     except M.WorkflowError:
         return 'clear'
     return 'clear'
@@ -194,6 +194,24 @@ def test_the_published_verdict_is_the_planners_for_200_seeded_live_poses(tmp_pat
     pub = node.publishers[0]
     assert pub.topic == '/edubotics/home_glide_state' == _CONSTS['_HOME_GLIDE_STATE_TOPIC']
     assert pub.qos.durability == 'transient_local' and pub.qos.reliability == 'reliable' and pub.qos.depth == 1
+
+
+def test_from_the_observation_pose_the_glide_is_free_whatever_the_reading_lacks(tmp_path, monkeypatch):
+    """A program may end with „Arm aus dem Bild fahren". The way home from there clears the tower of a V1 without an arm
+    check by 0.1 mm, so it is judged from the pose the arm was sent to, not from the reading a sag away from it."""
+    monkeypatch.setenv('EDUBOTICS_CALIB_DIR', str(tmp_path))
+    node = _Node('v1_studio', 'tower_v1', tmp_path)
+    observe = [float(v) for v in RP.ROBOT_PROFILES['v1_studio'].observe_pose_joints]
+    rng = np.random.default_rng(12)
+    for _ in range(60):
+        reading = [v + float(e) for v, e in zip(observe, rng.normal(0.0, 0.012, 5))] + [0.9]
+        assert node._home_glide_verdict(reading) == 'clear'
+        assert node._plan_manual_home_legs(reading)[0][0] == observe + [0.9]
+    elsewhere = [observe[0] + M._STANDS_THERE_RAD * 1.1, *observe[1:], 0.9]
+    try:
+        assert node._plan_manual_home_legs(elsewhere)[0][0] == elsewhere
+    except HP.TowerRefusal:
+        pass                                    # judged from the reading, as before
 
 
 def test_the_state_follows_the_studio_and_the_reading(tmp_path, monkeypatch):

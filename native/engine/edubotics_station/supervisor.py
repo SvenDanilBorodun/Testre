@@ -84,6 +84,9 @@ FRESH_S = 10.0                           # a look at the arms this young is not 
 UNTOLD_MAX = 64                          # orders a child has not taken; a lesson has two
 
 ARM_LINK, ROBOT_TIER, CAPTURE, SANDBOX = "arm link", "robot tier", "capture process", "sandbox"
+# A PC that has more to do than it can lets the arm go on: the board stops it after 1.0 s without a word (``native-station-supervisor.md``).
+# What none of them starts is raised: Windows hands only a lowered class down.
+PRIORITY = {ARM_LINK: spawn.HOLDS_THE_ARM, ROBOT_TIER: spawn.HOLDS_THE_ARM, CAPTURE: spawn.STUDENT_SEES}
 SANDBOX_FOLDER = Path(sys.executable).parents[1] / "sandbox"     # stage_sandbox.py's; C7-01 puts it there
 
 DOWN, LOOKING, PREPARING, STARTING, UP, STOPPING, ENDING, WAITING, LEAVING, GONE = (
@@ -946,7 +949,8 @@ class Supervisor:
     def _spawn(self, name: str, number: int, argv: list, handles: list, environment=None, lines=(), control=None,
                watched: bool = True) -> _Child:
         """The one start of a child: its output into the Protokoll, its control events and its exit to the supervisor."""
-        process = spawn.spawn_child(argv, inherit_handles=handles, stdin_lines=lines, env=environment)
+        process = spawn.spawn_child(argv, inherit_handles=handles, stdin_lines=lines, env=environment,
+                                    priority=PRIORITY.get(name, 0))
         child = _Child(name, process, number, control)
         log = name.replace(" ", "-")
         for stream in (process.stdout, process.stderr):

@@ -743,7 +743,8 @@ class Runner(SittingCase):
         for number in range(1, 7):
             self.complete(number)
         with self.RIGHT_WEIGHTS():
-            with self.KNOWS_THE_ARM():
+            self.assertEqual(self.play(7), 1, "no image knows the arm yet")
+            with self.KNOWS_THE_ARM(self.fitted_from()):
                 self.assertEqual(self.play(7), 1, "what ships is still to be set")
             with self.KNOWS_THE_ARM(self.fitted_from()):
                 self.complete(7)

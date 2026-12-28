@@ -1302,12 +1302,13 @@ class WhoseNumbers(unittest.TestCase):
 class ATripNobodyAskedFor(unittest.TestCase):
     def ran(self, trips_in, stops=False):
         """``run_cases`` over two cases; the stop trips in ``trips_in`` („one:1“, or „between:1“ on the way back from it)."""
-        arm = types.SimpleNamespace(trips=[], say=lambda _text: None, link=object(), rest_failures=lambda: [], ended=None)
+        arm = hat_arm.HatArm(lambda: None, say=lambda _text: None)
+        arm.link, arm.run, arm.rest_failures = object(), lambda *_a, **_kw: False, lambda: []
         event = {"joint_mask": 0x04, "data": [0, 150, 0, 0]}                    # r3 in the lower half of the second word
 
         def here(place):
             if place == trips_in:
-                arm.trips.append(event)
+                arm.trips.append(trips.Trip(event, None))
                 if stops:
                     raise hat_arm.BenchStop("the glide was refused: latched")
         at = []

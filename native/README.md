@@ -1,5 +1,7 @@
 # native/ — the native arm kit (firmware and arm link)
 
+Who runs, who talks to whom and where things lie: [`docs/NATIVE-ARCHITECTURE.md`](../docs/NATIVE-ARCHITECTURE.md). This page is the folders.
+
 Everything of the native product lives here (spec B, decision D-B1): the board protocol, the
 firmware of the Waveshare Bus Servo Driver HAT (A), the arm-link process, the development doubles,
 the bench tools and the Windows spikes. Spec C adds its own siblings later. Every test of `native/`

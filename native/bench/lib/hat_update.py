@@ -15,9 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-import subprocess
 import sys
-import tempfile
 
 from . import hat_arm
 from .hat_arm import G, STATE_NAME, BenchStop, NotDone, code_name
@@ -203,14 +201,10 @@ def challenge_message(told):
 
 def signature(key, told):
     """The authority's r‖s over a challenge, by the host's openssl; nothing else sees the key's path."""
-    with tempfile.TemporaryDirectory() as folder:
-        name = os.path.join(folder, "challenge")
-        with open(name, "wb") as fh:
-            fh.write(challenge_message(told))
-        done = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, name], capture_output=True)  # noqa: S603, S607
-    if done.returncode:
-        raise NotDone("openssl did not sign the challenge: is the medium mounted, the passphrase right?")
-    return sig_der_to_raw.der_to_raw(done.stdout)
+    try:
+        return sig_der_to_raw.der_to_raw(sig_der_to_raw.signed_by_openssl(key, challenge_message(told)))
+    except sig_der_to_raw.NotSigned as exc:
+        raise NotDone(str(exc)) from None
 
 
 def passthrough_idle(items):

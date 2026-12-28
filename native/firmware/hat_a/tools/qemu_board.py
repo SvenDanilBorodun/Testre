@@ -77,7 +77,7 @@ for _p in ("protocol", "devboard", os.path.join("firmware", "host")):
     sys.path.insert(0, os.path.join(SRC, _p))
 
 from edubotics_boardproto import _generated as G  # noqa: E402
-from edubotics_boardproto import codes, frame, pack, unpack  # noqa: E402
+from edubotics_boardproto import NAMES_STOPS, codes, frame, pack, unpack  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 
 HOME = (2048, 2465, 2465, 2048, 2048, 2635)
@@ -273,7 +273,7 @@ class QemuBoard:
 
     def __init__(self, qemu, flash, work, bus, log=None):
         self.frames = []                       # (host s, name, fields, seq)
-        self.nonce = 0
+        self.nonce = self._session = 0
         self.beating = False
         self.bad_frames = 0
         self._cmd_id = 0
@@ -432,6 +432,10 @@ class QemuBoard:
         if any(f["name"] == "cmd_id" for f in G.MESSAGE_BY_NAME[name]["fields"]) and "cmd_id" not in fields:
             self._cmd_id += 1
             fields["cmd_id"] = self._cmd_id
+        if name in NAMES_STOPS and "stops" not in fields:
+            first = self.wait(lambda n, f: n == "STATE", 1.0, self._session)          # what a board says before its session is another start's
+            newest = next((f for _t, n, f, _s in reversed(self.frames[self._session:]) if n == "STATE"), None)
+            fields["stops"] = 0 if first is None else newest["stops"]
         self._seq = (self._seq + 1) & 0xFFFF
         self.raw(frame.encode_wire(pack(name, fields, self._seq)))
         return fields.get("cmd_id")
@@ -463,7 +467,7 @@ class QemuBoard:
 
     def hello(self, nonce, host_kind=3):
         self.nonce = nonce
-        mark = len(self.frames)
+        self._session = mark = len(self.frames)
         self.send("HELLO", proto=1, host_kind=host_kind, session_nonce=nonce)
         got = self.wait(lambda n, f: n == "HELLO_ACK" and f["session_nonce"] == nonce, 3.0, mark)
         return None if got is None else got[2]

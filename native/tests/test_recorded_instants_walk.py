@@ -148,7 +148,7 @@ def a_take(parts, monkeypatch, seed: int, slow=None):
         true = begins + 0.0037 + n * 0.01
         came = arm_link.after(true + dice.uniform(0.0015, 0.003))
         sample = iface.Sample(came, true - 900.0, 7, "teleop", True, True, True, True, frozenset(), (true,) + (0.0,) * 5,
-                              (0.0,) * 6, (0.0,) * 6)
+                              (0.0,) * 6, (0.0,) * 6, 1)
         comes(tier.after(arm_link.after(came)), "follower", sample)
     for n in range(int((ends - begins) * 29.8)):
         taken = begins + n / 29.8

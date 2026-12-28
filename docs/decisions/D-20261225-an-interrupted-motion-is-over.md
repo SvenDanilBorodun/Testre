@@ -7,7 +7,7 @@ title: A motion of the native app that was interrupted is over, and the next act
 supersedes:
 superseded-by:
 amends:
-amended-by:
+amended-by: D-20261227-a-movement-goes-out-whole
 ---
 
 # A motion of the native app that was interrupted is over, and the next activation does not wake it

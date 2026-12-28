@@ -16,6 +16,10 @@ INTENTIONAL = {
         "5 s without data, with a sentence about the first source that is silent. The robot tier records the leader's own "
         "readings and knows from the arm bridge whether the arm follows a leader: a START is refused at once with the reason, "
         "nothing is claimed, and there is nothing a FINISH could end."),
+    "v1_may_have_a_leader": (
+        "Spec C C5-01, owner R6: the reference's V1 has no leader, the native one may have one and is whole without. Whoever asks "
+        "for a take with a leader where none sends reads that none sends, not that this robot has none. The page offers it only "
+        "where the station has found one (/roboter-studio/status)."),
     "client_publish_refused": (
         "Appendix 1 A5 row 10 (VB-03): rosbridge 2.4.2 accepts a page's advertise and publish and the message reaches "
         "the bus (/leader/joint_trajectory, the command rail: 2 of 2 arrived in the reference); the subset refuses "

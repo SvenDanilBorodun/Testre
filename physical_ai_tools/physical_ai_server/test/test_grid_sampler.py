@@ -442,7 +442,7 @@ def test_a_camera_twice_the_fps_steps_by_two_and_its_repeats_warn():
     steps, ti = _sixty_hz_take(pause=True)
     assert steps == {2}
     assert ti.excess_repeats('scene') >= 20
-    assert ti.warning_de(1).startswith('Episode 1: Die Szenen-Kamera hat zu wenige Bilder geliefert')
+    assert ti.warning_de(1).startswith('Episode 1: Von der Szenen-Kamera fehlen ')
     _steps, forced = _sixty_hz_take(pause=True, force_step=1)
     assert forced.warning_de(1) == ''                  # step 1 would net the repeats away
     steps, clean = _sixty_hz_take(pause=False)

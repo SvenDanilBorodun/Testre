@@ -4,7 +4,7 @@
 # Licence Agreement; see LICENSE at the repository root.
 """Where the board told the servos to go, off the servo bus itself: every goal it wrote, on its own clock (spec C, C4-09).
 ``since = goals.now()`` and later ``goals.after(since)``. Nothing here asks the bridge, the arm link or the board's STATE.
-``sweep``: a recording in which a piece that is missing is a way that is missing."""
+``sweep``: a recording in which a movement that is missing is a way that is missing."""
 
 from __future__ import annotations
 
@@ -70,6 +70,12 @@ class Goals:
             largest = max(largest, abs(written.rad - last[written.joint]))
             last[written.joint] = written.rad
         return largest
+
+    def longest_rest(self, since: Since, joint: int = 0) -> float:
+        """The longest time that joint's goal stood still between two that differ."""
+        written = [goal for goal in self.after(since) if goal.joint == joint]
+        changes = [b.t_s for a, b in zip(written, written[1:]) if a.rad != b.rad]
+        return max((b - a for a, b in zip(changes, changes[1:])), default=float("inf"))
 
     def moves(self, since: Since) -> list:
         """The board's times at which some joint was sent farther than ``STILL_RAD`` from where its goal stood."""

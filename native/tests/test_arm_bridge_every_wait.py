@@ -109,13 +109,13 @@ class Board:
         self.fell, self.asked = None, False
         ask = self.link._ask
 
-        def noted(what, given, act):
+        def noted(what, given, act, *order):
             def acts():
                 out = self.link.state == "limp" and self.link.position[1] < -2
                 code = act()
                 self.did.append((what, given, code, out))
                 return code
-            return ask(what, given, acts)
+            return ask(what, given, acts, *order)
         self.link._ask = noted
 
     def falls(self) -> None:
@@ -281,17 +281,17 @@ def test_one_function_asks_for_the_torque_and_only_its_first_line_waits():
     first, *rest = [node for node in functions["_look_and_ask"].body if not (
         isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))]
     assert calls_in(first) == ["self._new_reading"]
-    assert [call for node in rest for call in calls_in(node)] == ["self._refusal", "Answer", "self._generation",
-                                                                    "self._link.energise"]
+    assert [call for node in rest for call in calls_in(node)] == [
+        "self._refusal", "self.has_power", "Answer", "self._generation", "self._holds", "Answer", "time.monotonic", "self._link.energise"]
     assert not [node for node in ast.walk(functions["_look_and_ask"]) if isinstance(node, (ast.With, ast.For, ast.While, ast.Try))]
     # What it calls computes: the judgement here and the driver's, the generation, and why nobody sees the arm.
-    assert set(calls_in(functions["_refusal"])) == {"self._unseen", "driver.look", "Answer"}
+    assert set(calls_in(functions["_refusal"])) == {"self.has_power", "self._unseen", "driver.look", "Answer"}
     waits = {"acquire", "wait", "wait_for", "sleep", "join", "result", "get", "put", "send", "recv", "after", "until", "tell_now"}
     bridge = {node.name: node for node in ast.walk(ast.parse((BRIDGE / "bridge.py").read_text("utf-8")))
               if isinstance(node, ast.FunctionDef)}
     look = {node.name: node for node in ast.walk(ast.parse((BRIDGE / "driver.py").read_text("utf-8")))
             if isinstance(node, ast.FunctionDef)}
-    for function in (functions["_refusal"], bridge["_why_unseen"], look["look"], look["read"], look["read_u16"], look["ping"]):
+    for function in (functions["_refusal"], functions["_holds"], functions["has_power"], bridge["_why_unseen"], look["look"], look["read"], look["read_u16"], look["ping"]):
         assert not [call for call in calls_in(function) if call.rpartition(".")[2] in waits], function.name
         assert not [node for node in ast.walk(function) if isinstance(node, ast.With)], function.name
     made = [ast.unparse(call) for call in ast.walk(bridge["__init__"]) if isinstance(call, ast.Call)
@@ -307,14 +307,14 @@ def test_the_rig_sees_a_wait_that_stands_between_the_look_and_the_request(monkey
     bootstrap.install()
     from edubotics_robot.arm_bridge import torque
 
-    def with_a_wait_again(self, since, by, anothers):
+    def with_a_wait_again(self, since, by, anothers, offs):
         refusal = self._refusal(self._new_reading(by))
         if refusal is not None:
             return refusal, False
         if self._generation() != since:
             return torque.OVERTAKEN, False
         self._readings.after(time.monotonic(), 0.3)
-        return self._link.energise(), True
+        return self._link.energise(self._readings.newest.stops, lambda: self._offs != offs), True
     monkeypatch.setattr(torque.Power, "_look_and_ask", with_a_wait_again)
     monkeypatch.setitem(os.environ, "EDUBOTICS_ROBOT_TYPE", "v1_studio")
     seen = set()

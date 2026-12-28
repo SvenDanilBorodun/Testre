@@ -219,7 +219,11 @@ class CaptureProcess:
             self.log += line
 
     def __enter__(self) -> "CaptureProcess":
-        self.wait_for("state")
+        try:
+            self.wait_for("state")
+        except BaseException:
+            self.__exit__()
+            raise
         return self
 
     def __exit__(self, *exc) -> None:

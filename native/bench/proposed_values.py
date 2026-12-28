@@ -64,6 +64,8 @@ SERVOS = ("1", "2", "3", "4", "5", "6")
 CURRENT_MA = 6.5
 HELD_CYCLES = 8                      # a top speed kept for so long is the joint's limit
 FORCE_MOST_N = 140.0                 # a hand or a finger, quasi-static (ISO/TS 15066 Annex A, an adult's): PF-1's reference
+GAP_MS, GAPS_AN_HOUR = (40, 300), 1  # shorter ones the board bridges at any speed of a program; longer ones end a motion by any rule
+START_BOUND_TICKS = 195              # 0.30 rad: the step a teleoperation's start may make (edubotics_armlink.teleop)
 C1B, C1B_S = [(pose, g) for pose in ("home", "stretched") for g in (0, 20, 50, 100)], 120.0        # the holds, two minutes each
 MOST_OF = 0.8                        # of the time a long run is asked to last: less does not answer for it
 READINGS = int(100 * (x12.REST_S + x12.HAND_S + x12.MOVE_S))      # of the leader in a whole X12, a hundred a second
@@ -415,6 +417,21 @@ def _x8(said, acceleration):
     if minutes < MOST_OF * x8.MINUTES and not motion.get("failures"):
         raise NoAnswer(NOT_RUN, f"X8 at {acceleration} ran for {minutes:.0f} of {x8.MINUTES:.0f} minutes", a)
     return motion, doc
+
+
+def silent_goal(said, old):
+    gaps, hours, ids = [], 0.0, []
+    for acceleration in (50, 254):
+        motion, doc = _x8(said, acceleration)
+        if motion.get("failures"):
+            raise NoAnswer(FAILED, f"X8 at {acceleration}: {first(motion['failures'])}", doc["record_id"])
+        gaps += [ms for ms in motion["silent_ms"] if GAP_MS[0] <= number(ms, "X8: a gap's length", doc["record_id"]) <= GAP_MS[1]]
+        hours += motion["minutes"] / 60.0
+        ids.append(doc["record_id"])
+    said_so = f"{len(gaps)} gaps of {GAP_MS[0]} to {GAP_MS[1]} ms in the servos' answers in {hours:.1f} hours of motion"
+    if len(gaps) <= GAPS_AN_HOUR * max(1.0, hours):
+        return Proposal(KEEP, old, said_so, tuple(ids))
+    return Proposal(CHANGE, START_BOUND_TICKS, f"{said_so}: too many motions end for nothing. The step a teleoperation may begin with, and look at the cables", tuple(ids))
 
 
 def warn_temperature(said, old):
@@ -1100,6 +1117,8 @@ RULES = {
     "HOME_JOINTS_RAD": Rule(("RG-H1",), "the verdict of the two hours", "kept when it passed", "another HOME; call the build session", home_pose),
     "GRIPPER_OPEN_RAD": Rule(("VR16",), "summary.ratio", "kept when the blades' ratio is the CAD's to 0.03", "call the build session", gripper_open),
     "STOP_KEY_DEBOUNCE_CYCLES": Rule(("HIL",), "summary.cases.boot-key-*", "kept when each press was one, else 5", "the 12 V switch is the stop", key_debounce),
+    "SILENT_GOAL_TICKS": Rule(("X8",), "summary.cases.motion.silent_ms, minutes, at 50 and 254", "kept while an hour of motion has at most one gap of 40 to 300 ms",
+                              "motions end now and then: activate again", silent_goal),
     "TRACKER_NV": Rule(("X4", "X5"), "summary.cases.* on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
     "TRACKER_NLIN": Rule(("X4", "X5"), "summary.cases.* on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
     "REST_TICKS": Rule(("X10",), "summary.cases.*.rests_from_its_goal_ticks less held_down_ticks", "kept with half as much room again, else twice the worst",
@@ -1109,6 +1128,7 @@ RULES = {
     "LOOP_LAG_S": Rule(("X1", "B9"), "the loop's lag of every joint (tau_ms)", "the slowest joint's, today's at least", "call the build session", loop_lag),
     "STILL_S": Rule(("B4",), "summary.cases.*.moved_after_hold_ticks", "kept when an arm that stood still stayed so (3 ticks)", "twice as long", still_time),
     "SETTLE_MOST_S": Rule(("B4",), "summary.cases.*.settled_after_us", "at least twice the longest", "call the build session", settle_most),
+    "SETTLES_S": Rule(("B4",), "summary.cases.*.settled_after_us", "at least twice the longest", "call the build session", settle_most),
     "BAR_CYCLE_US": Rule(("X9", "HIL"), "summary.cases.*.max_cycle_us", "kept when no cycle took longer", "the owner's bar opens again", cycle_bar),
     "RESTART_S": Rule(("HIL",), "summary.cases.probe-while-booting.slowest_answer_s", "at least twice the slowest start", "the longer time", restart_time),
     "BP_IDLE_RTC_PCT": Rule(("HIL",), "summary.cases.idle-across-restart.rtc_rate, cold and warm", "kept up to 2 % fast, else that and 3 % off",

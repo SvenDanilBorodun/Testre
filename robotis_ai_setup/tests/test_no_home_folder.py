@@ -29,7 +29,6 @@ NOBODY = {
     "ebspike1",                                   # the account the Windows spikes make on GitHub's runner
 }
 KNOWN = {
-    ("CLAUDE.md", "svend"),                       # the stub above a former checkout; goes with the next edit of that file
     ("docs/CLAUDE-CHANGELOG.md", "svend"),        # frozen byte for byte (test_claude_md_snapshot_tool.py)
 }
 

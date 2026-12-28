@@ -8,16 +8,44 @@
 pre-calculated-signature path (``sign-data --pub-key … --signature …``) wants r and s as two
 32-byte big-endian numbers. The parser is strict DER: short-form lengths, minimal positive
 INTEGERs, nothing after the SEQUENCE, 0 < r, s < n. Anything else is refused.
+``signed_by_openssl`` is that command, for the bench's programs and the servo tool.
 
     python3 sig_der_to_raw.py <sig.der> <sig.raw>
 """
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
+import tempfile
 
 # The order of the P-256 group.
 N_P256 = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+
+class NotSigned(Exception):
+    """openssl did not sign."""
+
+
+class NoOpenssl(NotSigned):
+    """There is none on this computer."""
+
+
+def signed_by_openssl(key: str, data: bytes) -> bytes:
+    """The DER signature over ``data`` by the host's openssl. It alone gets the key's path; it asks for the passphrase on the
+    terminal itself, and what it writes to stderr names the path, so nobody is shown that."""
+    with tempfile.TemporaryDirectory() as folder:
+        name = os.path.join(folder, "data")
+        with open(name, "wb") as fh:
+            fh.write(data)
+        try:
+            done = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, name], capture_output=True)  # noqa: S603, S607
+        except OSError:
+            raise NoOpenssl("openssl was not found: it must be on this window's PATH") from None
+    if done.returncode:
+        raise NotSigned("openssl did not sign: is the key's medium mounted, the passphrase right?")
+    return done.stdout
 
 
 def _integer(der: bytes, i: int) -> tuple[int, int]:

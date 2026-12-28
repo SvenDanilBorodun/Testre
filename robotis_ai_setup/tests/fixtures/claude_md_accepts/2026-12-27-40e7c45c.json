@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "C7-05: the station tells of the earlier product; its card, its guide and the guard against WSL",
+ "changes": [
+  ".claude/rules/native-station-supervisor.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

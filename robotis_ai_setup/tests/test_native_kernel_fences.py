@@ -209,7 +209,7 @@ class CommandIdZero(KernelCase):
         r.cycles(2)
         r.session()
         since = len(r.sb.received())
-        r.sb.link_rx(_frame("ENERGISE", 0))
+        r.sb.link_rx(_frame("ENERGISE", 0, r.view()["stops"]))
         r.cycles(2)
         received = r.sb.received()[since:]
         self.assertEqual([f for _t, n, f, _s in received if n == "ACK"], [], "never ACKed")
@@ -221,20 +221,20 @@ class CommandIdZero(KernelCase):
     def test_the_codecs_refuse_it(self):
         from edubotics_boardproto import _generated as G  # noqa: PLC0415
         with self.assertRaises(G.EncodeError):
-            G.encode("TRAJ", {"cmd_id": 0, "flags": 0, "purpose": 0, "start_at_us": 0,
+            G.encode("TRAJ", {"cmd_id": 0, "stops": 1, "flags": 0, "purpose": 0, "start_at_us": 0,
                               "points": [{"t_us": 0, "tick": list(HOME)}]})
         self.assertEqual(G.encode("ACK", {"cmd_id": 0, "result": 0, "detail": 0})[0], G.MESSAGE_BY_NAME["ACK"]["id"],
                          "an ACK or EVENT about no command still carries 0")
 
 
-def _frame(name, cmd_id, seq=0x7000):
+def _frame(name, cmd_id, stops, seq=0x7000):
     """A command frame the Python codec refuses to build (cmd_id 0): its payload written by hand."""
     import struct  # noqa: PLC0415
     from edubotics_boardproto import _generated as G  # noqa: PLC0415
     from edubotics_boardproto import Packet, frame  # noqa: PLC0415
     message = G.MESSAGE_BY_NAME[name]
-    assert [f["name"] for f in message["fields"]] == ["cmd_id"]
-    return frame.encode_frame(Packet(message["id"], struct.pack("<I", cmd_id), seq))
+    assert [f["name"] for f in message["fields"]] == ["cmd_id", "stops"]
+    return frame.encode_frame(Packet(message["id"], struct.pack("<II", cmd_id, stops), seq))
 
 
 # ── FW-6: a measured hold never writes a silent servo's stale reading ──────
@@ -242,7 +242,7 @@ class HoldMeasuredMissing(KernelCase):
     def test_a_silent_servo_keeps_its_commanded_goal(self):
         r = self.energised(fs.v1_arm(present=HOME))
         end = list(HOME)
-        end[3] += 600
+        end[3] += 150                     # so slow that its silence does not end the motion (SILENT_GOAL_TICKS)
         self.assertEqual(r.traj(tick_path(HOME, end, 1_000_000)), "ok")
         r.run_us(300_000)
         r.bus.set_silent(4, True)
@@ -359,11 +359,11 @@ class LostTorqueReads(fs.Rule):
 
 
 class LostReadBack(fs.Rule):
-    """Servo ``sid``'s reply to the board's next SYNC_READ of register 40 (the idle torque-off's read-back; the
-    health round reads with READ) is lost."""
+    """Servo ``sid``'s replies to the board's next ``count`` SYNC_READs of register 40 (the idle torque-off's read-backs; the
+    health round reads with READ) are lost."""
 
-    def __init__(self, sid):
-        self.sid, self.left = sid, 1
+    def __init__(self, sid, count):
+        self.sid, self.left = sid, count
 
     def on_reply(self, sim, servo, pkt):
         if servo.id == self.sid and pkt.instr == fs.SYNC_READ and pkt.reads_register(40) and self.left:
@@ -465,21 +465,24 @@ class IdleRetryOncePerSecond(KernelCase):
                 self.assertEqual(bus.torque(3), 1)
 
     def test_an_unanswered_read_back_of_a_servo_that_did_drop_clears_on_the_next_read(self):
-        # The write reached servo 3 but its read-back reply was lost: unknown until the next read of 0.
-        bus = fs.v1_arm(present=HOME)
-        r = self.energised(bus)
-        lost = bus.add_rule(LostReadBack(3))
-        last = r.next_hb - r.period
-        r.heartbeat(None)
-        mark = r.mark()
-        r.run_until(last + IDLE + 3 * TICK)
-        fired = firing_time(r, mark)
-        self.assertEqual((lost.left, bus.torque(3)), (0, 0), "the read-back was lost; the write itself arrived")
-        r.run_until(fired + 3 * RETRY)
-        self.assertFalse(r.view()["torque_read_mask"] & 0x04, "a later read showed 0")
-        self.assertEqual(len(r.events("idle_torque_off")), 1)
-        self.assertEqual(len(r.events("torque_off_failed")), 1, "unconfirmed at the firing: it may have been on")
-        self.assertLessEqual(len([1 for t, sid, _v in r.torque_writes(mark) if sid != 3 and t > fired + TICK]), 0)
+        # The write reached servo 3 but its read-back reply was lost. Once: it is asked again in the same cycle, and says so.
+        # Twice: unknown until the next read of 0.
+        for lost_times, failed in ((1, 0), (2, 1)):
+            with self.subTest(lost_times=lost_times):
+                bus = fs.v1_arm(present=HOME)
+                r = self.energised(bus)
+                lost = bus.add_rule(LostReadBack(3, lost_times))
+                last = r.next_hb - r.period
+                r.heartbeat(None)
+                mark = r.mark()
+                r.run_until(last + IDLE + 3 * TICK)
+                fired = firing_time(r, mark)
+                self.assertEqual((lost.left, bus.torque(3)), (0, 0), "the read-back was lost; the write itself arrived")
+                r.run_until(fired + 3 * RETRY)
+                self.assertFalse(r.view()["torque_read_mask"] & 0x04, "a later read showed 0")
+                self.assertEqual(len(r.events("idle_torque_off")), 1)
+                self.assertEqual(len(r.events("torque_off_failed")), failed, "unconfirmed at the firing: it may have been on")
+                self.assertLessEqual(len([1 for t, sid, _v in r.torque_writes(mark) if sid != 3 and t > fired + TICK]), 0)
 
     def test_a_set_that_shrinks_but_stays_non_empty_is_reported_again(self):
         """FW-R6: servos 2 and 3 refuse; servo 2 later accepts — one more torque_off_failed, naming servo 3."""
@@ -589,8 +592,8 @@ class IdleCountsReadMask(KernelCase):
         self.assertEqual(r.state, "limp")
         bus.servo(3).poke(fs.REG_TORQUE_ENABLE, 1)  # energised by something else
         r.cycles(10)
-        self.assertEqual(r.view()["torque_mask"], 0)
-        self.assertTrue(r.view()["torque_read_mask"] & 0x04)
+        self.assertEqual((r.state, r.view()["torque_mask"]), ("mixed_torque", 0x04), "found, and taken over as at a start")
+        self.assertEqual(bus.torque(3), 1, "nobody switches it off for that")
         mark = r.mark()
         r.run_until(S.BOOT_US + IDLE + 3 * TICK)
         self.assertIn((3, 0), [(sid, v) for _t, sid, v in r.torque_writes(mark)])

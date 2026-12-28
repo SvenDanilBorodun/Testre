@@ -63,7 +63,7 @@ def left_with(readings, bound: float) -> dict:
 def test_the_usual_answer_is_a_quick_one(bench, record_property, per_processor):  # noqa: F811
     station = bench.station(leader=True)
     station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both arms")
-    assert station.client.energise().ok and station.client.teleop_prepare().result.ok and station.client.teleop_on().ok
+    assert station.energise().ok and station.client.teleop_prepare().result.ok and station.client.teleop_on().ok
     with busy_programs(per_processor * (os.cpu_count() or 1)):
         time.sleep(1.0)
         first = len(station.leaders)

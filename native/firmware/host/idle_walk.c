@@ -217,6 +217,7 @@ static void host(int inside)
         static uint32_t id;
         m = message(BP_TYPE_ENERGISE);
         m->u.energise.cmd_id = ++id;
+        m->u.energise.stops = g_kernel.stops;
         send(m);
         if (inside && one_in(20)) g_die_in = 6 + (int)below(60);
     }

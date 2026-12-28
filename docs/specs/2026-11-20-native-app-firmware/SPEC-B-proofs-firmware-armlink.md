@@ -1357,8 +1357,8 @@ longer waits for it.
      HELLO_ACK whose `schema_hash` differs → `schema_mismatch`, no session (FX-A8).
   2. `test_native_armlink_board_acks.py`: a DFU_DATA ACKed after 900 ms is on time (1 s class); a CONFIG the soft board
      answers 150 ms late is re-sent once at 100 ms and accepted on that late ACK (an ACK matches its `cmd_id`, whichever
-     send it answers; the duplicate is re-ACKed, never re-applied); a CONFIG the soft board never answers is sent three
-     times 100 ms apart (the original and two re-sends) and then reported `busy`; after a forced re-HELLO the unacknowledged TRAJ is reported `busy` and the
+     send it answers; the duplicate is re-ACKed, never re-applied); a CONFIG the soft board never answers is sent four
+     times, at 0, 100, 300 and 700 ms, and reported `busy` after 1 s (since 2026-12-27; `test_native_armlink_patience.py`); after a forced re-HELLO the unacknowledged TRAJ is reported `busy` and the
      soft board's log shows it was never sent again (FX-A3, FX-C14).
   3. `test_native_armlink_board_session.py`: a soft-board reset with a fresh `boot_id` → the client delivers `boot`
      before the first sample of the new epoch; CONFIG `collision_scope_add('setpoint')` set once before the reset is in
@@ -2309,6 +2309,11 @@ All radians are in follower joint order `joint1..joint5, RL_joint`. Every call r
 sentence_de)` unless noted; `code` is a stable snake_case name from `edubotics_boardproto.codes`; `sentence_de` comes
 from `texts_de.sentence(code, **params)`.
 
+**`stops` (2026-12-27, B11; appendix protocol §2):** `energise`, `traj`, `mode`, `clear_latch` and `teleop_on` take a keyword `stops`,
+the board's count of its own stops out of the `FollowerSample` the caller judged. Another number than the board's: nothing is done,
+`stopped_since`. Left out, it is the newest sample's, which is right for a program that judges and asks in one thread and for nobody
+else: the engine's interface (`link_iface.ArmLink`) has it as a required argument, and a test reads `native/engine` for the default.
+
 | Method | Semantics |
 |---|---|
 | `from_handle(n)` / `from_connection(conn)` | Build the client on the inherited pipe end (§8.2) |
@@ -2335,7 +2340,7 @@ Callbacks (on the client's reader thread; must not block — copy and queue): `o
 driver publishes nothing in such a tick — and is counted in `Health.partial_samples` and `client.stats()`, FX-E2)
 (`board_us`, `arrival_mono_ns`, `boot_id`, `cycle`, `kernel_state`, `mode`, `torque_mask`, `latch_mask` (u16), `flags`, `q_rad`,
 `dq_rad_s`, `load_frac` (signed, ±1.0 = ±100 % PWM, sign per joint convention as today's `JointState.effort`),
-`goal_tick`, `goal_rad`, `status_bits`, `missed_mask`, `last_cmd_id`, `queue_free`); `on_leader(LeaderSample)` ≈ 100 Hz
+`goal_tick`, `goal_rad`, `status_bits`, `missed_mask`, `last_cmd_id`, `queue_free`, `stops`); `on_leader(LeaderSample)` ≈ 100 Hz
 while teleop is PREPARED or ON (`request_mono_ns`, `arrival_mono_ns`, `seq`, `ok_mask`, `leader_tick`, `action_rad` =
 **the mapped leader reading before any clamp — the recorded action**, `status_bits`); `on_health(Health)` 10 Hz
 (incl. `partial_samples`, `ipc_dropped`);
@@ -2569,7 +2574,7 @@ heartbeat would stall exactly the group whose silence the board measures. Contra
   never restarts the process (the station does, R-11) and a new process needs a new `ArmLinkClient` on a new pipe pair
   (§8.2).
 - **Request methods** (`energise`, `traj`, `mode`, `stop`, …) do wait for their `I_REPLY`, bounded by
-  `REQUEST_TIMEOUT_S` = 2.0 s (the arm link's own ACK budget for a RAM command is 3 × 100 ms, appendix protocol §3.4);
+  `REQUEST_TIMEOUT_S` = 2.0 s (the arm link's own patience for a RAM command is 1 s, appendix protocol §3.4);
   on timeout `Result(ok=False, code='busy')`. They belong on C's ordinary groups, never on the heartbeat group.
   `firmware_update` is the one exception: streamed, with its own 120 s timeout (§8.3).
 - C's adapter may still count `False` returns; it needs no second drop layer (C's R-14 is met by the client).

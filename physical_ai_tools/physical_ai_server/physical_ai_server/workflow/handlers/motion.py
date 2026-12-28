@@ -1057,9 +1057,22 @@ def _tower_unjudgeable():
     return _fg.Verdict(True, 'unjudgeable', _fg.TOWER_UNJUDGEABLE_DE)
 
 
-def tower_refusal(verdict) -> WorkflowError:
-    """The German refusal of a guard's verdict (its own sentence)."""
+# Whatever the target is: the arm stands there already, led by a hand or left there. No click gets it out, only the hand.
+TOWER_ARM_STANDS_DE = ('Der Arm steht zu nah am Kameraturm und fährt von hier nicht los. Drücke bei „Steuern“ auf „Arm '
+                       'freischalten“, führe ihn mit der Hand nach vorne und drücke auf „Arm festsetzen“.')
+
+
+def arm_stands_too_near(verdict, guard, stands, n) -> bool:
+    """The guard has refused a movement that sets out from ``stands`` (a full joint vector), and it refuses that pose itself."""
+    return getattr(verdict, 'reason', None) == 'too_close' and tower_leg_verdict(guard, stands, stands, n) is not None
+
+
+def tower_refusal(verdict, guard, stands, n) -> WorkflowError:
+    """The German refusal of a guard's verdict on a movement that sets out from ``stands``: its own sentence, which asks for another
+    target, or the one about the arm, for which none helps."""
     from physical_ai_server.workflow import fixture_guard as _fg
+    if arm_stands_too_near(verdict, guard, stands, n):
+        return WorkflowError(TOWER_ARM_STANDS_DE)
     return WorkflowError(getattr(verdict, 'sentence_de', None) or _fg.TOWER_UNJUDGEABLE_DE)
 
 
@@ -1182,7 +1195,7 @@ def _tower_check_publish(ctx, q_start, q_end) -> None:
         return
     verdict = tower_leg_verdict(guard, q_start, q_end, _n(ctx))
     if verdict is not None:
-        raise tower_refusal(verdict)
+        raise tower_refusal(verdict, guard, q_start, _n(ctx))
 
 
 def _transit_plan(ctx, q_start, q_end, duration_s, roll=None):
@@ -1262,12 +1275,12 @@ def _leave_observation_rung(ctx, legs):
     return [(list(q_start), via, DEFAULT_MOVE_DURATION_S), (via, list(q_end), duration_s)]
 
 
-def _guarded_route(ctx, legs, roll=None, tempo=None, second_rung=None) -> None:
+def _guarded_route(ctx, legs, roll=None, tempo=None, second_rung=None, says=tower_refusal) -> None:
     """Publish ``legs`` (each a transit, as ``safe_move`` publishes it) with
     every published leg judged by the run's guard BEFORE the first publish.
     ``second_rung()`` (optional) is the ladder's other route, tried when the
     guard refuses the first; it never shows the refusal sentence itself — only
-    a route with no rung left does."""
+    a route with no rung left does. ``says``: which one, asked like :func:`tower_refusal`."""
     plan = _route_plan(ctx, legs, roll=roll)
     refusal = _route_refusal(ctx, plan)
     if refusal is not None and second_rung is not None:
@@ -1280,7 +1293,7 @@ def _guarded_route(ctx, legs, roll=None, tempo=None, second_rung=None) -> None:
             if _route_refusal(ctx, other_plan) is None:
                 plan, refusal = other_plan, None
     if refusal is not None:
-        raise tower_refusal(refusal)
+        raise says(refusal, getattr(ctx, 'fixture_guard', None), legs[0][0], _n(ctx))
     _publish_route(ctx, plan, tempo=tempo)
 
 
@@ -2350,7 +2363,7 @@ def home(ctx, args: dict[str, Any]) -> None:
                                                       DEFAULT_HOME_DURATION_S)
     if getattr(ctx, 'fixture_guard', None) is not None:
         # The camera tower: every leg of the route judged before the first.
-        _guarded_route(ctx, legs)
+        _guarded_route(ctx, legs, says=home_planner.tower_home_refusal)
     else:
         for leg_start, leg_end, leg_dur in legs:
             safe_move(ctx, leg_start, leg_end, leg_dur)
@@ -2665,7 +2678,7 @@ def _move_to_position(ctx, name: str, pose: list[float], tempo) -> None:
             plan = _route_plan(ctx, legs)
             refusal = _route_refusal(ctx, plan)
             if refusal is not None:
-                raise tower_refusal(refusal)
+                raise tower_refusal(refusal, getattr(ctx, 'fixture_guard', None), q_start, n)
             if rung == 'via':
                 ctx.log(_POSITION_VIA_DE.format(name=name))
             elif rung == 'home':

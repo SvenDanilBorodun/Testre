@@ -2261,8 +2261,9 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   stand-ins for the robot's children. C4-12b, after C4-11: acceptance 8, the Playwright run, acceptance 9 with a real recording, and everything
   that needs the tower's kit.
 - **C4-12b as built (2026-12-25; `.claude/rules/native-phase4-lessons.md`).** „The fake link“ of acceptance 6, 8 and 9 is spec B's soft board
-  with its simulated servos behind the real arm link, and the arm is asked, not the page. The V1 cannot record or be led before C5-01 and
-  C5-02, so acceptance 6 and 9 borrow both from `native/tests/tools/lesson_leader.py`; `test_phase4_doubles.py` is red on the day either comes.
+  with its simulated servos behind the real arm link, and the arm is asked, not the page. The V1 records since C5-01, from a simulated
+  leader on a line of its own; the page has no switch for it before C5-02, so acceptance 6 and 9 borrow that from `native/tests/tools/lesson_leader.py`;
+  `test_phase4_doubles.py` is red on the day it comes.
   „This keeps React unchanged“ held for C4-12a; the lessons found sentences that were not true, and those changed (Appendix 2, T16 and T17).
 - **The window is our own, with WebView2 through its COM interface (`docs/decisions/D-20261225-window-through-com.md`; the C# trial the owner approved
   ran as one of three candidates, run 51690425697).** Where this package's text said pywebview, `webview2_native.py`, `load_html`, `requirements-host`
@@ -2819,6 +2820,13 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C5-02 — Teleop is a state: activation `home → sync → teleop`, the gates re-keyed, link loss
+**The gap in the leader's rows (B11, 2026-12-27) is known, tested, and has no rule.** When the rows pause and come again the follower
+goes to the new one at once: 33° after 0.3 s, 72° after 0.8 s (simulated); from 1 s on the board ends the teleoperation. The owner
+decided „executed as is" (PLAN §2.4), and a limit would end a lesson at every short stand-still. What counts is the arm link's own gap,
+for it reads the leader in a process of its own at high priority, and the robot tier's stand-stills are not in it: 10 ms apart, 27 ms at
+most for 99 of 100, 30 ms at the longest beside other suites on a Mac; not measured on a school PC. The owner says before a release
+with teleoperation whether it stays so. `teleop_on()` names the `stops` of the reading the activation judged, like every order
+(appendix protocol §2), and `stopped_since` there is a start that was overtaken, not a fault of the leader.
 **„Leader prüfen“ (E2E-20, 2026-12-15; owner O4 Q3, `LEADER-DESIGN-O4.md` §6.6) is in this package:** a read-only
 check on the System page with the leader in its printed holder: PREPARE's reads (the fingerprint and one sample;
 no motion, nothing written), the mapped pose compared with HOME at 0.05 rad per joint, B11's provisioning record

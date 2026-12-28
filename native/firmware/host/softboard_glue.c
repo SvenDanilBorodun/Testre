@@ -213,6 +213,7 @@ void bp_sb_view(bp_sb_t *sb, int32_t out[BP_SB_VIEW_WORDS])
     out[9] = (int32_t)v.flash_epoch;
     out[10] = (int32_t)v.queued;
     for (k = 0; k < BP_ARM_N_SERVOS; k++) out[11 + k] = v.goal[k];
+    out[17] = (int32_t)v.stops;
 }
 
 int bp_sb_flash_request(bp_sb_t *sb)

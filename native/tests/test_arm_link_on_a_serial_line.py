@@ -14,6 +14,7 @@ from __future__ import annotations
 import multiprocessing
 import os
 from pathlib import Path
+import re
 import sys
 import threading
 import time
@@ -92,6 +93,83 @@ def test_a_write_that_arrived_is_no_failure_where_only_the_clock_says_so():
     assert child.said == [f"the limit is {0.5 if sys.platform == 'win32' else None}"], "on Windows it is the product's"
 
 
+READS = product_path.CODE + serial_line.SETUP + """
+import sys, time
+from edubotics_armlink import transport
+line, stands_still_s, heard = transport.open_serial(sys.argv[1]), float(sys.argv[2]), b""
+while heard.count(b"\\n") < 300:
+    heard += line.read_chunk()[0]
+    if stands_still_s and heard.count(b"\\n") > 50:
+        time.sleep(stands_still_s)
+        stands_still_s = 0.0
+print(*[int(said) for said in heard.split(b"\\n")[1:-1]])
+"""
+
+
+class Counts:
+    """Says a number of 110 bytes every 10 ms, as a board its STATE. Whatever it could not say in time it says at once."""
+
+    def __init__(self, away_s=0.0):
+        self.began, self.said, self.away_s = time.monotonic(), 0, away_s
+
+    def write(self, data):
+        pass
+
+    def read(self, size):
+        if self.away_s and self.said > 250:
+            time.sleep(self.away_s)
+            self.away_s = 0.0
+        time.sleep(serial_line.IDLE_S)
+        first, self.said = self.said, min(int((time.monotonic() - self.began) / 0.01), self.said + size // 110)
+        return b"".join(b"%0109d\n" % number for number in range(first, self.said))
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("who, reader_s, device_s", [("the reader", 0.5, 0.0), ("the device", 0.0, 0.5)])
+def test_who_stands_still_for_half_a_second_loses_nothing(who, reader_s, device_s):
+    """A pseudo-terminal of macOS holds 1 KB, a tenth of a second of the board; the rest of its STATEs was thrown away, and an ordinary lesson on a
+    busy Mac read a follower that was silent. What nobody reads is lost all the same: who opens the port hears nothing of before."""
+    line = serial_line.Line(device := Counts(device_s))
+    try:
+        time.sleep(1.5)                                     # nobody reads
+        before = device.said
+        child = children.start_code(READS, line.port, reader_s)
+        assert child.wait(WITHIN_S) == 0, child.said
+        end = time.monotonic() + WITHIN_S
+        while not child.said and time.monotonic() < end:
+            time.sleep(0.005)
+    finally:
+        line.close()
+    numbers = [int(number) for number in child.said[0].split()]
+    assert {later - earlier for earlier, later in zip(numbers, numbers[1:])} == {1}, numbers
+    assert numbers[0] >= before
+
+
+@pytest.mark.stack
+def test_a_device_that_was_away_says_so_and_who_waits_for_a_reader_was_not(capfd):
+    """On Windows a line that nobody reads waits a second for its reader, and the other way waits for that one: no device was away then."""
+    line = serial_line.Line(Counts(1.0))
+    try:
+        write, line._end.write = line._end.write, lambda data: (time.sleep(3.0), len(data))[1]
+        time.sleep(1.0)
+        line._end.write = write
+        time.sleep(6.0)
+    finally:
+        line.close()
+    away = [float(seconds) for seconds in re.findall(r"serial-line-back: the simulated Counts was away for ([\d.]+) s", capfd.readouterr().err)]
+    assert any(seconds >= 1.0 for seconds in away) and not any(seconds >= 2.5 for seconds in away), away
+
+
+@pytest.mark.stack
+def test_who_waits_for_the_servos_holds_no_question_up(monkeypatch):
+    """The line's two ways share the bus. The one that listened slept with the lock in its hand and took it again at once, so a question to the
+    leader had to be lucky: 4.5 ms until its answer in the middle, 1.7 since."""
+    bus = serial_line.FeetechBus(feetech_sim.leader_arm(clock=feetech_sim.RealClock()))
+    held = []
+    monkeypatch.setattr(time, "sleep", lambda _seconds: held.append(bus._bus.locked()))
+    assert bus.read(4096) == b"" and held == [False]
+
+
 class Station:
     """What the app has of the arm link: its process and the engine's client, whose heartbeats a thread sends."""
 
@@ -126,8 +204,13 @@ class Station:
             time.sleep(0.005)
         return found
 
+    def energise(self):
+        """By a reading: an order names the stops one told of."""
+        self.reading()
+        return self.client.energise()
+
     def reading(self):
-        """The newest of the arm; the first may come after ``energise`` has been answered."""
+        """The newest of the arm; the first comes a moment after the handshake."""
         self.until(lambda: self.followers, "a first reading of the arm")
         return self.followers[-1]
 
@@ -208,7 +291,7 @@ def bench():
         station.close()
     for line in (made.follower_line, made.leader_line):
         line.close()
-        assert line.failed is None
+    serial_line.none_broke([made.follower_line, made.leader_line])
     made.board.close()
 
 
@@ -217,7 +300,7 @@ def test_a_program_moves_the_arm(bench):
     station = bench.station()
     assert station.links[-1] == ("ok", "absent", "ok")
     assert station.client.firmware_info().boot_id == bench.board.boot_ids[-1]
-    assert station.client.energise().ok
+    assert station.energise().ok
     goal = station.move(0, 0.4, 1.0)
     station.until(lambda: abs(station.pose()[0] - goal[0]) < 0.02, "the arm at its goal")
     seen = len(station.followers)
@@ -228,11 +311,43 @@ def test_a_program_moves_the_arm(bench):
 
 
 @pytest.mark.stack
+def test_a_simulation_that_falls_behind_is_no_silence(bench):
+    """A busy PC runs the simulated board late. What is sent to it meanwhile comes at its moment, or a motion ends for a second without a
+    heartbeat that nobody was silent for. A second that somebody was silent for ends it, as ever. Five tries: the arm link gives a board up
+    that has not said a word for 1.5 s, and a PC may add what is missing to that."""
+    station = bench.station()
+    by = 0.8
+
+    def goes_through(meanwhile) -> bool:
+        nonlocal by
+        if bench.kernel()["latch"]:
+            station.until(lambda: station.links[-1][0] == "ok" and station.client.clear_latch({"link_lost"}).ok, "the latch cleared")
+        station.until(lambda: station.energise().ok, "the arm under power")
+        goal = station.move(0, by, 4.0)
+        by = -by
+        time.sleep(0.5)
+        meanwhile()
+        station.until(lambda: abs(station.pose()[0] - goal[0]) < 0.02 or bench.kernel()["latch"], "the end of the motion")
+        return not bench.kernel()["latch"]
+
+    def falls_behind():
+        with bench.port.lock:
+            time.sleep(1.1)
+
+    def is_silent():
+        bench.follower_line.held = True
+        time.sleep(1.1)
+        bench.follower_line.held = False
+    assert any(goes_through(falls_behind) for _ in range(5))
+    assert not goes_through(is_silent)
+
+
+@pytest.mark.stack
 def test_the_leader_leads(bench):
     station = bench.station(leader=True)
     station.until(lambda: "leader_ok" in [event.code for event in station.events] or station.links[-1][1] == "ok",
                   "the leader, looked for again every two seconds")
-    assert station.client.energise().ok
+    assert station.energise().ok
     ready = station.client.teleop_prepare()
     assert ready.result.ok, ready
     assert station.client.teleop_on().ok
@@ -257,7 +372,7 @@ def test_a_leader_that_is_elsewhere_when_the_arm_begins_to_follow(bench):
 
     station = bench.station(leader=True)
     station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both arms")
-    assert station.client.energise().ok
+    assert station.energise().ok
     arm_link, by, answers = psutil.Process(station.child.process.pid), 0.8, []
     for delay_s in (0.001, 0.002, 0.003, 0.004, 0.005, 0.006, 0.008, 0.012) * 2:
         assert station.client.teleop_prepare().result.ok
@@ -307,7 +422,7 @@ def test_a_way_to_the_board_that_stands_still_while_the_arm_begins_to_follow(ben
     the arm never takes a far one before it follows, and a start that gave up leaves nothing behind."""
     station = bench.station(leader=True)
     station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both arms")
-    assert station.client.energise().ok
+    assert station.energise().ok
     by, answers = 0.8, []
     for delay_s in (0.0, 0.002, 0.004, 0.006, 0.008, 0.010, 0.012, 0.016):
         assert station.client.teleop_prepare().result.ok
@@ -348,7 +463,7 @@ def test_a_way_to_the_board_that_stands_still_while_the_arm_begins_to_follow(ben
 @pytest.mark.stack
 def test_a_cable_pulled_in_a_motion_and_put_back(bench):
     station = bench.station()
-    assert station.client.energise().ok
+    assert station.energise().ok
     goal = station.move(0, 0.8, 4.0)
     time.sleep(1.0)
     bench.follower_line.pull()
@@ -356,7 +471,7 @@ def test_a_cable_pulled_in_a_motion_and_put_back(bench):
     station.until(lambda: bench.kernel()["state_name"] == "hold", "the board stops the arm by itself", 5.0)
     stands = bench.kernel()
     assert (stands["latch"], stands["torque_mask"]) == (softboard.LATCH["link_lost"], HOLDS)
-    assert not station.client.energise().ok and station.child.poll() is None
+    assert not station.energise().ok and station.child.poll() is None
     bench.follower_line.plug()
     station.until(lambda: station.links[-1][0] == "ok", "found again within two searches", 8.0)
     seen = len(station.followers)
@@ -375,7 +490,7 @@ def test_both_plugs_out_and_in_again(bench, first):
     kept that board's port and forgot the board, so it was in the way of every later search, and the arm was gone until the
     environment was started again (the second look at this package, S2)."""
     station = bench.station()
-    assert station.client.energise().ok and station.client.config_tighten("teleop_timeout_ms", 700).ok
+    assert station.energise().ok and station.client.config_tighten("teleop_timeout_ms", 700).ok
     bench.follower_line.pull()
     bench.twelve_volts(False)
     station.until(lambda: station.links[-1] == ("lost", "absent", "no_board"), "the app hears it", 5.0)
@@ -390,7 +505,7 @@ def test_both_plugs_out_and_in_again(bench, first):
         assert bench.told("HELLO") == greeted, "nor a port that is opened and closed"
         assert len(station.followers) == whole, "a reading with servos missing is none"
         assert station.client.firmware_info().probe_code == codes.PROBE_ALL_SILENT, "why, for the app to say"
-        assert not station.client.energise().ok
+        assert not station.energise().ok
         bench.twelve_volts(True)
     else:
         bench.twelve_volts(True)
@@ -401,7 +516,7 @@ def test_both_plugs_out_and_in_again(bench, first):
     assert station.links[heard:] == [("ok", "absent", "ok")]
     assert bench.told("CONFIG") > tightened, "the app's own limit holds for the board that began anew"
     assert bench.kernel()["torque_mask"] == 0, "nobody switched it on"
-    assert station.client.energise().ok and station.ends() == 0
+    assert station.energise().ok and station.ends() == 0
 
 
 @pytest.mark.stack
@@ -438,7 +553,7 @@ def test_a_stop_waits_for_no_search(bench):
     """No leader, and the scan for one hangs in a port that opens slowly, while a program moves the arm."""
     station = bench.station(slow="COM99", slow_s=8.0)
     time.sleep(2.5)                                         # the second scan is there
-    assert station.client.energise().ok
+    assert station.energise().ok
     station.move(0, 0.8, 4.0)
     time.sleep(0.5)
     asked = time.monotonic()
@@ -464,8 +579,34 @@ def test_two_cables_that_change_places(bench):
     station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both again", 12.0)
     seen = len(station.followers)
     station.until(lambda: len(station.followers) > seen + 20, "and read", 5.0)
-    assert station.client.energise().ok and station.client.teleop_prepare().result.ok
+    assert station.energise().ok and station.client.teleop_prepare().result.ok
     assert station.ends() == 0
+
+
+@pytest.mark.windows
+def test_a_wait_for_the_next_opener_that_ended_with_its_thread_is_no_opener():
+    """Windows ends what a thread still waits for when the thread ends. At the end of a lesson the line's reader finds the arm link gone, waits
+    for the next opener and ends; what the board said in that moment was written to nobody (error 536), and the line had „failed“."""
+    from edubotics_devboard.protocol_pipe import FarEnd
+
+    end = FarEnd()
+
+    def serves(said):
+        with open(end._path, "r+b", buffering=0) as opener:
+            until = time.monotonic() + WITHIN_S
+            while not end._somebody_there():
+                assert time.monotonic() < until, "the opener was never seen"
+            end.write(said)
+            assert opener.read(1) == said
+    try:
+        serves(b"1")
+        reader = threading.Thread(target=end.read)
+        reader.start()
+        reader.join()
+        end.write(b"to nobody")
+        serves(b"2")
+    finally:
+        end.close()
 
 
 @pytest.mark.windows

@@ -189,7 +189,7 @@ class TheOwedStopWaitsForTheAnswer(Streaming):
         lost_at = self.lose_frames_from_now()
         self.rig.run_for(3.0)
         self.assertEqual(len(self.frames_after(0, "STOP")), 1)
-        self.assertLess(self.moving_until() - lost_at, 500_000)
+        self.assertLess(self.moving_until() - lost_at, 1_200_000, "on its way for as long as the frame is asked for again")
 
     def test_a_mode_the_board_refuses_leaves_the_stop_owed(self):
         self.stream()

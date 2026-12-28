@@ -48,6 +48,7 @@ GOES_S = 10.0                            # a process that was told to end while 
 TAKES_S = 300.0                          # 3 s for two takes on a workstation
 FALLEN_BACK = (0.5836, 0.0, 1.4155, 0.5674, 0.0, 0.0)     # toward the tower: one of ``v1_limp_starts_b.json``'s refused starts
 STANDS_S = 60.0                          # an arm that was told to stop
+CLIPS_S = 1.0                            # the mat check looks at pictures of the last moment, and saw the target 0.2 s after it was gone
 
 
 class Station(station_rig.StationProcess):
@@ -210,7 +211,7 @@ class Lesson:
         self.held_still: list = []               # from when to when we kept the robot tier from doing anything
         self.let_go = None                       # when the app was told to let go of the arm
         self.beside = full_pc.Beside(folder)
-        self.robot = robot_stand.Apart(*[FALLEN_BACK] if fallen_back else [])
+        self.robot = robot_stand.Apart(*[FALLEN_BACK] if fallen_back else [], leader=leader)
         self.truth = kit_camera.Truth(self._tells)
         self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port}])
         # The account's folder. On Windows as short as a real one: below a longer one no recording would fit, and the station says so.
@@ -219,12 +220,12 @@ class Lesson:
         if measured:
             self._was_measured(self.home / "EduBoticsStation" / "kit")
         self._hub = contextlib.nullcontext()
-        values = {"ARM_LINK": robot_stand.arm_link_at(self.robot.url), "CAMERAS": str(folder / "pc")}
+        values = {"ARM_LINK": robot_stand.arm_link_at(self.robot.url, self.robot.leader), "CAMERAS": str(folder / "pc")}
         if leader:
             (folder / "hub").mkdir()
             self._hub = loopback_hub.server(folder / "hub")
             self.hub = self._hub.__enter__()
-            values["TIER"] = f"import lesson_leader; lesson_leader.takes_the_lead({self.truth.port}, {self.hub.endpoint!r})"
+            values["TIER"] = f"import lesson_leader; lesson_leader.presses({self.truth.port}, {self.hub.endpoint!r})"
         self.app = Window(folder / "anna", self.home, values, python, web, parts) if parts else Station(folder / "anna", values, python=python, web=web)
 
     def _was_measured(self, kit_root: Path) -> None:
@@ -319,9 +320,9 @@ class Lesson:
         since = time.monotonic() - within_s
         return min(pose[5] for at, pose in list(self.robot.poses) if at >= since)
 
-    def does_reached(self, across: float, down: float, within_s: float) -> float:
-        """How near the fingertips came, seen from above and in mm, to the place of the mat that is there in the page's picture (parts of its width
-        and height), in the last ``within_s``. By the servos and by the kit as it is, not as the product has measured it."""
+    def does_reached(self, across: float, down: float, within_s: float) -> dict:
+        """Where the fingertips were nearest to that place in the last ``within_s``, in mm (``kit_camera.nearest_mm``). By the servos and by the kit
+        as it is, not as the product has measured it."""
         since = time.monotonic() - within_s
         return kit_camera.nearest_mm([pose[:5] for at, pose in list(self.robot.poses) if at >= since], across, down)
 
@@ -337,10 +338,18 @@ class Lesson:
                 "focal_off_percent": 100 * abs(found["kb"]["f"] / kit.cam.f - 1), "poses": found["quality"]["poses_used"]}
 
     def does_clip(self, on: bool) -> None:
+        """Somebody puts the target on the claw or takes it off, and needs a moment for it: whoever looks next sees no picture from before."""
         self.target = on
+        time.sleep(CLIPS_S)
 
     def does_lead(self, on: bool) -> None:
-        self.leads = on
+        """Somebody takes the leader, and the arm follows it; or puts it down."""
+        self.robot.lead(on)
+        self.leads, end = on, time.monotonic() + STANDS_S
+        while on and not self.does_moves():
+            if time.monotonic() > end:
+                raise TimeoutError("the arm does not follow")
+            time.sleep(0.05)
 
     def does_age(self, number: int) -> float:
         """How old that picture is, in seconds."""
@@ -461,7 +470,7 @@ def main() -> None:
     asked.add_argument("--window", type=Path, metavar="PARTS", help="Windows: the app with its own window; what stage_host.py staged for it")
     asked.add_argument("--measured", action="store_true", help="the arm check was done on another day")
     asked.add_argument("--fallen-back", action="store_true", help="the arm lies toward the tower")
-    asked.add_argument("--leader", action="store_true", help="somebody can lead the arm, and the V1 records (lesson_leader)")
+    asked.add_argument("--leader", action="store_true", help="the arm has a leader, which somebody can take in the hand (robot_stand, lesson_leader)")
     asked.add_argument("--python", type=Path, default=Path(sys.executable))
     given = asked.parse_args()
     given.folder = given.folder.resolve()

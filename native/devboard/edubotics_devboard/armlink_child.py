@@ -11,7 +11,7 @@ shipped).
 The arm link's own ``__main__.main`` runs exactly as the station starts it; only discovery is replaced: the follower
 is the soft board (the firmware core with the kernel) on the simulated V1 on the WALL clock behind a thread-safe
 port (``WallPort``: every call into the core under one lock, the board's ticks run by whichever read polls, never a
-sleep under the lock), the leader a simulated bus on the wall clock. ``--report`` writes one JSON line when the arm
+sleep under the lock and never a write that waits for it), the leader a simulated bus on the wall clock. ``--report`` writes one JSON line when the arm
 link is up — its switch interval, the open file descriptors (Windows: handles) before ``main`` and once discovery ran
 (each with what it is: its ``/proc/self/fd`` target on Linux, else its kind), and whether any listener, bound socket,
 FIFO or named pipe was created (``bind``/``listen``/``mkfifo``/``CreateNamedPipe`` are watched) — and a second one when it ends. What the harness itself holds
@@ -23,6 +23,7 @@ keeps) the board runs build 1 and takes updates signed with it; an erase takes `
 from __future__ import annotations
 
 import argparse
+import collections
 import ctypes
 import json
 import os
@@ -71,7 +72,11 @@ class PacedClock:
 
 
 class WallPort:
-    """The soft board's link, pyserial-shaped, for real threads on the wall clock (the board on a ``PacedClock``)."""
+    """The soft board's link, pyserial-shaped, for real threads on the wall clock (the board on a ``PacedClock``).
+
+    **A write waits for nobody.** It lies on the wire with the moment it was written, and the board hears it at that moment of
+    its own time, whenever this process gets round to running it. A cable has no lock; with one a writer waited up to 1.9 s on a
+    busy PC for a read that made up the board's lost time, the board had no heartbeat meanwhile, and an ordinary lesson broke off."""
 
     def __init__(self, sb, timeout: float = 0.01, lock=None):
         self.sb = sb
@@ -81,6 +86,7 @@ class WallPort:
         self.dtr = self.rts = False
         self.is_open = True
         self.failed = False                                   # True: the cable is pulled, every call raises
+        self._wire = collections.deque()                      # (when it was written, the bytes), not heard yet
 
     def _check(self) -> None:
         if self.failed:
@@ -94,17 +100,23 @@ class WallPort:
 
     def write(self, data) -> int:
         self._check()
-        with self.lock:
-            self._run_due()              # it arrives now: a thread that stood still would give it the time of before
-            self.sb.link_rx(bytes(data))
+        self._wire.append((self.sb.clock.wall_us(), bytes(data)))
         return len(data)
 
     def _run_due(self) -> None:
-        """Every tick whose slot the wall clock has passed (lock held)."""
+        """Every tick whose slot the wall clock has passed, and between them what was written then (lock held)."""
         sb = self.sb
-        epoch = sb.clock.now_us - sb.now_us
-        while sb._next_tick + epoch <= sb.clock.wall_us():         # noqa: SLF001
-            sb.advance_to(sb._next_tick)                           # noqa: SLF001
+        while True:
+            epoch = sb.clock.now_us - sb.now_us               # another one behind each start of the board
+            slot = sb._next_tick + epoch                      # noqa: SLF001
+            if self._wire and self._wire[0][0] < slot:
+                written, data = self._wire.popleft()
+                sb.advance_to(max(sb.now_us, written - epoch))
+                sb.link_rx(data)
+            elif slot <= sb.clock.wall_us():
+                sb.advance_to(sb._next_tick)                  # noqa: SLF001
+            else:
+                return
 
     def read(self, size: int = 1) -> bytes:
         deadline = time.monotonic() + (self.timeout or 0.0)
@@ -136,16 +148,12 @@ class DeafPort(WallPort):
     def __init__(self, sb, timeout: float = 0.01):
         super().__init__(sb, timeout)
         self._wires = threading.Lock()
-        self._to_board, self._to_host = bytearray(), bytearray()
+        self._to_host = bytearray()
         threading.Thread(target=self._board, name="soft-board", daemon=True).start()
 
     def _board(self) -> None:
         while self.is_open:
-            with self._wires:
-                heard, self._to_board = bytes(self._to_board), bytearray()
             with self.lock:
-                if heard:
-                    self.sb.link_rx(heard)
                 self._run_due()
                 said = bytes(self.sb._unread)                 # noqa: SLF001 - the board's outgoing bytes
                 self.sb._unread.clear()                       # noqa: SLF001
@@ -158,12 +166,6 @@ class DeafPort(WallPort):
         self._check()
         with self._wires:
             return len(self._to_host)
-
-    def write(self, data) -> int:
-        self._check()
-        with self._wires:
-            self._to_board += bytes(data)
-        return len(data)
 
     def read(self, size: int = 1) -> bytes:
         deadline = time.monotonic() + (self.timeout or 0.0)

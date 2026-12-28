@@ -19,7 +19,7 @@
 #define BP_PROTOCOL_VERSION 1
 #define BP_PROTOCOL_FROZEN 0
 #define BP_IPC_VERSION 1
-#define BP_SCHEMA_HASH_INIT {0x35u, 0x57u, 0x52u, 0x25u, 0xa2u, 0xbbu, 0xf4u, 0x2eu}
+#define BP_SCHEMA_HASH_INIT {0xccu, 0xcfu, 0xf8u, 0xe7u, 0x5bu, 0x78u, 0x87u, 0xcbu}
 
 #define BP_FVER 1
 #define BP_HEADER_SIZE 6
@@ -207,16 +207,16 @@
 #define BP_SIZE_PROBE 4
 #define BP_SIZE_HELLO 6
 #define BP_SIZE_HEARTBEAT 4
-#define BP_SIZE_ENERGISE 4
+#define BP_SIZE_ENERGISE 8
 #define BP_SIZE_TORQUE_OFF 6
-#define BP_BASE_SIZE_TRAJ 16
+#define BP_BASE_SIZE_TRAJ 20
 #define BP_TRAJ_POINTS_MIN 1
 #define BP_TRAJ_POINTS_MAX 60
 #define BP_TRAJ_POINTS_ELEM_SIZE 16
 #define BP_SIZE_SETPOINT 32
-#define BP_SIZE_MODE 6
+#define BP_SIZE_MODE 10
 #define BP_SIZE_STOP 6
-#define BP_SIZE_CLEAR_LATCH 6
+#define BP_SIZE_CLEAR_LATCH 10
 #define BP_SIZE_CONFIG 10
 #define BP_SIZE_PROV_CHALLENGE 4
 #define BP_SIZE_PROV_UNLOCK 68
@@ -241,7 +241,7 @@
 #define BP_SIZE_DIAG_STATE_RING 8
 #define BP_SIZE_PROBE_ACK 18
 #define BP_MIN_SIZE_HELLO_ACK 175
-#define BP_MIN_SIZE_STATE 83
+#define BP_MIN_SIZE_STATE 87
 #define BP_STATE_ONBOARD_SIZE 25
 #define BP_MIN_SIZE_HEALTH 66
 #define BP_SIZE_ACK 8
@@ -281,6 +281,7 @@ typedef struct {
 
 typedef struct {
     uint32_t cmd_id;
+    uint32_t stops;
 } bp_energise_t;
 
 typedef struct {
@@ -296,6 +297,7 @@ typedef struct {
 
 typedef struct {
     uint32_t cmd_id;
+    uint32_t stops;
     uint8_t flags;
     uint8_t purpose;
     uint64_t start_at_us;
@@ -312,6 +314,7 @@ typedef struct {
 
 typedef struct {
     uint32_t cmd_id;
+    uint32_t stops;
     uint8_t mode;
     uint8_t reserved;
 } bp_mode_t;
@@ -324,6 +327,7 @@ typedef struct {
 
 typedef struct {
     uint32_t cmd_id;
+    uint32_t stops;
     uint16_t mask;
 } bp_clear_latch_t;
 
@@ -463,6 +467,7 @@ typedef struct {
     uint8_t mode;
     uint8_t torque_mask;
     uint16_t latch_mask;
+    uint32_t stops;
     uint8_t flags;
     uint8_t missed_mask;
     uint32_t last_cmd_id;
@@ -630,7 +635,7 @@ typedef struct {
 /* ACK deadline and re-send budget of every command (appendix protocol §3.4, FX-A3). */
 typedef struct {
     uint8_t type;
-    uint8_t resends;
+    uint8_t patience;  /* given up after this many deadlines */
     uint8_t plus_timeout_ms;  /* 1: add the message's timeout_ms */
     uint32_t deadline_ms;
 } bp_ack_rule_t;

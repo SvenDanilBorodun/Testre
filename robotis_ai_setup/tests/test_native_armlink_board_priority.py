@@ -182,7 +182,8 @@ class ScriptedBoard:
 
     def read_chunk(self):
         data, self.unread = bytes(self.unread), bytearray()
-        return data, self.clock.monotonic_ns()
+        self.asked_ns = self.clock.monotonic_ns()
+        return data, self.asked_ns
 
     def close(self):
         pass

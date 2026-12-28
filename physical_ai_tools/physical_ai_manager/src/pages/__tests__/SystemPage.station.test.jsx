@@ -1027,11 +1027,61 @@ describe('the cameras', () => {
   });
 });
 
+// ── the earlier product (C7-05) ──────────────────────────────────────────────
+
+describe('the earlier EduBotics on this PC', () => {
+  const there = () => statusOf('the earlier product');
+  const notice = () => (screen.queryByRole('heading', { name: STATION_DE.earlierTitle }) ? card(STATION_DE.earlierTitle) : null);
+
+  it('is told of above everything else, in the station\'s words, until „Verstanden“', async () => {
+    const view = begin(there());
+    const lines = there().legacy_product.message.split('\n');
+    expect(lines).toHaveLength(3);
+    for (const line of lines) expect(within(notice()).getByText(line)).toBeInTheDocument();
+    expect(notice().compareDocumentPosition(card('Modus')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    answers['POST /legacy-product/ack'] = 'earlier product: read';
+    mockPi.refreshAgentStatus.mockImplementation(async () => {
+      become(view, { ...there(), legacy_product: { ...there().legacy_product, acknowledged: true } });
+      return mockPi.agentStatus;
+    });
+    await press('Verstanden');
+    expect(sent('/legacy-product/ack')).toEqual([{}]);
+    expect(notice()).toBeNull();
+  });
+
+  it('a word the station could not keep: the card stays and says why, and the button takes another press', async () => {
+    answers['POST /legacy-product/ack'] = [500, { ok: false, message: 'Eine Datei lässt sich gerade nicht schreiben.' }];
+    begin(there());
+    await press('Verstanden');
+    expect(within(notice()).getByRole('alert')).toHaveTextContent('Eine Datei lässt sich gerade nicht schreiben.');
+    expect(button('Verstanden')).toBeEnabled();
+    global.fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await press('Verstanden');
+    expect(within(notice()).getByRole('alert')).toHaveTextContent(STATION_DE.unreachable);
+  });
+
+  it.each([
+    ['none on this PC', { legacy_product: { state: 'absent', acknowledged: false, message: '' } }],
+    ['already read', { legacy_product: { state: 'present', acknowledged: true, message: 'Ein Satz.' } }],
+    ['a station that does not know the key', { legacy_product: undefined }],
+    ['a page of another device, which is not this PC\'s account', { zone: 'lan' }],
+  ])('no card: %s', (_, more) => {
+    mount({ ...there(), ...more });
+    expect(notice()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Verstanden' })).toBeNull();
+  });
+
+  it('nobody knows: the station\'s words are shown all the same', () => {
+    mount({ ...there(), legacy_product: { state: 'unknown', acknowledged: false, message: 'Falls auf diesem PC …' } });
+    expect(notice()).toHaveTextContent('Falls auf diesem PC …');
+  });
+});
+
 // ── whatever it says ─────────────────────────────────────────────────────────
 
 describe('a status of an older, a newer or a broken station', () => {
   const KEYS = ['last_end', 'last_reset', 'scene_camera_hint', 'arm', 'kit', 'capture', 'sandbox', 'firmware', 'wrist_camera', 'lan_mode', 'environment', 'proxy_notes', 'zone',
-    'update_mode', 'images', 'arms_identified', 'agent_version', 'robot_profiles', 'container_status', 'phone_supported', 'cameras'];
+    'legacy_product', 'update_mode', 'images', 'arms_identified', 'agent_version', 'robot_profiles', 'container_status', 'phone_supported', 'cameras'];
   const JUNK = [undefined, null, true, false, 0, NaN, -7, '', 'was?', [], [null], [{}], {}, { ok: false }, { ok: 'ja', message: { a: 1 } },
     { follower: null, leader: 7 }, { follower: { code: {}, message: [], state: 1 }, leader: 'x', torqued: {} },
     { code: {}, message: 'Ein Satz.', age_s: 'x', ok: {} }, { code: 'cancelled', message: { a: 1 }, age_s: NaN },

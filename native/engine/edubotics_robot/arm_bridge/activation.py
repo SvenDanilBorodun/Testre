@@ -17,8 +17,8 @@ robot nobody activated may be stiff or limp, and hands are near it.
 state ``failed`` from whichever thread hears of it, and a way home that is still running then says nothing any more
 (``_number``) and does nothing any more (``Home.set_out``, the first thing a press takes). Only the next press clears the
 board's latches, and only once the floor and the tower allow the glide, right before it: a refused one leaves them, so no
-program moves an arm that no activation has freed. A collision's latch is not its to clear (C5-03), a bus fault's clears
-itself.
+program moves an arm that no activation has freed. A collision's is one of them (the owner's N7): without a teleoperation every
+collision is one of a program, a jog or a way home. A bus fault's clears itself.
 
 **The press wins** (``D-20261225-an-interrupted-motion-is-over``). From its first moment the arm is the way home's
 (``Rail.claim``); a motion of the node's is over, as failed, and it is waited for before the arm sets out, for a program that is still
@@ -41,21 +41,23 @@ from std_srvs.srv import Trigger
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
 from edubotics_robot.arm_bridge.home import ENDED_WITHIN_S
+from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE
 from edubotics_robot.arm_bridge.torque import OVERTAKEN, READING_S
 from edubotics_runtime.logger import Logger
 
 agent = driver.agent
-NOT_OURS = frozenset({"collision", "bus_fault"})
+CLEARS_ITSELF = frozenset({"bus_fault"})
 _LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 _LOGGER = Logger("edubotics_arm_bridge")
 
 
 class Activation:
-    def __init__(self, link, rail, motions, home, readings, why_not, at_rest, notice) -> None:
-        """``why_not()``: ``(German, whether the arm is unwell)``, or ``None`` when an activation may begin. ``at_rest()``:
-        the sentence of a robot nobody activated. ``notice(code, sentence)``: what a student reads at once."""
+    def __init__(self, link, rail, motions, home, readings, looks_up, why_not, at_rest, notice) -> None:
+        """``looks_up()``: whether the arm is seen, by a reading that is waited for when the last is an old one. ``why_not(seen)``:
+        ``(German, whether the arm is unwell)``, or ``None`` when an activation may begin. ``at_rest()``: the sentence of a robot nobody
+        activated. ``notice(code, sentence)``: what a student reads at once."""
         self._link, self._rail, self._motions, self._home = link, rail, motions, home
-        self._readings, self._why_not, self._at_rest, self._notice = readings, why_not, at_rest, notice
+        self._readings, self._looks_up, self._why_not, self._at_rest, self._notice = readings, looks_up, why_not, at_rest, notice
         self._press = threading.Lock()           # one at a time; the link's thread never wants it
         self._lock = threading.RLock()           # over a publish too: the order of ``seq`` is the order on the wire
         self._number = 0                         # of what set the state last
@@ -117,28 +119,28 @@ class Activation:
                 self._set(agent.STATE_IDLE, agent.MSG_IDLE)
 
     def _on_request(self, _request, response):
-        """At once; the arm's power is all it waits for, and a piece that is just being handed over."""
+        """At once; it waits for the arm's power, for a movement that is just being handed over, and for a PC that stands still."""
         since = self._home.set_out()
         if self.state == agent.STATE_ACTIVATING or not self._press.acquire(blocking=False):
             return self._refuse(response, agent.MSG_BUSY)
         over_de, begins = texts_de.ENDED_BY_THE_PRESS_DE if self._motions.under_way() else "", False
+        if over_de:                              # first: who waits for a movement's answer has the turn that ``claim`` wants
+            self._motions.end(over_de)
         since = self._rail.claim(since, over_de)
         try:
             begins = self._begins(since, over_de, response)
         finally:
-            if not begins:                       # else ``_run`` does both
+            if not begins:                       # else ``_run`` does it
                 self._rail.release()
-                if over_de:
-                    self._motions.end(over_de)
             self._press.release()
         return response
 
     def _begins(self, since: int, over_de: str, response) -> bool:
         if over_de:
-            self._motions.stop_by_hand()
             self._notice("ended_by_the_press", over_de)
+        seen = self._looks_up()
         with self._lock:
-            if (why := self._why_not()) is not None:
+            if (why := self._why_not(seen)) is not None:
                 refused_de, unwell = why
                 about_power = self._number == self._about_power
                 if unwell:
@@ -209,19 +211,20 @@ class Activation:
         """Something newer let go of the arm, or stopped it, before it was home. What the board stopped for still holds; its own
         word, when it came, stands already (``number``)."""
         newest = self._readings.newest
-        standing = sorted(newest.latches - NOT_OURS) if newest is not None else []
+        standing = sorted(newest.latches - CLEARS_ITSELF) if newest is not None else []
         if standing:
             self._set(agent.STATE_FAILED, self._link.latch_sentence(standing[0]), number=number)
         else:
             self._set(agent.STATE_IDLE, agent.MSG_IDLE, number=number)
 
-    def _clear(self, latches) -> str:
-        """What the board stopped for is over, by the student's word; its sentence when it is not."""
-        if not (keys := latches - NOT_OURS):
+    def _clear(self, reading) -> str:
+        """What the board stopped for is over, by the student's word; its sentence when it is not. When it has stopped anew since
+        ``reading``, nothing was cleared: the glide with the same number is refused too, and that stop says itself what it was."""
+        if not (keys := reading.latches - CLEARS_ITSELF):
             return ""
-        answer = self._link.clear_latch(keys)
+        answer = self._link.clear_latch(keys, reading.stops)
         if answer.code == "busy":                # its answer was lost: the next reading has it
             reading = self._readings.after(time.monotonic(), READING_S)
             if reading is not None and not reading.latches & keys:
                 return ""
-        return "" if answer.ok else answer.sentence_de or texts_de.ACTIVATION_FAILED_DE
+        return "" if answer.ok or answer.code == STOPPED_SINCE else answer.sentence_de or texts_de.ACTIVATION_FAILED_DE

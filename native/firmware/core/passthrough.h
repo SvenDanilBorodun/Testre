@@ -44,10 +44,10 @@ typedef struct {
 void bp_pass_init(bp_pass_t *p, bp_dfu_t *d);
 
 /* PROV_CHALLENGE: on BP_RESULT_OK *out is the PROV_CHALLENGE_ACK to send before the ACK. */
-uint16_t bp_pass_challenge(bp_pass_t *p, uint32_t cmd_id, uint8_t state, uint8_t torque_mask, bp_prov_challenge_ack_t *out);
+uint16_t bp_pass_challenge(bp_pass_t *p, uint32_t cmd_id, uint8_t state, int holds, bp_prov_challenge_ack_t *out);
 /* PROV_UNLOCK: BP_RESULT_OK = the bus task is to be asked: then bp_pass_asked, and its answer comes back through
  * bp_pass_answered. Any attempt spends the challenge. */
-uint16_t bp_pass_unlock(bp_pass_t *p, const bp_prov_unlock_t *m, uint8_t state, uint8_t torque_mask);
+uint16_t bp_pass_unlock(bp_pass_t *p, const bp_prov_unlock_t *m, uint8_t state, int holds);
 void bp_pass_asked(bp_pass_t *p, uint32_t cmd_id);
 void bp_pass_answered(bp_pass_t *p, uint32_t cmd_id, uint16_t result);
 /* PASSTHROUGH, before it goes to the bus task. */
@@ -57,8 +57,8 @@ uint16_t bp_pass_end(bp_pass_t *p);
  * away before it read the answer to its unlock leaves the gate open too. */
 int bp_pass_poll(const bp_pass_t *p, uint8_t state);
 
-/* Where the kernel may open the gate (appendix §5.1's table). */
-uint16_t bp_pass_state_refusal(uint8_t state, uint8_t torque_mask);
+/* Where the kernel may open the gate (appendix §5.1's table). `holds`: a servo is known to hold; one that has not said is asked by the bus task. */
+uint16_t bp_pass_state_refusal(uint8_t state, int holds);
 
 /* ── the bus task ── */
 /* May these bytes go onto the servo bus? BP_RESULT_OK or passthrough_forbidden with *detail. */

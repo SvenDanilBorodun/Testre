@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "B11: STATE's mask tells of servos that have not said they are off; the set-up's gate and the flash rule go by those known to hold",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

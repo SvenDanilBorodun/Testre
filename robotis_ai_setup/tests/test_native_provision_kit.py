@@ -243,9 +243,9 @@ class KitAssembly(unittest.TestCase):
                 self.assertEqual(len(STANDS.findall(part)), 1, "every step says which socket, where SW1 stands, and the 12 V")
 
     def test_the_sockets_have_the_words_of_the_sittings(self):
-        for name in ("ESP32_SOCKET", "SERVO_SOCKET"):
-            self.assertEqual(getattr(vr_checks, name), getattr(before, name, getattr(vr_checks, name)))
-            self.assertIn("yellow plug", getattr(vr_checks, name), "the print alone leads astray: it stands between the two")
+        for socket in (before.ESP32_SOCKET, before.SERVO_SOCKET):
+            self.assertIn("yellow plug", socket, "the print alone leads astray: it stands between the two")
+        self.assertIn(before.ESP32_SOCKET, vr_checks.KIT_WORDS["no_board"])
 
     def test_plugs_and_the_switch_move_without_the_12_volts(self):
         before = (False, set(), "USB")

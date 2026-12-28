@@ -199,12 +199,12 @@ class B4(BenchCase):
             "    bp_exec_note(&k->exec, k->goal, k->board_us);\n")], "changed after the hold"),
         "it lets a joint go": ("glide:suspend-2.0", [("kernel.c",
             "        path_decel(k);\n        event(k, BP_CODE_LINK_LOST",
-            "        path_decel(k);\n        k->torque_mask = 0x3E;\n        event(k, BP_CODE_LINK_LOST")], "a servo let go"),
+            "        path_decel(k);\n        { uint8_t unknown; k->torque_mask = 0x3E; (void)torque_off(k, 1u, &unknown); }\n        event(k, BP_CODE_LINK_LOST")], "a servo let go"),
         "it takes a motion under the latch": ("glide:suspend-2.0", [("kernel.c",
             "    if (k->latch & L_DEFINED) return BP_CODE_LATCHED;\n", "")], "before the latch was cleared"),
         "a silent host slows the path": ("glide:suspend-0.5", [("kernel.c",
-            "        uint8_t f = bp_exec_cycle(&k->exec, k->board_us, g);\n",
-            "        uint8_t f = bp_exec_cycle(&k->exec, k->board_us -\n"
+            "    if (moving_state(k->state)) f = bp_exec_cycle(&k->exec, k->board_us, g);\n",
+            "    if (moving_state(k->state)) f = bp_exec_cycle(&k->exec, k->board_us -\n"
             "            (k->board_us - k->watch.last_hb_us > 200000 ? 20000 : 0), g);\n")], "beside the path"),
         "SETPOINT gives up without rows": ("setpoint", [("kernel.c", "    } else if (stream && k->state == S_TELEOP) {",
             "    } else if (stream && mode_state(k->state)) {")], "left SETPOINT"),

@@ -110,8 +110,10 @@ async function drags(page, category, block, x, y) {
   await page.mouse.up();
 }
 
-/** A place of the mat before the arm, as parts of the picture's width and height; how near the fingertips have to come to it, seen from above. */
+/** A place of the mat before the arm, as parts of the picture's width and height. „bewege zu“ brings the fingertips over it, so high above the table
+ *  (motion.py, DROP_HEIGHT_M), or the claw runs into what lies there. */
 const PLACE = { across: 0.3, down: 0.45 };
+const ABOVE_MM = 50;
 const NEAR_MM = 15;
 const startKey = (page) => page.getByRole('button', { name: 'Start', exact: true }).last();
 const isHome = async (pc, by = 0.03) => near((await pc.ask('arm')).joints, HOME, by);
@@ -143,9 +145,10 @@ async function theProgramRuns({ pc, page }) {
   await expect(page.getByText('Bereit', { exact: true })).toBeVisible();
   const within = { within_s: (Date.now() - began) / 1000 };
   expect(await pc.ask('claw', within), 'the first block').toBeLessThan(0.05);
-  const off = await pc.ask('reached', { ...PLACE, ...within });
-  test.info().annotations.push({ type: 'mm from the place that was clicked', description: off.toFixed(1) });
-  expect(off, 'the second one: to the place that was clicked').toBeLessThan(NEAR_MM);
+  const { beside, above } = await pc.ask('reached', { ...PLACE, ...within });
+  test.info().annotations.push({ type: 'the place that was clicked', description: `${beside.toFixed(1)} mm beside it, ${above.toFixed(1)} mm above the table` });
+  expect(beside, 'the second one: over the place that was clicked').toBeLessThan(NEAR_MM);
+  expect(Math.abs(above - ABOVE_MM), `the second one: as high as it should be, and not at ${above} mm`).toBeLessThan(NEAR_MM);
   expect((await pc.ask('arm')).claw, 'the third one').toBeGreaterThan(0.85);
   expect(await isHome(pc), 'the last one').toBe(true);
 }
@@ -342,14 +345,16 @@ test.describe('a kit that was measured', () => {
     await test.step('starts the environment', () => startsTheEnvironment(lesson));
     await test.step('activates the arm, and the drawn one goes with it', () => activates(lesson));
     await test.step('the camera shows new pictures on the Startseite', async () => {
+      const opened = Date.now();
       await page.getByRole('button', { name: 'Kamera', exact: true }).click();
-      await shows(pc, page.getByRole('img', { name: 'Livebild der Kamera /scene/image_raw' }), 'the Startseite');
+      await shows(pc, page.getByRole('img', { name: 'Livebild der Kamera /scene/image_raw' }), 'the Startseite', opened);
     });
+    const opened = Date.now();
     await test.step('the mat is checked at the door of Roboter Studio, and that is all', async () => {
       await goesTo(page, 'Roboter Studio');
       await expect(editor(page)).toBeVisible();
     });
-    await test.step('the camera shows new pictures there', () => shows(pc, page.getByRole('img', { name: '/scene/image_raw/compressed' }), 'Roboter Studio'));
+    await test.step('the camera shows new pictures there', () => shows(pc, page.getByRole('img', { name: '/scene/image_raw/compressed' }), 'Roboter Studio', opened));
     await test.step('the panel says what the camera sees now', async () => {
       await page.getByRole('button', { name: 'Kalibrierung', exact: true }).click();
       await expect(calibration(page).getByText('Kalibrierung in Ordnung.')).toBeVisible();
@@ -420,7 +425,7 @@ test.describe('an arm that lies toward the tower', () => {
   });
 });
 
-/** A take of `seconds`, `takes` of them; the page is where somebody presses „Aufnahme starten“. The arm is led (lesson_leader.py). */
+/** A take of `seconds`, `takes` of them; the page is where somebody presses „Aufnahme starten“. The arm follows its leader (robot_stand.py). */
 async function getsReadyToRecord({ pc, page }, { seconds, takes }) {
   await goesTo(page, 'Start');
   await page.getByLabel('Hugging-Face-Token').fill(TOKEN);

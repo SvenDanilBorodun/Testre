@@ -26,9 +26,11 @@ NOBODY_HEARS = ["the page does not take the X", "page -> close question"]
 @pytest.fixture
 def child(monkeypatch):
     """What a child of the self-test says is what the test's few lines say."""
+    from edubotics_proc import spawn
+
     def says(code: str) -> None:
         code = "import json, sys\ndef say(**fact): print(json.dumps(fact), flush=True)\n" + textwrap.dedent(code)
-        monkeypatch.setattr(selftest, "_child_of", lambda name: [sys.executable, "-I", "-c", code])
+        monkeypatch.setattr(selftest, "_child_of", lambda name: spawn.python_argv("-c", code))
     return says
 
 
@@ -107,7 +109,8 @@ for number, answer in enumerate({answers!r}, 1):
     while not pathlib.Path({str(waits)!r}, str(number)).exists() and time.monotonic() < end: time.sleep(0.01)
     for line in answer: said(line)
 sys.exit({code})"""
-        monkeypatch.setattr(spawn, "spawn_child", lambda argv, **how: start([sys.executable, "-I", "-c", script], **how))
+        # As the app is started, flags and all: without „-X utf8“ a window on a German Windows writes its umlauts in the PC's own code page.
+        monkeypatch.setattr(spawn, "spawn_child", lambda argv, **how: start([*argv[:argv.index("-m")], "-c", script], **how))
         return did
 
     def tell(pid: int, message: int, button: int = 0) -> None:

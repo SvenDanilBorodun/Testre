@@ -149,7 +149,7 @@ def _without_folders(text: str) -> str:
 
 def _without_the_name(sentence: str) -> str:
     """The station may name the account's folder; what stands here is sent on. In a path alone: an account may be called „IT“."""
-    return re.sub(r"([\\/][^\\/\s]*?)" + re.escape(os.environ.get("USERNAME") or "\0"), r"\1%USERNAME%", sentence)
+    return re.sub(r"([\\/][^\\/\s]*?)" + re.escape(os.environ.get("USERNAME") or "\0"), r"\1%USERNAME%", sentence, flags=re.I)
 
 
 def station() -> Part:
@@ -177,9 +177,10 @@ def station() -> Part:
         return Part("station")
     if event is None:
         ours.process.kill()
-    last = list(ours.lines)[-1:]
-    says = _without_the_name(last[0]) if event == 4 and last else texts_de.NOT_STARTED_DE              # as machine.ended: its last line is for the user
-    return Part("station", says, True, (f"the station said {said} and ended with {event}", *map(_without_folders, last)))
+    last, ended = list(ours.lines)[-1:], f"the station said {said} and ended with {event}"
+    if event == 4 and last:                      # as machine.ended: its last line is for the user
+        return Part("station", _without_the_name(last[0]), True, (ended,))
+    return Part("station", texts_de.NOT_STARTED_DE, True, (ended, *map(_without_folders, last)))
 
 
 def window() -> Part:

@@ -43,6 +43,7 @@ where a program's own may not get so far.
 
 from __future__ import annotations
 
+import gc
 import os
 from pathlib import Path
 import runpy
@@ -68,6 +69,14 @@ _PLATFORM_OF_MARKER = {"windows": "win32", "linux": "linux"}
 _VARIABLE_OF_MARKER = {"reference": "EDUBOTICS_REFERENCE_STACK", "firmware": "EDUBOTICS_FIRMWARE_IMAGES", "app": "EDUBOTICS_APP",
                        "installer": "EDUBOTICS_SETUPS", "elevated": "EDUBOTICS_ELEVATED", "pupil": "EDUBOTICS_INSTALLED"}
 THREADS = "error::pytest.PytestUnhandledThreadExceptionWarning"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def what_stands_is_no_garbage():
+    """As the product does before its node turns: a full collection of all that the files and tests before left standing, 785 000 objects, stopped
+    every thread for 0.3 s in the middle of a test that judges less, and in another one after every merge."""
+    gc.collect()
+    gc.freeze()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

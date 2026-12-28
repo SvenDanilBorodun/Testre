@@ -36,7 +36,7 @@ def test_the_numbers_are_the_containers():
     runner = run.L
     assert win_limits.MEMORY_BYTES == runner.RLIMIT_AS_BYTES
     assert win_limits.MAX_PROCESSES == runner.RLIMIT_NPROC
-    assert win_limits.FOLDER_BYTES == _mebibytes(r"^\s+- /work:size=(\d+)m,")
+    assert win_limits.WRITTEN_BYTES >= _mebibytes(r"^\s+- /work:size=(\d+)m,"), "a drive is no memory: more, and not without end"
     assert win_limits.JVM_RAM_BYTES == _mebibytes(r"^\s+mem_limit: (\d+)m$")
     assert win_limits.CPUS == float(re.search(r"^\s+cpus: ([\d.]+)$", _service(), re.MULTILINE).group(1))
     assert broker.CONTROL_CONNECTIONS == broker.supervisor._LISTEN_BACKLOG

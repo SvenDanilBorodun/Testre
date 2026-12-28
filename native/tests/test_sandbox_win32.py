@@ -8,7 +8,6 @@ start that fails at any of them leaves nothing open. Windows itself is a record 
 
 from __future__ import annotations
 
-import contextlib
 import ctypes
 import gc
 from pathlib import Path
@@ -31,13 +30,11 @@ CONTAINER = win_spawn.Container(SID, "C:\\AC")
 
 def test_the_structures_have_the_sdks_x64_layout():
     sizes = {win_api.SecurityCapabilities: 24, win_api.StartupInfoEx: 112, win_api.ProcessInformation: 24,
-             win_api.CompletionPort: 16, win_api.CpuRate: 8, win_api.JobAccounting: 96, win_api.ExplicitAccess: 48, win_api.StreamData: 600,
-             win_api.AppMemory: 32}
+             win_api.CpuRate: 8, win_api.JobAccounting: 96}
     assert {kind: ctypes.sizeof(kind) for kind in sizes} == sizes
     offsets = {(win_api.StartupInfoEx, "dwFlags"): 60, (win_api.StartupInfoEx, "hStdInput"): 80,
                (win_api.StartupInfoEx, "lpAttributeList"): 104, (win_api.SecurityCapabilities, "CapabilityCount"): 16,
-               (win_api.ExplicitAccess, "pMultipleTrustee"): 16, (win_api.ExplicitAccess, "TrusteeForm"): 28,
-               (win_api.ExplicitAccess, "ptstrName"): 40, (win_api.StreamData, "cStreamName"): 8}
+               (win_api.JobAccounting, "WrittenBytes"): 80}
     assert {(kind, name): getattr(kind, name).offset for kind, name in offsets} == offsets
 
 
@@ -214,10 +211,6 @@ class JobWindows:
         self.calls.append((kind, found))
         return 0 if self.fail == kind else 1
 
-    def CreateIoCompletionPort(self, file, existing, key, threads):
-        assert (file, existing, key, threads) == (-1, None, 0, 1)
-        return 0 if self.fail == "port" else 0x60
-
     def CloseHandle(self, handle):
         self.closed.append(handle)
 
@@ -237,35 +230,36 @@ def job_windows(monkeypatch):
 def test_a_job_has_every_limit_before_it_has_a_program(job_windows):
     fake = job_windows()
     win_spawn.Job(win_limits.Limits(memory=512, processes=32, cpu_rate=1250))
-    (limits_kind, limits), (ui_kind, ui), (cpu_kind, cpu), (port_kind, port) = fake.calls
-    assert (limits_kind, ui_kind, cpu_kind, port_kind) == (9, 4, 15, 7)
+    (limits_kind, limits), (ui_kind, ui), (cpu_kind, cpu) = fake.calls
+    assert (limits_kind, ui_kind, cpu_kind) == (9, 4, 15)
     basic = limits.BasicLimitInformation
     assert (basic.LimitFlags, basic.ActiveProcessLimit, basic.PriorityClass, limits.JobMemoryLimit) == (
         win_limits.LIMIT_FLAGS, 32, 0x4000, 512)
-    assert ui.value == 0xFF and (cpu.ControlFlags, cpu.CpuRate) == (5, 1250) and port.CompletionPort == 0x60
+    assert ui.value == 0xFF and (cpu.ControlFlags, cpu.CpuRate) == (5, 1250)
 
 
-@pytest.mark.parametrize("fail", [9, 4, 15, "port", 7])
+@pytest.mark.parametrize("fail", [9, 4, 15])
 def test_a_job_that_misses_one_limit_is_no_job(job_windows, fail):
     fake = job_windows(fail)
     with pytest.raises(OSError):
         win_spawn.Job(win_limits.limits("python", 4))
-    assert fake.closed == ([0x50, 0x60] if fail == 7 else [0x50])
+    assert fake.closed == [0x50]
 
 
-def test_a_job_is_asked_how_it_stands(job_windows):
+def test_a_job_says_what_its_programs_wrote(job_windows):
     fake = job_windows()
 
     def query(job, kind, value, size, returned):
         found = value._obj
-        assert job == 0x50 and size == ctypes.sizeof(found) and returned is None
-        assert kind == 8
-        found.TotalProcesses, found.ActiveProcesses, found.TotalTerminatedProcesses = 40, 32, 3
-        found.IoInfo.WriteTransferCount, found.IoInfo.ReadTransferCount = 4711, 1
+        assert (job, kind, size, returned) == (0x50, 8, ctypes.sizeof(found), None)
+        found.ReadBytes, found.WrittenBytes, found.OtherBytes = 1, 4711, 2
         return 1
     fake.QueryInformationJobObject = query
     job = win_spawn.Job(win_limits.Limits(memory=512, processes=32, cpu_rate=1250))
-    assert job.standing() == win_spawn.Standing(turned_away=3, written=4711)
+    assert job.written() == 4711
+    fake.QueryInformationJobObject = lambda *_: 0
+    with pytest.raises(OSError):
+        job.written()
 
 
 def test_the_broker_steps_behind_the_engine(monkeypatch):
@@ -303,28 +297,6 @@ def test_the_programs_handle_is_closed_once_nobody_asks_for_it(a_program):
     assert a_program == [0x51]
 
 
-@pytest.mark.parametrize("answers, runs, found", [(1, True, 700), (0, False, 0), (0, True, OSError)],
-                         ids=["it says", "it ended meanwhile", "it runs and nobody can say"])
-def test_the_shared_memory_of_a_program_and_all_it_started(a_program, monkeypatch, answers, runs, found):
-    """What the account of the job leaves out: all that is committed but what is private. A program that ends between two looks
-    is no program nobody can watch."""
-    def information(process, kind, out, size):
-        memory = out._obj
-        assert (process, kind, size) == (0x51, 2, 32)
-        memory.AvailableCommit, memory.PrivateCommitUsage, memory.PeakPrivateCommitUsage, memory.TotalCommitUsage = 1, 20, 9999, 720
-        return answers
-    monkeypatch.setattr(win_spawn, "api", lambda: types.SimpleNamespace(GetProcessInformation=information))
-    monkeypatch.setattr(win_spawn._winapi, "WaitForSingleObject", lambda handle, ms: 258 if runs else 0)
-    monkeypatch.setattr(ctypes, "get_last_error", lambda: 31, raising=False)
-    monkeypatch.setattr(ctypes, "WinError", lambda code, text: OSError(code, text), raising=False)
-    program = win_spawn.Contained(["x"], 0x51, 2, None, None)
-    if found is OSError:
-        with pytest.raises(OSError):
-            program.shared()
-    else:
-        assert program.shared() == found
-
-
 def test_output_that_does_not_end_holds_nobody(a_program):
     """javac is gone and something it left keeps its output open."""
     never = threading.Event()
@@ -334,19 +306,6 @@ def test_output_that_does_not_end_holds_nobody(a_program):
         win_spawn.Contained(["javac"], 0x51, 2, stream, None).communicate(0.2)
     assert time.monotonic() - began < 5.0
     never.set()
-
-
-def test_a_message_of_the_job_arrives_and_a_silence_is_none(job_windows):
-    fake, job = job_windows(), win_spawn.Job(win_limits.limits("python", 4))
-    said = [win_spawn.ACTIVE_PROCESS_LIMIT]
-
-    def answer(_port, message, _key, _value, _milliseconds):
-        if not said:
-            return 0
-        message._obj.value = said.pop()
-        return 1
-    fake.GetQueuedCompletionStatus = answer
-    assert job.next_message(0.1) == win_spawn.ACTIVE_PROCESS_LIMIT and job.next_message(0.1) is None
 
 
 # ── the container and the entry on the app's folder ────────────────────────
@@ -389,272 +348,27 @@ def test_the_container_is_made_once_and_then_found(monkeypatch, raises_its_numbe
     """0x800700B7: the account has it already."""
     fake = ContainerWindows(created)
     monkeypatch.setattr(win_spawn, "api", lambda: fake)
-    monkeypatch.setattr(win_spawn.code_transport, "current_user_sid", lambda: "S-1-5-21-7")
-    monkeypatch.setattr(win_spawn.win_acl, "take_its_registry", lambda user: fake.calls.append(("registry", user)))
     sid = win_spawn.package_sid()
     assert win_spawn.open_container() == win_spawn.Container(sid, "C:\\P\\AC")
-    assert fake.calls == [("create", "EduBotics.Station.Sandbox", None, 0), *frees,
-                          ("registry", "S-1-5-21-7"),
-                          ("folder", sid), ("free folder", True)]
+    assert fake.calls == [("create", "EduBotics.Station.Sandbox", None, 0), *frees, ("folder", sid), ("free folder", True)]
 
 
 @pytest.mark.parametrize("created, folder", [(-2147024891, 0), (0, -2147024894)])
 def test_a_pc_that_gives_no_container_is_an_error(monkeypatch, raises_its_number, created, folder):
     monkeypatch.setattr(win_spawn, "api", lambda: ContainerWindows(created, folder))
-    monkeypatch.setattr(win_spawn.code_transport, "current_user_sid", lambda: "S-1-5-21-7")
-    monkeypatch.setattr(win_spawn.win_acl, "take_its_registry", lambda user: None)
     with pytest.raises(OSError):
         win_spawn.open_container()
 
 
-REGISTRY = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer"
-STORAGE, MAPPING = REGISTRY + r"\Storage\edubotics.station.sandbox", REGISTRY + "\\Mappings\\" + win_acl.package_sid()
-
-
-class Hive:
-    """The user's keys: name -> the names below it. ``shut``: a list that leaves its owner nothing but the right to write
-    another one, as a program can lay a key. ``locked``: not even that."""
-
-    def __init__(self, monkeypatch, below: dict, shut=(), locked=(), answer: int = 0) -> None:
-        self.below, self.shut, self.locked, self.taken, self.lists, self._open = below, set(shut), locked, [], [], None
-        monkeypatch.setattr(win_acl, "api", lambda: types.SimpleNamespace(
-            ConvertStringSecurityDescriptorToSecurityDescriptorW=self._convert, LocalFree=lambda made: self.lists.append(made.value),
-            RegSetKeySecurity=lambda key, what, made: self._take(key, what, made.value) or answer))
-        monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(
-            OpenKey=self._opened, HKEY_CURRENT_USER="HKCU", KEY_READ=0x20019,
-            QueryInfoKey=lambda path: (len(below[path]), 0, 0), EnumKey=lambda path, number: below[path][number]))
-
-    class _Key(str):
-        def __int__(self) -> int:
-            return 0x70
-
-    @contextlib.contextmanager
-    def _key(self, path):
-        self._open = path
-        yield self._Key(path)
-
-    def _opened(self, hive, path, reserved, rights):
-        assert (hive, reserved) == ("HKCU", 8), "a link itself, not the key it leads to"
-        if "\0" in path:
-            raise ValueError("embedded null character")
-        if path not in self.below:
-            raise FileNotFoundError(2, "no such key")
-        if path in self.locked or path in self.shut and rights != 0x40000:
-            raise PermissionError(5, "Access is denied")
-        return self._key(path)
-
-    def _convert(self, sddl, revision, out, _size):
-        self.lists.append(sddl)
-        out._obj.value = 0x71
-        return 1
-
-    def _take(self, key, what, made) -> None:
-        assert (key, what, made) == (0x70, 4, 0x71)
-        self.taken.append(self._open)
-        self.shut.discard(self._open)
-
-
-CHILDREN = {STORAGE: ["Children"], STORAGE + r"\Children": ["x"], STORAGE + r"\Children\x": [],
-            MAPPING: ["Children"], MAPPING + r"\Children": []}
-
-
-@pytest.mark.parametrize("there", [(STORAGE, MAPPING), (STORAGE,), (MAPPING,), ()])
-def test_what_windows_keeps_for_the_container_becomes_the_users_alone(monkeypatch, there, caplog):
-    """Windows lays an open ``Children`` in both places (runs 51463300540 and 51672058026), and the list of the key above
-    reaches nothing that is there already: every key is taken by itself. The user is named: were the key's owner somebody
-    else, „the owner" would lock the user out for good. One place that is not there spares nothing of the other, and is
-    said: a Windows that lays it later would leave it open."""
-    hive = Hive(monkeypatch, {key: below for key, below in CHILDREN.items() if key.startswith(there or ("-",))})
-    win_acl.take_its_registry("S-1-5-21-7")
-    assert sorted(hive.taken) == sorted(key for key in hive.below if key != MAPPING)
-    assert hive.lists == ["D:P(A;OICI;KA;;;S-1-5-21-7)(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)", 0x71]
-    assert [place in caplog.text for place in (STORAGE, MAPPING)] == [place not in there for place in (STORAGE, MAPPING)]
-
-
-def test_a_place_that_stays_open_is_an_error(monkeypatch, raises_its_number):
-    hive = Hive(monkeypatch, CHILDREN, answer=5)
-    with pytest.raises(OSError, match="AppContainer"):       # it names the key, for whoever has to repair it
-        win_acl.take_its_registry("S-1-5-21-7")
-    assert len(hive.taken) == 1, "and no program starts"
-
-
-def test_a_key_that_shuts_the_user_out_is_taken_all_the_same(monkeypatch):
-    """As its owner he may still write a new list, and nothing else: so that comes first."""
-    laid = MAPPING + r"\Children\zu"
-    hive = Hive(monkeypatch, {**CHILDREN, MAPPING + r"\Children": ["zu"], laid: ["tief"], laid + r"\tief": []},
-                shut=[laid, laid + r"\tief"])
-    win_acl.take_its_registry("S-1-5-21-7")
-    assert hive.shut == set() and {laid, laid + r"\tief"} <= set(hive.taken)
-
-
-def test_a_key_its_owner_may_not_even_take_is_an_error_that_names_it(monkeypatch):
-    """The student calls the IT, and the log is all they have to go by (docs/KNOWN-ISSUES.md)."""
-    laid = MAPPING + r"\Children\zu"
-    Hive(monkeypatch, {**CHILDREN, MAPPING + r"\Children": ["zu"], laid: []}, locked=[laid])
-    with pytest.raises(PermissionError) as refused:
-        win_acl.take_its_registry("S-1-5-21-7")
-    assert repr(laid) in str(refused.value)
-
-
-def test_a_name_nobody_can_open_is_an_error_that_names_it(monkeypatch):
-    """The kernel takes a name with a NUL in it and Win32 cannot spell one. No program starts beside such a key, and the
-    broker says so: an ``OSError`` is what it catches."""
-    Hive(monkeypatch, {**CHILDREN, MAPPING + r"\Children": ["ein\0name"]})
-    with pytest.raises(OSError, match="Children.*ein.*name"):
-        win_acl.take_its_registry("S-1-5-21-7")
-
-
-USER, IN = "(A;ID;FA;;;S-1-5-21-7)", "(A;{}ID;0x1200a9;;;" + SID + ")"
-
-
-class AclWindows:
-    """Access lists as text, by path. What is written to a folder is handed down to what lies below it, but not to
-    ``passed_by``: a file whose list is protected, as run 51450109919 met one."""
-
-    def __init__(self, folder: Path, fail=None, passed_by=(), stays_shut=()) -> None:
-        self.fail, self.calls, self.held, self._next = fail, [], {}, 0x1000
-        self.folder, self.passed_by, self.stays_shut = folder, set(map(str, passed_by)), set(map(str, stays_shut))
-        self.lists = {str(path): "D:AI" + USER for path in (folder, *folder.rglob("*"))}
-
-    def _give(self, out, what):
-        self._next += 0x10
-        out._obj.value, self.held[self._next] = self._next, what
-
-    def _code(self, name):
-        return 5 if self.fail == name else 0
-
-    def GetNamedSecurityInfoW(self, path, kind, what, owner, group, dacl, sacl, descriptor):
-        self.calls.append(("read", path, kind, what))
-        if not self._code("read"):
-            if dacl is not None:
-                dacl._obj.value = 0x1            # inside the descriptor: freed with it, never by itself
-            self._give(descriptor, self.lists[path])
-        return self._code("read")
-
-    def ConvertSecurityDescriptorToStringSecurityDescriptorW(self, descriptor, _revision, what, text, _size):
-        assert what == 0x4
-        self._text = ctypes.create_unicode_buffer(self.held[descriptor.value])
-        self._give(text, "the text")
-        self.held[ctypes.addressof(self._text)] = self.held.pop(text._obj.value)
-        text._obj.value = ctypes.addressof(self._text)
-        return 1
-
-    def ConvertStringSidToSidW(self, text, out):
-        self._give(out, text)
-        return 1
-
-    def SetEntriesInAclW(self, count, entry, old, new):
-        found = entry._obj
-        self.calls.append(("merge", count, found.grfAccessPermissions, found.grfAccessMode, found.grfInheritance,
-                           found.TrusteeForm, self.held[found.ptstrName]))
-        if not self._code("merge"):
-            self._give(new, "with the container")
-        return self._code("merge")
-
-    def SetNamedSecurityInfoW(self, path, kind, what, owner, group, dacl, sacl):
-        self.calls.append(("write", path, kind, what, owner, group, sacl))
-        if self._code("write"):
-            return 5
-        if path == str(self.folder):
-            assert self.held[dacl.value] == "with the container" and what == 0x4
-            self.lists[path] += IN.format("OICI")
-            below = set(self.lists) - {path} - self.passed_by
-        else:                                    # an empty list that is not protected: only what the folder hands down
-            assert what == 0x20000004 and bytes(dacl) == b"\2\0\x08\0\0\0\0\0"
-            below = {path}
-        for one in below - self.stays_shut:
-            self.lists[one] = "D:AI" + USER + IN.format("")
-        return 0
-
-    def LocalFree(self, address):
-        if address.value:
-            del self.held[address.value]
-
-
-@pytest.fixture
-def runtime(tmp_path):
-    for name in ("python/python.exe", "python/Lib/os.py", "runner/edubotics.jar"):
-        path = tmp_path / "sandbox" / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch()
-    return tmp_path / "sandbox"
-
-
-def _windows_lists(monkeypatch, *how, **more) -> AclWindows:
-    fake = AclWindows(*how, **more)
-    for module in (win_acl, win_api):
-        monkeypatch.setattr(module, "api", lambda: fake)
-    return fake
-
-
-@pytest.mark.parametrize("fail", [None, "read", "merge", "write"])
-def test_the_folder_gets_one_entry_beside_those_it_has(monkeypatch, raises_its_number, runtime, fail):
-    fake = _windows_lists(monkeypatch, runtime, fail)
-    if fail is None:
-        assert win_acl.first_unshared(SID, runtime) == str(runtime)
-        fake.calls.clear()
-        win_acl.grant_runtime(SID, runtime)
-        assert [call for call in fake.calls if call[0] != "read"] == [
-            ("merge", 1, 0x1200A9, 1, 0x3, 0, SID),      # read and execute, granted, to all below, for a SID
-            ("write", str(runtime), 1, 0x4, None, None, None)], "the list alone: neither owner nor inheritance is touched"
-        assert win_acl.first_unshared(SID, runtime) is None
-    else:
-        with pytest.raises(OSError):
-            win_acl.grant_runtime(SID, runtime)
-    assert fake.held == {}
-
-
-def test_a_file_the_folders_entry_did_not_reach_is_let_in_by_itself(monkeypatch, raises_its_number, runtime):
-    fake = _windows_lists(monkeypatch, runtime, passed_by=[runtime / "runner" / "edubotics.jar"])
-    win_acl.grant_runtime(SID, runtime)
-    assert [call[1] for call in fake.calls if call[0] == "write"] == [str(runtime), str(runtime / "runner" / "edubotics.jar")]
-    assert win_acl.first_unshared(SID, runtime) is None and fake.held == {}
-
-
-def test_a_file_that_stays_shut_is_named_and_the_grant_did_not_go_well(monkeypatch, raises_its_number, runtime):
-    jar = runtime / "runner" / "edubotics.jar"
-    fake = _windows_lists(monkeypatch, runtime, passed_by=[jar], stays_shut=[jar])
-    with pytest.raises(PermissionError, match="edubotics.jar"):
-        win_acl.grant_runtime(SID, runtime)
-    assert win_acl.first_unshared(SID, runtime) == str(jar) and fake.held == {}
-
-
-@pytest.mark.parametrize("letters, let_in", [
-    (IN.format("OICI"), True), ("(A;ID;FA;;;" + SID + ")", True), ("(A;OICIIOID;0x1200a9;;;" + SID + ")", False),
-    ("(A;ID;0x100081;;;" + SID + ")", False), ("(D;ID;0x1200a9;;;" + SID + ")", False), ("(A;ID;0x1200a9;;;" + SID + "9)", False),
-    ("(A;ID;0x1200a9;;;AC)", False)])
-def test_only_an_entry_of_the_containers_own_lets_it_in(monkeypatch, runtime, letters, let_in):
-    """Not one that is only handed on, not one that denies, not ALL APPLICATION PACKAGES', which hardened PCs take off."""
-    fake = _windows_lists(monkeypatch, runtime)
-    fake.lists = {path: "D:AI" + USER + letters for path in fake.lists}
-    assert (win_acl.first_unshared(SID, runtime) is None) is let_in
-
-
-def test_one_file_or_folder_is_opened_up_for_the_broker(monkeypatch, raises_its_number):
-    calls = []
-
-    def convert(sddl, _revision, out, _size):
-        out._obj.value = 0x71
-        calls.append(sddl)
-        return 1
-    fake = types.SimpleNamespace(ConvertStringSecurityDescriptorToSecurityDescriptorW=convert,
-                                 SetFileSecurityW=lambda path, what, given: calls.append((path, what, given.value)) or len(calls) < 4,
-                                 LocalFree=lambda given: calls.append(("free", given.value)))
-    for module in (win_acl, win_api):
-        monkeypatch.setattr(module, "api", lambda: fake)
-    win_acl.let_everybody_in("C:\\zu")
-    assert calls == ["D:(A;;FA;;;WD)", ("C:\\zu", 4, 0x71), ("free", 0x71)]
-    with pytest.raises(OSError):
-        win_acl.let_everybody_in("C:\\zu")
-
-
-def test_the_installer_hears_that_the_folder_could_not_be_shared(monkeypatch, capsys):
-    shared = []
-    monkeypatch.setattr(win_acl, "grant_runtime", lambda sid, folder: shared.append((sid, folder)))
-    assert win_acl.main(["--grant-runtime", "C:\\s"]) == 0 and shared == [(win_spawn.package_sid(), "C:\\s")]
-
-    def refused(*_):
-        raise PermissionError(5, "SetNamedSecurityInfoW failed")
-    monkeypatch.setattr(win_acl, "grant_runtime", refused)
-    assert win_acl.main(["--grant-runtime", "C:\\s"]) == 1 and "SetNamedSecurityInfoW" in capsys.readouterr().err
+@pytest.mark.parametrize("code, said", [(0, b""), (5, b"Zugriff verweigert\r\n")])
+def test_the_installer_has_windows_write_the_containers_one_entry(monkeypatch, capsys, tmp_path, code, said):
+    asked = []
+    monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
+    monkeypatch.setattr(win_acl.spawn, "spawn_child", lambda argv: asked.append(argv) or types.SimpleNamespace(
+        returncode=code, communicate=lambda: (b"", said)))
+    assert win_acl.main(["--grant-runtime", str(tmp_path)]) == (1 if code else 0)
+    [(tool, folder, *rest)] = asked
+    assert tool.startswith("C:\\Windows") and tool.endswith("icacls.exe") and folder == str(tmp_path)
+    assert rest == ["/grant:r", f"*{win_spawn.package_sid()}:(OI)(CI)RX", "/Q"], "read and execute, handed down to all in it"
+    assert ("Zugriff verweigert" in capsys.readouterr().err) is bool(code)
     assert win_acl.main(["--grant-runtime"]) == 2

@@ -34,12 +34,8 @@ from test_sandbox_next_program import ALL_IS_WELL, shuts, what_it_shut, what_the
 from test_robot_tier_boot import product_python  # noqa: E402,F401  (a fixture)
 
 from edubotics_proc import channel, sandbox, spawn  # noqa: E402
-from edubotics_sandbox import self_test, texts_de, win_acl, win_spawn  # noqa: E402
+from edubotics_sandbox import texts_de, win_acl, win_spawn  # noqa: E402
 from edubotics_station import kit_state, policy, ports, robot_env, supervisor  # noqa: E402
-
-# Two self-tests, each with a Python and a Java program, on a runner with two cores behind a scanner.
-JUDGED_WITHIN_S = 4 * self_test.TRIAL_S
-
 
 class Station:
     """One start of the broker."""
@@ -60,7 +56,7 @@ class Station:
         self.log.extend(line.decode("utf-8", "replace").rstrip() for line in stream)
 
     def hears(self) -> dict:
-        event = self.control.receive(JUDGED_WITHIN_S)
+        event = self.control.receive(RUN_S)
         assert event is not None, self.log
         return event
 
@@ -89,53 +85,6 @@ def station(product_python):  # noqa: F811
         one.process.wait(RUN_S)
         with contextlib.suppress(OSError):
             one.control.close()
-
-
-@pytest.mark.depsfree
-@pytest.mark.skipif(WINDOWS, reason="there it can run; the refusal is test_a_pc_that_lets_no_container_read_the_app's")
-def test_a_broker_that_cannot_run_says_so_once_and_ends(station, tmp_path):
-    broker = station(tmp_path)
-    assert broker.hears() == {"event": "unavailable", "reason": "platform", "message": texts_de.NOT_SAFE_DE,
-                              "detail": "the sandbox is Windows' own"}
-    assert broker.end() == sandbox.EXIT_UNAVAILABLE
-    with pytest.raises(EOFError):
-        broker.control.receive(RUN_S)
-
-
-@pytest.mark.depsfree
-@pytest.mark.parametrize("error, named", [
-    (OSError(5, "CreateAppContainerProfile failed"), "CreateAppContainerProfile"),
-    (OSError(22, "embedded null character", "Mappings\\Children\\ein\0name"), "Children\\\\ein\\x00name")])
-def test_a_pc_that_gives_no_container_is_said_and_the_broker_stood_behind_the_engine_before(monkeypatch, error, named):
-    """``main`` on a Windows that refuses the container (a policy), or where a place of its registry does not close: the
-    student is told to call the IT, and the log says why. What the broker does before is little, but it is the
-    first thing it does: reading an endless output at the engine's own priority costs the arm its 30 Hz (spike S3)."""
-    did: list = []
-
-    def refuse():
-        did.append("asks for the container")
-        raise error
-    said: list = []
-    said_all = threading.Event()
-    control = types.SimpleNamespace(send=lambda event, **fields: (said.append((event, fields)), said_all.set()))
-    monkeypatch.setenv(product.code_transport.CONTROL_PIPE_ENV, "\\\\.\\pipe\\x")
-    monkeypatch.setattr(product, "sys", types.SimpleNamespace(platform="win32", stderr=sys.stderr))
-    monkeypatch.setitem(sys.modules, "msvcrt", types.SimpleNamespace(
-        SetErrorMode=lambda mode: did.append("shows no dialog"), SEM_FAILCRITICALERRORS=1, SEM_NOGPFAULTERRORBOX=2,
-        SEM_NOOPENFILEERRORBOX=0x8000))
-    monkeypatch.setattr(product.channel.Channel, "from_handle", lambda number: control)
-    monkeypatch.setattr(win_spawn, "step_back", lambda: did.append("steps back"))
-    monkeypatch.setattr(win_spawn, "open_container", refuse)
-    monkeypatch.setattr(product.Broker, "bind", lambda self: did.append("takes its pipe"))
-    refused: dict = {}
-    monkeypatch.setattr(product.Broker, "serve_forever", lambda self: (self._stopping.wait(30.0), refused.update(self.off)))
-    control.lines = lambda: [said_all.wait(30.0), b'{"event": "shutdown"}'][1:]
-    assert product.main(["--control", "0", "--runtime", "x"]) == 0
-    [(event, fields)] = said
-    assert refused == {"python": texts_de.NOT_SAFE_DE, "java": texts_de.NOT_SAFE_DE}
-    assert (event, fields["reason"]) == ("unavailable", "container") and named in fields["detail"]
-    assert fields["message"] == texts_de.NOT_SAFE_DE
-    assert did == ["shows no dialog", "steps back", "asks for the container", "takes its pipe"], "it stays and says so to each"
 
 
 @pytest.mark.depsfree
@@ -174,18 +123,25 @@ def installed_for_all():
         for part in parts:
             shutil.copytree(sandbox_rig.windows_runtime() / part, folder / "sandbox" / part)
         if granted:
-            _run(sys.executable, "-X", "utf8", "-I", "-m", "edubotics_sandbox.win_acl", "--grant-runtime",
-                 str(folder / "sandbox"))
+            _run(sys.executable, "-X", "utf8", "-I", "-m", "edubotics_sandbox.win_acl", "--grant-runtime", str(folder / "sandbox"))
         entries = ["*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", "*S-1-3-4:(OI)(CI)(RX,D,DC)"]
         if granted:
             entries.append(f"*{sandbox.package_sid()}:(OI)(CI)RX")
         _run("icacls", str(folder / "sandbox"), "/inheritance:r", "/grant:r", *entries, "/Q")
-        with pytest.raises(PermissionError):
-            win_acl.grant_runtime(sandbox.package_sid(), folder / "sandbox")
+        with pytest.raises(OSError):
+            win_acl.grant_runtime(folder / "sandbox")
         return folder / "sandbox"
     yield make
     for folder in folders:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def _runs_on(broker):
+    """``run(text, language)`` on a broker in another process."""
+    account = types.SimpleNamespace(container=win_spawn.Container(sandbox.package_sid(), ""),
+                                    connect=lambda: product.code_transport.connect(broker.address, 10.0))
+    return lambda text, language="python": sandbox_rig.Program(
+        account, {"main.py" if language == "python" else "Main.java": text}, language).wait()
 
 
 def _start(address: str, code: str):
@@ -234,26 +190,34 @@ STAYS = ("import os, subprocess, sys, time\nchild = subprocess.Popen([sys.execut
 
 
 @pytest.mark.windows
-def test_a_pc_that_lets_no_container_read_the_app_runs_no_program(station, installed_for_all, record_property):
-    """The per-machine folder without the installer's entry: the container cannot read it, and this account may not change
-    that. Nothing is tried instead; the broker stays and refuses each program with the same sentence, which Blockly never
-    meets."""
-    broker = station(installed_for_all(granted=False, parts=("python", "runner")))
-    event = broker.hears()
-    record_property("unavailable", json.dumps(event))
-    assert event["event"] == "unavailable" and event["reason"] == "broken" and event["detail"].startswith("python: "), event
-    assert event["message"] == texts_de.BROKEN_DE.format(broken="Python- und Java-Programme", works="Blöcke")
-    conn = _start(broker.address, "print(1)\n")
-    assert _lines(conn, 1) == [event["message"]]
-    conn.close()
+def test_a_folder_no_container_may_read_runs_no_program_and_the_installers_check_says_so(station, installed_for_all, record_property):
+    """The per-machine folder without the installer's entry. A pupil reads what he does now, whoever installs reads the rest."""
+    runtime = installed_for_all(granted=False)
+    broker = station(runtime)
+    assert broker.hears() == {"event": "ready"}
+    for language, text in (("python", "print('nie')\n"), ("java", "public class Main { public static void main(String[] a) { } }\n")):
+        program = _runs_on(broker)(text, language)
+        record_property(language, program.story())
+        assert program.said == [texts_de.NOT_HERE_DE.format(language=language.capitalize())], (program.story(), broker.log)
+        assert program.end == {"ev": "exited", "code": 1, "kind": "refused"}
+    broker.control.send("shutdown")
+    assert broker.end() == 0
+    said = json.loads(_run(sys.executable, "-X", "utf8", "-I", "-m", "edubotics_sandbox.self_test", "--runtime", str(runtime)))
+    record_property("self_test", json.dumps(said))
+    assert said["message"] == texts_de.BROKEN_DE.format(broken="Python- und Java-Programme", works="Blöcke") and "python: " in said["detail"]
 
 
 @pytest.mark.windows
 def test_the_installers_entry_is_enough_for_every_account(station, installed_for_all, record_property):
-    """The same folder with it. Then „shutdown" ends the broker, the program and what the program started."""
+    """The same folder with it, and the installer's check finds nothing. Then „shutdown" ends the broker, the program and what the
+    program started."""
     began = time.monotonic()
-    broker = station(installed_for_all(granted=True))
-    assert broker.hears() == {"event": "ready", "message": ""}, broker.log
+    runtime = installed_for_all(granted=True)
+    assert json.loads(_run(sys.executable, "-X", "utf8", "-I", "-m", "edubotics_sandbox.self_test", "--runtime", str(runtime))) == {"message": "", "detail": ""}
+    record_property("seconds_of_the_installers_check", round(time.monotonic() - began, 2))
+    began = time.monotonic()
+    broker = station(runtime)
+    assert broker.hears() == {"event": "ready"}, broker.log
     record_property("seconds_until_ready", round(time.monotonic() - began, 2))
     conn = _start(broker.address, STAYS)
     pids = [int(line) for line in _lines(conn, 2)]
@@ -271,8 +235,8 @@ def test_a_program_that_prints_without_end_leaves_the_robots_clock_alone(station
     """The broker reads all of it and passes on a little. It is outside the program's job and its share of the processors."""
     import ctypes
 
-    broker = station(sandbox_rig.windows_runtime())
-    assert broker.hears() == {"event": "ready", "message": ""}, broker.log
+    broker = station(sandbox_rig.granted_runtime())
+    assert broker.hears() == {"event": "ready"}, broker.log
     assert ctypes.WinDLL("kernel32").GetPriorityClass(ctypes.c_void_p(int(broker.process._handle))) == 0x4000
     conn = _start(broker.address, "print('da')\nwhile True:\n    print('x' * 200)\n")
     _lines(conn, 1)
@@ -297,13 +261,9 @@ def test_a_program_that_prints_without_end_leaves_the_robots_clock_alone(station
 @pytest.mark.windows
 def test_a_program_that_shuts_the_containers_folders_takes_nothing_from_the_next(station, record_property):
     """With the broker in a process of its own, as in the app (test_sandbox_next_program.py has the whole list)."""
-    broker = station(sandbox_rig.windows_runtime())
-    assert broker.hears() == {"event": "ready", "message": ""}, broker.log
-    account = types.SimpleNamespace(container=win_spawn.Container(sandbox.package_sid(), ""),
-                                    connect=lambda: product.code_transport.connect(broker.address, 10.0))
-
-    def run(text: str, language: str = "python"):
-        return sandbox_rig.Program(account, {"main.py" if language == "python" else "Main.java": text}, language).wait()
+    broker = station(sandbox_rig.granted_runtime())
+    assert broker.hears() == {"event": "ready"}, broker.log
+    run = _runs_on(broker)
     record_property("what_windows_let_it_do", what_it_shut(run(shuts())))
     assert what_the_next_ones_meet(run) == ALL_IS_WELL, broker.log
 
@@ -317,12 +277,14 @@ def test_a_broker_serves_both_languages_however_often_it_starts(station, install
         if place == "installed for everybody":
             runtime = installed_for_all(granted=True)
         elif place == "the stage":
-            runtime = sandbox_rig.windows_runtime()
+            runtime = sandbox_rig.granted_runtime()
         else:
             runtime = shutil.copytree(sandbox_rig.windows_runtime(), odd)
+            win_acl.grant_runtime(runtime)
         for _ in range(3):
             broker = station(runtime)
-            assert broker.hears() == {"event": "ready", "message": ""}, broker.log
+            assert broker.hears() == {"event": "ready"}, broker.log
+            assert what_the_next_ones_meet(_runs_on(broker)) == ALL_IS_WELL, broker.log
             broker.control.send("shutdown")
             assert broker.end() == 0, broker.log
     finally:
@@ -333,9 +295,9 @@ def test_a_broker_serves_both_languages_however_often_it_starts(station, install
 def test_a_broker_that_dies_takes_every_program_with_it(station, record_property):
     """Its end closes the one handle of the job. A broker that finds its pipe's name taken says so and ends; one with a name
     of its own runs."""
-    runtime = sandbox_rig.windows_runtime()
+    runtime = sandbox_rig.granted_runtime()
     broker = station(runtime)
-    assert broker.hears() == {"event": "ready", "message": ""}, broker.log
+    assert broker.hears() == {"event": "ready"}, broker.log
     conn = _start(broker.address, STAYS)
     pids = [int(line) for line in _lines(conn, 2)]
     killed = time.monotonic()
@@ -351,7 +313,7 @@ def test_a_broker_that_dies_takes_every_program_with_it(station, record_property
         assert (event["event"], event.get("reason")) == ("unavailable", "control_pipe"), event
         assert same_name.end() == sandbox.EXIT_UNAVAILABLE
     successor = station(runtime)
-    assert successor.hears() == {"event": "ready", "message": ""}, successor.log
+    assert successor.hears() == {"event": "ready"}, successor.log
     successor.control.close()                # the station is gone
     assert successor.end() == 0, successor.log
 
@@ -363,7 +325,7 @@ def test_the_stations_own_start_serves_every_program_and_its_stop_leaves_none(
     beside a tier that is a stand-in; the programs come over the pipe that environment names, as the tier's do. „Stoppen"
     in the middle of one leaves nothing of it, and the broker of the next start serves like the first."""
     monkeypatch.setattr(policy, "long_paths", lambda: True)             # a test's own folder has a long name
-    monkeypatch.setattr(supervisor, "SANDBOX_FOLDER", sandbox_rig.windows_runtime())
+    monkeypatch.setattr(supervisor, "SANDBOX_FOLDER", sandbox_rig.granted_runtime())
     sandbox_rig.granted_window_station()
     environments, start, argv = [], supervisor.Supervisor._start_sandbox, sandbox.broker_argv
     monkeypatch.setattr(supervisor.Supervisor, "_start_sandbox",
@@ -374,8 +336,8 @@ def test_the_stations_own_start_serves_every_program_and_its_stop_leaves_none(
         for number in range(2):
             began = time.monotonic()
             rig.up()
-            while rig.supervisor.sandbox != {"event": "ready", "message": ""}:
-                assert time.monotonic() - began < JUDGED_WITHIN_S, (rig.supervisor.sandbox, rig.files())
+            while rig.supervisor.sandbox != {"event": "ready"}:
+                assert time.monotonic() - began < RUN_S, (rig.supervisor.sandbox, rig.files())
                 time.sleep(0.05)
             record_property(f"seconds_until_ready_{number}", round(time.monotonic() - began, 2))
             address = environments[-1][product.code_transport.CONTROL_PIPE_ENV]

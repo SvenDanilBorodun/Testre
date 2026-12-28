@@ -843,9 +843,6 @@ SANDBOX_SPAWN_MODULE = "native/sandbox/edubotics_sandbox/win_spawn.py"
 SANDBOX_SPAWN_USES = {"CreateProcessW", "subprocess.list2cmdline", *(f"_winapi.{name}" for name in (
     "CloseHandle", "CreateFile", "CreatePipe", "GENERIC_READ", "GENERIC_WRITE", "GetExitCodeProcess", "INFINITE", "NULL",
     "OPEN_EXISTING", "WAIT_TIMEOUT", "WaitForSingleObject"))}
-# Staged into the students' own Python (stage_sandbox.py) and imported by no native process: it renames pipes.
-SANDBOX_SITE_MODULE = "native/sandbox/edubotics_sandbox/sitecustomize.py"
-SANDBOX_SITE_USES = {f"_winapi.{name}" for name in ("CreateFile", "CreateNamedPipe", "WaitNamedPipe")}
 # The one way a link leaves the app's window (C4-12): Windows finds the program, for an address or a file of the app that
 # ``target_of`` let through. No child of ours comes of it, and none could: which program it is, is the account's to say.
 HOST_LINKS_MODULE = "native/host/edubotics_host/external_links.py"
@@ -1014,10 +1011,9 @@ def test_spawn_child_is_the_only_process_start_of_the_native_processes():
             found = process_starts(path.read_text(encoding="utf-8"))
             if found:
                 starts[path.relative_to(REPO).as_posix()] = found
-    assert set(starts) == {SPAWN_MODULE, SANDBOX_SPAWN_MODULE, SANDBOX_SITE_MODULE, HOST_LINKS_MODULE, SELF_TEST_MODULE}, starts
+    assert set(starts) == {SPAWN_MODULE, SANDBOX_SPAWN_MODULE, HOST_LINKS_MODULE, SELF_TEST_MODULE}, starts
     assert {line.split(": ")[1] for line in starts[SELF_TEST_MODULE]} == {"importlib.import_module with a computed name"}, "every package's module, by its file"
     assert [line.split(": ")[1] for line in starts[HOST_LINKS_MODULE]] == ["os.startfile"]
-    assert {line.split(": ")[1] for line in starts[SANDBOX_SITE_MODULE]} == SANDBOX_SITE_USES
     contained = [line.split(": ")[1] for line in starts[SANDBOX_SPAWN_MODULE]]
     assert set(contained) == SANDBOX_SPAWN_USES and contained.count("CreateProcessW") == 1, contained
     assert [line.split(": ")[1] for line in starts[SPAWN_MODULE]] == ["subprocess.Popen", "subprocess.Popen"]

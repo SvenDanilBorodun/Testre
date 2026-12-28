@@ -164,6 +164,11 @@ class Run(supervisor.Run):
             self.set_breakpoints(self.breakpoints)
         return program
 
+    def set_breakpoints(self, lines) -> bool:
+        if isinstance(lines, dict):
+            self.breakpoints = lines         # one set before the program is there comes with its start
+        return super().set_breakpoints(lines)
+
     def _compile_java(self) -> bool:
         flags = (*L.JAVA_FLAGS, *win_limits.java_flags(self.run_dir), *L.JAVAC_GERMAN_FLAGS)
         # Never a bare -Xlint: one of its checks needs the drive's root, which the container may not list.

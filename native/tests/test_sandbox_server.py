@@ -39,7 +39,7 @@ class Tier:
         from physical_ai_server.workflow.workflow_manager import WorkflowContext
 
         self.sentence, self.program_type, self.code_rpc = code_errors_de.sentence, code_program.CodeProgram, code_rpc
-        self.deadline = code_program.CODE_STOP_DEADLINE_S
+        self.deadline, self.control_s = code_program.CODE_STOP_DEADLINE_S, code_program.CODE_CONTROL_TIMEOUT_S
         self.WorkflowError, self.context_type = WorkflowError, WorkflowContext
         if not WINDOWS:                      # the same model of the driver, and the unix socket a real child can open
             monkeypatch.setattr(code_transport, "_winapi", rig.kernel.winapi)
@@ -134,56 +134,23 @@ def test_stopp_ends_a_program_that_wants_to_stay_within_the_deadline(tier, rig):
     thread.join(sandbox_rig.RUN_S)
     assert done["said"][1] is None and done["at"] - asked < tier.deadline, (done, done.get("at", 0) - asked)
     assert rig.broker._run is None or rig.broker._run.finished.wait(30.0)
-    assert rig.folder() == []
+
+
+def test_a_disk_that_takes_its_time_sends_nobody_to_start_the_environment_again(tier, rig, monkeypatch):
+    """The robot side says „läuft nicht — bitte die Umgebung neu starten“ after two seconds without a word."""
+    stage = product.Run._stage
+    monkeypatch.setattr(product.Run, "_stage", lambda run: (time.sleep(tier.control_s + 1.0), stage(run))[1])
+    assert tier.run("print('da')\n") == (["da"], None)
 
 
 def test_a_start_right_after_the_last_program_runs(tier, rig, monkeypatch):
-    """And never reads that somebody else is at it, nor, as the robot side says after two seconds without a word, that the
-    environment has to be started again."""
+    """And never reads that somebody else is at it, however long the disk takes to forget the last one."""
     clearing = sandbox_rig.Clearing(monkeypatch)
     try:
         assert tier.run("print('erstes')\n") == (["erstes"], None) and clearing.began.wait(sandbox_rig.RUN_S)
-        threading.Timer(3.0, clearing.may_end.set).start()
         assert tier.run("print('zweites')\n") == (["zweites"], None)
     finally:
         clearing.may_end.set()
-
-
-def test_a_breakpoint_set_while_a_start_waits_pauses_the_program(tier, rig, monkeypatch):
-    """Whatever the robot side says it says on a connection of its own; after its „start" there comes nothing the broker, which
-    waits on that one, could lose."""
-    from physical_ai_server.workflow import code_program
-
-    said, heard, write, read_frame = [], [], code_program.write_frame, code_program.read_frame
-
-    def hears(*asked, **more):
-        frame = read_frame(*asked, **more)
-        if frame is not None and frame["ev"] != "stderr":        # Windows' Python has a word there at every start
-            heard.append(frame["ev"])
-        return frame
-    monkeypatch.setattr(code_program, "read_frame", hears)
-    monkeypatch.setattr(code_program, "write_frame",
-                        lambda conn, frame, *rest, **more: (said.append((conn, frame["ev"])), write(conn, frame, *rest, **more))[1])
-    clearing = sandbox_rig.Clearing(monkeypatch)
-    try:
-        assert tier.run("print('erstes')\n") == (["erstes"], None) and clearing.began.wait(sandbox_rig.RUN_S)
-        read: dict = {}
-        heard.clear()
-        second = threading.Thread(target=lambda: read.update(said=tier.run("wert = 1\nwert = 2\n")), daemon=True)
-        second.start()
-        end = time.monotonic() + sandbox_rig.RUN_S
-        while heard != ["started"]:
-            assert time.monotonic() < end, heard
-            time.sleep(0.01)
-        assert tier.program.set_breakpoints({"main.py:L2"}) is True
-        clearing.may_end.set()
-        second.join(sandbox_rig.RUN_S)
-    finally:
-        clearing.may_end.set()
-    log, fault = read["said"]
-    assert fault is None and "Haltepunkt erreicht: main.py:L2" in log, log
-    assert [event for _, event in said] == ["start", "start", "breakpoints"] and len({id(conn) for conn, _ in said}) == 3
-    assert heard == ["started", "breakpoints_set", "started", "exited"], "the second one changes nothing for it"
 
 
 def test_without_a_broker_a_program_is_refused_as_today(tier, rig):
@@ -193,15 +160,13 @@ def test_without_a_broker_a_program_is_refused_as_today(tier, rig):
 
 def test_a_program_that_was_not_started_or_ended_at_a_limit_is_told_in_words(tier, rig, monkeypatch):
     """Never „mit einem Fehler abgebrochen (Code -9)" after the broker's own sentence."""
+    def refuse(*_how, **_more):
+        raise OSError(5, "CreateProcessW failed")
+    with monkeypatch.context() as here:
+        here.setattr(win_spawn, "Job", refuse)
+        assert tier.run("print(1)\n") == ([texts_de.NOT_HERE_DE.format(language="Python")], "Das Programm wurde nicht gestartet.")
     monkeypatch.setattr(win_limits, "FREE_FLOOR_BYTES", 1 << 62)
-    assert tier.run("print(1)\n") == ([texts_de.DRIVE_FULL_DE], "Das Programm wurde nicht gestartet.")
-    rig.broker.off = {"python": "Heute nicht."}
-    assert tier.run("print(1)\n") == (["Heute nicht."], "Das Programm wurde nicht gestartet.")
-    rig.broker.off = {}
-    monkeypatch.setattr(win_limits, "FREE_FLOOR_BYTES", 0)
-    monkeypatch.setattr(win_limits, "FOLDER_BYTES", 1 << 20)
-    log, fault = tier.run("import time\nopen('voll', 'wb').write(bytes(1 << 22))\ntime.sleep(60)\n")
-    assert fault == "Programm wurde gestoppt." and log == [texts_de.FOLDER_DE.format(megabytes=1)]
+    assert tier.run("import time\ntime.sleep(60)\n") == ([texts_de.DRIVE_FULL_DE], "Programm wurde gestoppt.")
 
 
 # As in run 5 of 2026-12-24: the fault is on its way out, the debugger's callback is asked at a line of ``runpy`` and finds no

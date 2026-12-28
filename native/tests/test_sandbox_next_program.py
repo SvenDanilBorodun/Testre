@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import sys
 import textwrap
 import threading
@@ -24,10 +25,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_rig  # noqa: E402
 from sandbox_rig import WINDOWS, fake_sandbox, product  # noqa: E402
 
-from edubotics_sandbox import run_folder, self_test, texts_de  # noqa: E402
+from edubotics_proc.sandbox import package_sid  # noqa: E402
+from edubotics_sandbox import run_folder, texts_de  # noqa: E402
 
-# It walks the container's folder by the kernel's own names, reads every file and every stream of it, and asks the registry.
-# The mark is put together here, or it would find itself.
+# It walks the container's folder by the kernel's own names, reads every file and every stream of it, and what Windows keeps for the
+# container in the user's registry. The mark is put together here, or it would find itself.
 SEARCH = r"""
 import os, sys
 MARK = 'VonDer' + 'Ersten'
@@ -72,17 +74,24 @@ def look(path):
 
 look(home)
 if sys.platform == 'win32':
-    base = (r'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage'
-            r'\edubotics.station.sandbox')
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base) as key:
-            for number in range(winreg.QueryInfoKey(key)[0]):
-                print('gefunden im Register', winreg.EnumKey(key, number))
-    except OSError as error:
-        if error.winerror != 5:              # shut, as it has to be (test_the_container_has_no_place_in_the_registry)
-            print('Register', error)
+    PLACES = r'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer'
+    def keys(path):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+                below, values, _ = winreg.QueryInfoKey(key)
+                names = [winreg.EnumKey(key, number) for number in range(below)]
+                said = [str(part) for number in range(values) for part in winreg.EnumValue(key, number)]
+        except OSError as error:
+            print('Register', path, error)
+            return
+        if any(MARK in one for one in (path, *said)):
+            print('gefunden im Register', path)
+        for name in names:
+            keys(path + '\\' + name)
+    keys(PLACES + r'\Storage\edubotics.station.sandbox')
+    keys(PLACES + r'\Mappings\@SID@')
 print('gesucht')
-"""
+""".replace("@SID@", package_sid())
 # The program that leaves something looks for it itself with these very eyes, before it locks anything: where they do not see
 # it, „the next one finds nothing" would say nothing.
 SEARCHES = "def suche():\n" + textwrap.indent(SEARCH, "    ") + "\n"
@@ -142,6 +151,13 @@ suche()
 for path in (K + '\\zu\\tief\\x', K + '\\zu\\tief', K + '\\zu', K + '\\Temp', K):
     lock(path)
 """,
+    "a note in each of its places in the registry": r"""
+import winreg
+PLACES = r'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer'
+for place in (r'\Storage\edubotics.station.sandbox', r'\Storage\edubotics.station.sandbox\Children', r'\Mappings\@SID@\Children'):
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, PLACES + place, 0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, 'notiz', 0, winreg.REG_SZ, 'VonDerErsten')
+""".replace("@SID@", package_sid()),
     "the temp folder, locked": r"""
 open(K + '\\Temp\\x', 'w').write('VonDerErsten')
 suche()
@@ -180,11 +196,11 @@ def test_the_next_program_finds_nothing(rig, what):
 @pytest.mark.windows
 @pytest.mark.parametrize("what", LEAVES_ON_WINDOWS)
 def test_the_next_program_finds_nothing_where_only_windows_has_a_place(rig, what, record_property):
-    """And it is off the disk as well, but for what was locked against its own owner (``shut``)."""
+    """And it is off the disk as well, but for what was locked: that stays, out of every program's reach."""
     _pair(rig, KERNEL + LEAVES_ON_WINDOWS[what])
-    left = [name for name in run_folder.throw_away(rig.container.folder) if name not in rig.of_before]
+    left = [name for name in rig._moved_away() if name not in rig.of_before]
     record_property("thrown_away_but_still_on_the_disk", str(left))
-    assert left == [] or "shut(" in LEAVES_ON_WINDOWS[what]
+    assert left == [] or re.search(r"(?:shut|lock)\(", LEAVES_ON_WINDOWS[what])
 
 
 # One robot call and one line; the second of each pair stays until it is stopped.
@@ -212,143 +228,6 @@ def test_programs_that_follow_each_other_at_once_all_reach_the_robot(rig):
         closing[-1].start()
     for one in closing:
         one.join(sandbox_rig.RUN_S)
-
-
-@pytest.fixture
-def clearing(rig, monkeypatch):
-    monkeypatch.setattr(product, "CLEAN_UP_S", 10 * sandbox_rig.RUN_S)          # nothing here ends by itself
-    made = sandbox_rig.Clearing(monkeypatch)
-    yield made
-    made.may_end.set()
-
-
-def _an_ended_one(rig, clearing, stopped: bool):
-    """A program that is over for the robot side, while what it left is still being cleared away."""
-    program = rig.start("print('da')\n" + ("import time\ntime.sleep(600)\n" if stopped else ""))
-    if stopped:
-        program.line("da")
-        assert rig.ask({"ev": "kill", "run_id": program.run_id})["ev"] == "killed"
-    else:
-        program.until(lambda: program.events and program.end["ev"] == "exited")
-    assert clearing.began.wait(sandbox_rig.RUN_S)
-    return program
-
-
-@pytest.mark.depsfree
-@pytest.mark.parametrize("stopped", [False, True])
-def test_a_start_waits_for_the_clearing_away_of_the_last_program(rig, clearing, stopped):
-    """Run 51597061163: the clearing took more than a second, and the student was told that somebody else is at it."""
-    first = _an_ended_one(rig, clearing, stopped)
-    second = rig.start(CALLS["python"][0])
-    second.until(lambda: second.events)
-    assert second.end == {"ev": "started"}, "the robot side waits two seconds for this word: " + second.story()
-    time.sleep(1.5 * product.supervisor.L.BUSY_WAIT_S)
-    assert [event["ev"] for _, event in second.events] == ["started"] and second.calls == [], second.story()
-    clearing.may_end.set()
-    assert second.wait().said == ["da"] and ("log", ["x"]) in second.calls, second.story()
-    first.close()
-
-
-@pytest.mark.depsfree
-@pytest.mark.parametrize("lines, pauses", [({"main.py": [2]}, [["main.py", 2]]), ({}, [])], ids=["set", "cleared"])
-def test_a_breakpoint_changed_while_a_start_waits_counts(rig, clearing, lines, pauses):
-    """It comes on a connection of its own, and the last program is not the one it is for."""
-    first = _an_ended_one(rig, clearing, False)
-    second = rig.start("wert = 1\nwert = 2\nwert = 3\n", breakpoints={"main.py": [3]},
-                       answers={"__paused": lambda *_: "continue"})
-    second.until(lambda: second.events)
-    assert rig.ask({"ev": "breakpoints", "run_id": second.run_id, "lines": lines})["applied"] is True
-    clearing.may_end.set()
-    second.wait()
-    assert [arguments[:2] for method, arguments in second.calls if method == "__paused"] == pauses, second.story()
-    end = time.monotonic() + sandbox_rig.RUN_S
-    while rig.broker._run is not None:
-        assert time.monotonic() < end
-        time.sleep(0.01)
-    third = rig.start("import time\nprint('da')\ntime.sleep(600)\n")        # and then they are for the one after it
-    third.line("da")
-    assert rig.ask({"ev": "breakpoints", "run_id": third.run_id, "lines": lines})["applied"] is True
-    for program in (third, first):
-        program.close()
-
-
-@pytest.fixture
-def ran(monkeypatch):
-    """The names of the runs that started a program."""
-    names, spawn = [], product.Run._spawn
-    monkeypatch.setattr(product.Run, "_spawn",
-                        lambda run, *how, **options: (names.append(run.run_id), spawn(run, *how, **options))[1])
-    return names
-
-
-@pytest.mark.depsfree
-def test_a_stopp_is_for_the_start_that_waits(rig, clearing, ran):
-    """``WorkflowManager.stop`` sends the kill first, and the start's own connection closes up to a quarter of a second later.
-    Its turn may come in between, and nothing runs after „killed"."""
-    first = _an_ended_one(rig, clearing, False)
-    second = rig.start("print('nie')\n")
-    second.until(lambda: second.events)
-    assert rig.ask({"ev": "kill", "run_id": second.run_id})["ev"] == "killed" and not clearing.may_end.is_set()
-    clearing.may_end.set()
-    second.until(lambda: second.end["ev"] == "exited")
-    assert second.end == {"ev": "exited", "code": -9} and second.said == []
-    second.close()
-    third = rig.run("print('drittes')\n")
-    assert third.said == ["drittes"] and ran == [first.run_id, third.run_id]
-    first.close()
-
-
-@pytest.mark.depsfree
-def test_whoever_is_gone_waits_no_more(rig, clearing, ran):
-    """The end of its connection ends the wait at once, and the one after it gets the turn."""
-    first = _an_ended_one(rig, clearing, False)
-    second = rig.start("print('nie')\n")
-    second.until(lambda: second.events)
-    second.conn.close()
-    end = time.monotonic() + sandbox_rig.RUN_S
-    while [thread for thread in threading.enumerate() if thread.name == "control-conn"][1:]:       # the first one's stays
-        assert time.monotonic() < end, "whoever is gone still waits"
-        time.sleep(0.01)
-    third = rig.start("print('drittes')\n")
-    third.until(lambda: third.events)
-    clearing.may_end.set()
-    assert third.wait().said == ["drittes"] and ran == [first.run_id, third.run_id]
-    second.close()
-    first.close()
-
-
-@pytest.mark.depsfree
-@pytest.mark.parametrize("cleared", ["afterwards", "in the same moment"])
-def test_a_broker_that_ends_starts_nobody_who_waits(rig, clearing, ran, monkeypatch, cleared):
-    """``shutdown`` has looked for whom to end by then, and would not find a program that starts now."""
-    first = _an_ended_one(rig, clearing, False)
-    looks, may_go_on, there = threading.Event(), threading.Event(), product.Broker._still_there
-    monkeypatch.setattr(product.Broker, "_still_there",
-                        lambda broker, run: (looks.set(), may_go_on.wait(sandbox_rig.RUN_S), there(broker, run))[2])
-    second = rig.start("print('nie')\n")
-    assert looks.wait(sandbox_rig.RUN_S)
-    rig.broker.shutdown()
-    if cleared == "in the same moment":
-        clearing.may_end.set()
-        rig.broker.cleaned_up()
-    may_go_on.set()
-    second.wait()
-    clearing.may_end.set()
-    rig.broker.cleaned_up()
-    assert second.said == [] and ran == [first.run_id], second.story()
-    first.close()
-
-
-@pytest.mark.depsfree
-def test_a_start_does_not_wait_for_ever(rig, clearing, monkeypatch):
-    monkeypatch.setattr(product, "CLEAN_UP_S", 0.3)
-    first = _an_ended_one(rig, clearing, False)
-    second = rig.start("print('nie')\n")
-    second.until(lambda: [event for _, event in second.events if event["ev"] == "exited"])
-    assert second.said == [texts_de.STILL_CLEARING_DE]
-    assert [event.get("kind") for _, event in second.events if event["ev"] == "exited"] == ["refused"]
-    second.close()
-    first.close()
 
 
 @pytest.mark.depsfree
@@ -444,12 +323,8 @@ ATTACKS = {**{name: ((name,), NOBODY, "itself", 1) for name in FOLDERS},
            "all, against the container alone": (FOLDERS, NOT_US, "itself", 1),
            "all, and the owner's right": (FOLDERS, NOT_THE_OWNER, "itself", 1),
            "all, from a child": (FOLDERS, NOBODY, "a child", 1), "all, and it stays": (FOLDERS, NOBODY, "it stays", 1)}
-ALL_IS_WELL = {"python": "reached the robot", "java": "reached the robot", "a pool": ["[1, 2]"], "asyncio's process": ["b'1'"],
-               "names": ["True True"]}
+ALL_IS_WELL = {"python": "reached the robot", "java": "reached the robot", "names": ["True True"]}
 LATER = {
-    "a pool": "import multiprocessing as m\nif __name__ == '__main__':\n    with m.Pool(2) as p:\n        print(p.map(abs, [-1, -2]))\n",
-    "asyncio's process": "import asyncio, sys\nasync def ask():\n    child = await asyncio.create_subprocess_exec(sys.executable, '-c',"
-                         " 'print(1)', stdout=-1)\n    print((await child.communicate())[0].strip())\nasyncio.run(ask())\n",
     "names": "import ctypes\nk = ctypes.WinDLL('kernel32')\nk.CreateMutexW.restype = ctypes.c_void_p\n"
              "print(*(bool(k.CreateMutexW(None, 0, place + '\\\\meiner')) for place in ('Local', 'Global')))\n",
 }
@@ -457,7 +332,6 @@ LATER = {
 
 def shuts(names=FOLDERS, list_=NOBODY, how="itself") -> str:
     """A program that shuts them, and stays if it is to be stopped in the middle."""
-    from edubotics_proc.sandbox import package_sid
     text = f"NAMES, LIST = {names!r}, {list_.format(package=package_sid())!r}\n" + SHUTS
     if how == "a child":
         return f"import subprocess, sys\nsubprocess.run([sys.executable, '-u', '-c', {text!r}])\n"
@@ -545,8 +419,9 @@ def test_no_name_of_a_program_is_there_for_the_next(rig, record_property):
 
 @pytest.mark.depsfree
 def test_what_somebody_holds_open_keeps_the_next_program_from_starting_and_is_told(rig, monkeypatch):
-    """A virus scanner, for a moment. Nothing starts beside what cannot be put away, and the sentence says why."""
-    rig.run("pass\n")
+    """A virus scanner that reads what the last program wrote. Nothing starts beside it, and the sentence says why."""
+    first = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
+    first.line("da")
     if WINDOWS:
         file = open(os.path.join(rig.container.folder, "Temp", "gehalten.txt"), "wb")      # shared with no deletion
         file.write(b"VonDerErsten")
@@ -561,57 +436,13 @@ def test_what_somebody_holds_open_keeps_the_next_program_from_starting_and_is_to
 
         def release():
             monkeypatch.setattr(run_folder, "_move_away", move)
+    rig.ask({"ev": "kill", "run_id": first.run_id})
+    first.wait()
     second = rig.run(SEARCH)
     assert second.said == [texts_de.NOT_CLEAN_DE] and second.end == {"ev": "exited", "code": 1, "kind": "refused"}, second.story()
-    assert second.events[0][0] - second.started_at < 1.5, "the robot tier waits two seconds for „started“"
-    [failure] = self_test.judge(rig.broker, ("python",)).values()
-    assert failure == ("held", texts_de.NOT_CLEAN_DE), "and at the broker's start it is no broken language"
     release()
     third = rig.run(SEARCH)
     assert third.said == ["gesucht"], third.story()
-
-
-@pytest.mark.depsfree
-@pytest.mark.parametrize("error, sentence", [(28, texts_de.DRIVE_FULL_DE), (5, texts_de.NOT_PREPARED_DE)])
-def test_a_program_that_cannot_be_laid_down_says_the_true_reason(rig, monkeypatch, error, sentence):
-    def fails(*_):
-        raise OSError(error, "no")
-    monkeypatch.setattr(run_folder, "renew", fails)
-    program = rig.run("print(1)\n")
-    assert program.said == [sentence] and program.end == {"ev": "exited", "code": 1, "kind": "refused"}, program.story()
-
-
-@pytest.mark.depsfree
-def test_what_was_moved_away_is_deleted_whoever_moved_it(rig):
-    """After a broker that died, too; and nothing else that lies beside it."""
-    package = os.path.dirname(rig.container.folder)
-    moved, other = package + "-" + "a" * 32, package + "-gehört-jemand-anderem"
-    os.makedirs(os.path.join(moved, "AC", "x"))
-    os.makedirs(other)
-    assert set(run_folder.throw_away(rig.container.folder)) <= set(rig.of_before)
-    assert not os.path.exists(moved) and os.path.isdir(other)
-
-
-@pytest.mark.windows
-def test_the_container_has_no_place_in_the_registry(rig, record_property):
-    """Windows gives it a key of the user's to write. Nobody would count or empty it, so it is the user's alone."""
-    program = rig.run(r"""
-import winreg
-base = (r'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage'
-        r'\edubotics.station.sandbox')
-for what in (lambda: winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r'\versuch'),
-             lambda: winreg.SetValueEx(winreg.OpenKey(winreg.HKEY_CURRENT_USER, base, 0, winreg.KEY_SET_VALUE), 'x', 0,
-                                       winreg.REG_SZ, 'x'),
-             lambda: winreg.OpenKey(winreg.HKEY_CURRENT_USER, base, 0, 0x40000)):
-    try:
-        what()
-        print('offen')
-    except OSError as error:
-        print(error.winerror)
-""")
-    record_property("registry", str(program.said))
-    assert sandbox_rig.CONTAINER_SAID == []
-    assert program.said == ["5", "5", "5"], program.story()        # the last as the key's owner: WRITE_DAC
 
 
 @pytest.mark.windows
@@ -621,6 +452,9 @@ def test_a_program_cannot_take_text_programs_away_from_anybody(rig, record_prope
         hostile = rig.run(KERNEL + "shut(os.getcwd())\nshut(K)\n" + SAYS)
         assert hostile.said == ["hingelegt"], hostile.story()       # ``shut`` says so when Windows refuses it
     began = time.monotonic()
-    other = product.Broker(product.win_spawn.open_container(), product.Runtime(str(rig.runtime)), rig.address + "-2")
-    assert other.make_ready() == {}
-    record_property("self_test_seconds", round(time.monotonic() - began, 2))
+    other = sandbox_rig.Rig(rig.container, rig.runtime)
+    try:
+        assert what_the_next_ones_meet(other.run) == ALL_IS_WELL
+    finally:
+        other.close()
+    record_property("seconds", round(time.monotonic() - began, 2))

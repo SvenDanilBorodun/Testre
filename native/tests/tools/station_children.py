@@ -321,13 +321,9 @@ def _capture(stage: Stage, orders: dict, arguments) -> int:
 
 
 def _sandbox(stage: Stage, orders: dict, arguments) -> int:
-    """The broker of the students' programs (C6-03): its last word, and another one once the test lays ``later`` there."""
+    """The broker of the students' programs (C6-03) and its one word."""
     control = channel.Channel.from_handle(arguments.control)
-    control.send(**orders.get("says", {"event": "ready", "message": ""}))
-    if "says_later" in orders:
-        while not (stage.folder / "later").exists():
-            time.sleep(0.01)
-        control.send(**orders["says_later"])
+    control.send(**orders.get("says", {"event": "ready"}))
     for line in control.lines():
         if json.loads(line)["event"] == "shutdown":
             if orders.get("ignores_shutdown"):

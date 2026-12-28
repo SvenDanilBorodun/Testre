@@ -24,7 +24,7 @@ from edubotics_proc.sandbox import package_sid
 def grant_runtime(folder) -> None:
     """Read and execute for the container on ``folder`` and all in it, by Windows' own tool. ``OSError`` with its words when it does not."""
     icacls = spawn.spawn_child([os.path.join(os.environ["SYSTEMROOT"], "System32", "icacls.exe"), os.path.abspath(folder),
-                                "/grant", f"*{package_sid()}:(OI)(CI)RX", "/Q"])
+                                "/grant:r", f"*{package_sid()}:(OI)(CI)RX", "/Q"])
     out, errors = icacls.communicate()
     if icacls.returncode:
         raise OSError((out + errors).decode("utf-8", "replace").strip())

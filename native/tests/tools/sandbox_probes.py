@@ -417,36 +417,5 @@ def main():
 
 # ── is there any other place? ──────────────────────────────────────────────
 
-def writable(lines):
-    """Which of these folders and keys (``D path``, ``K hive|path``) a program may put something into. Nothing is written."""
-    import _winapi
-    import winreg
-    found = []
-    for line in lines:
-        what, path = line[0], line[2:]
-        try:
-            if what == "D":                  # FILE_ADD_FILE, then FILE_ADD_SUBDIRECTORY; BACKUP_SEMANTICS opens a folder
-                for right in (2, 4):
-                    try:
-                        _winapi.CloseHandle(_winapi.CreateFile("\\\\?\\" + path, right, 7, 0, 3, 0x02000000, 0))
-                        break
-                    except OSError:
-                        if right == 4:
-                            raise
-            else:
-                hive, key = path.split("|", 1)
-                for right in (winreg.KEY_SET_VALUE, winreg.KEY_CREATE_SUB_KEY):
-                    try:
-                        winreg.OpenKey(getattr(winreg, hive), key, 0, right).Close()
-                        break
-                    except OSError:
-                        if right == winreg.KEY_CREATE_SUB_KEY:
-                            raise
-        except (OSError, ValueError):
-            continue
-        found.append(line)
-    return found
-
-
 if __name__ == "__main__":
     main()

@@ -22,8 +22,6 @@ import station_rig  # noqa: E402
 from edubotics_station import supervisor  # noqa: E402
 
 pytestmark = pytest.mark.stack
-NOT_CLEAN, JAVA_OFF = "Vom letzten Programm liegt noch etwas da.", "Java-Programme starten auf diesem PC nicht."
-SERVES_BOTH = {"event": "ready", "message": ""}
 
 
 @contextlib.contextmanager
@@ -49,7 +47,7 @@ def _until(found, seconds: float = 30.0) -> None:
 
 def test_the_broker_lives_and_ends_with_the_tier(tmp_path):
     with _rig(tmp_path) as rig:
-        said = {"event": "ready", "message": JAVA_OFF}
+        said = {"event": "ready"}
         rig.stage.order(sandbox={"says": said})
         rig.up()
         _until(lambda: rig.supervisor.sandbox == said)
@@ -62,20 +60,6 @@ def test_the_broker_lives_and_ends_with_the_tier(tmp_path):
         rig.kill("sandbox")
         _until(lambda: rig.supervisor.sandbox == {})
         assert rig.supervisor.phase == supervisor.UP and not rig.supervisor.runs(supervisor.SANDBOX)
-
-
-def test_what_cannot_be_served_now_may_be_served_later(tmp_path):
-    """„unavailable" ends no broker: it refuses each program with its sentence, and of a folder somebody holds it asks again."""
-    with _rig(tmp_path) as rig:
-        rig.stage.order(sandbox={"says": {"event": "unavailable", "reason": "held", "message": NOT_CLEAN, "detail": "python: held"},
-                                 "says_later": SERVES_BOTH})
-        rig.up()
-        _until(lambda: rig.supervisor.sandbox.get("event") == "unavailable")
-        assert rig.supervisor.sandbox["message"] == NOT_CLEAN
-        assert rig.supervisor.runs(supervisor.SANDBOX) and rig.supervisor.phase == supervisor.UP
-        (rig.stage.folder / "later").touch()
-        _until(lambda: rig.supervisor.sandbox == SERVES_BOTH)
-        assert rig.supervisor.runs(supervisor.SANDBOX)
 
 
 def test_no_start_fails_for_want_of_a_broker(tmp_path):

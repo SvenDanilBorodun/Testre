@@ -14,8 +14,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
-import threading
 import time
 import types
 
@@ -80,13 +78,6 @@ def test_nor_does_one_in_java(rig, held, adds):
     assert program.report and (program.report["kind"], program.end) == ("memory", {"ev": "exited", "code": 1}), program.story()
 
 
-@pytest.fixture(params=["with Windows' messages", "without one of them"])
-def told(request, monkeypatch):
-    """No end may rest on a message Microsoft does not promise."""
-    if request.param == "without one of them":
-        monkeypatch.setattr(win_spawn.Job, "next_message", lambda self, timeout_s: time.sleep(timeout_s))
-
-
 @pytest.mark.parametrize("then, report, code", [("print(len(bytearray(10 ** 7)))", "ok", 0), ("import sys; sys.exit(3)", "ok", 3),
                                                 ("print(1 / 0)", "zero_division", 1), ("import os; os._exit(3)", None, 3)])
 def test_a_program_that_was_refused_memory_and_does_without_goes_on(rig, then, report, code):
@@ -115,31 +106,6 @@ def test_a_program_that_lives_at_its_limit_goes_on_and_the_robots_clock_stays(ri
     assert _clock_beside.p99 < sandbox_rig.CLOCK_BAR_MS
 
 
-SHARES = {
-    "700 MB, a piece at a time": "for _ in range(7):\n    held.append(mmap.mmap(-1, 100 * 2 ** 20))\n"
-                                 "    for at in range(0, 100 * 2 ** 20, 4096):\n        held[-1][at] = 1\n",
-    "3 GB at one go, untouched": "held.append(mmap.mmap(-1, 3 * 2 ** 30))\n",
-    "700 MB in a child": "held.append(subprocess.Popen([sys.executable, '-I', '-c', "
-                         "'import mmap, time; m = mmap.mmap(-1, 700 * 2 ** 20); time.sleep(60)']))\n",
-}
-
-
-@pytest.mark.parametrize("how", SHARES)
-def test_shared_memory_ends_a_program_that_takes_more_than_its_own_limit(rig, record_property, how):
-    """Windows counts it for nobody's limit, and without a bound a program takes the PC's (run 51450109919: 700 MB beside 512)."""
-    program = rig.start("import mmap, subprocess, sys, time\nheld = []\nprint('da')\n" + SHARES[how] + "time.sleep(60)\n")
-    began = program.line("da")
-    program.wait()
-    record_property("seconds", round(program.events[-1][0] - began, 2))
-    assert program.end == {"ev": "exited", "code": -9, "kind": "memory"} and program.events[-1][0] - began < 2.0, program.story()
-
-
-def test_shared_memory_within_it_harms_nobody(rig):
-    program = rig.run("from multiprocessing import shared_memory\nimport time\ns = shared_memory.SharedMemory(create=True, size=200 * 2 ** 20)\n"
-                      "s.buf[0] = 1\ntime.sleep(1.5)\ns.close()\nprint('ende')\n")
-    assert program.said == ["ende"] and program.end == {"ev": "exited", "code": 0}, program.story()
-
-
 def test_a_java_program_that_takes_too_much_ends_in_its_own_error_and_leaves_no_crash_report(rig, monkeypatch,
                                                                                             record_property):
     left = []
@@ -162,16 +128,12 @@ def test_a_java_program_that_takes_too_much_ends_in_its_own_error_and_leaves_no_
 
 # ── processes ──────────────────────────────────────────────────────────────
 
-def test_a_program_that_starts_too_many_is_ended_and_told(rig, told):
+def test_a_program_that_starts_too_many_is_refused_one_more(rig):
+    """By Windows itself, and the program meets it as an error of its own, as in today's container."""
     program = rig.run("import subprocess, sys, time\nchildren = []\nwhile len(children) < 60:\n"
                       "    children.append(subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(600)']))\n"
                       "time.sleep(600)\n")
-    if win_spawn.Job.next_message.__name__ == "<lambda>":
-        # Without Windows' word the limit holds all the same: the start that is one too many fails in the program itself.
-        assert program.end == {"ev": "exited", "code": 1} and "WinError 1816" in program.report["detail_line"], program.story()
-        return
-    assert program.end == {"ev": "exited", "code": -9, "kind": "killed"}, program.story()
-    assert program.said == [texts_de.PROCESSES_DE.format(count=32)]
+    assert program.end == {"ev": "exited", "code": 1} and "WinError 1816" in program.report["detail_line"], program.story()
 
 
 def test_a_program_that_crashes_shows_no_dialog_and_its_code(rig):
@@ -181,9 +143,14 @@ def test_a_program_that_crashes_shows_no_dialog_and_its_code(rig):
     assert time.monotonic() - started < 30.0
 
 
-# ── what the folder does not show ──────────────────────────────────────────
+# ── the disk ───────────────────────────────────────────────────────────────
 
-def test_a_file_deleted_while_it_is_open_does_not_fill_the_drive(rig, record_property):
+def test_a_program_may_write_a_lot(rig):
+    program = rig.run("import time\nwith open('viel.bin', 'wb') as file:\n    file.write(bytes(200 * 2 ** 20))\ntime.sleep(1)\nprint('geht')\n")
+    assert program.said == ["geht"] and program.end == {"ev": "exited", "code": 0}, program.story()
+
+
+def test_a_program_that_never_stops_writing_is_ended_though_its_file_has_no_name(rig, record_property):
     program = rig.start("import os, time\n"
                         "file = os.open('weg.bin', os.O_RDWR | os.O_CREAT | os.O_BINARY | os.O_TEMPORARY)\nos.unlink('weg.bin')\n"
                         "print(os.path.exists('weg.bin'))\nblock = b'x' * 2 ** 20\n"
@@ -191,7 +158,7 @@ def test_a_file_deleted_while_it_is_open_does_not_fill_the_drive(rig, record_pro
     program.wait()
     record_property("told", str(program.said))
     assert program.end == {"ev": "exited", "code": -9, "kind": "killed"}, program.story()
-    assert program.said == ["False", texts_de.FOLDER_DE.format(megabytes=64)], "it was hidden while it grew"
+    assert program.said == ["False", texts_de.WRITTEN_DE.format(megabytes=256)], "it was hidden while it grew"
 
 
 # ── the processors, and the robot's clock ──────────────────────────────────
@@ -290,9 +257,9 @@ def test_a_users_name_outside_the_code_page_runs_both_languages(rig, monkeypatch
     monkeypatch.setattr(run, "secrets", types.SimpleNamespace(token_hex=lambda count: "Łukasz-" + token(count)))
     try:
         shutil.copytree(rig.runtime, odd)
-        win_acl.grant_runtime(rig.container.sid, odd)
+        win_acl.grant_runtime(odd)
         rig.broker.runtime = product.Runtime(str(odd))
-        assert rig.broker.make_ready() == {}
+        assert self_test.judge(rig.broker) == {}
         java = {"Main.java": "public class Main {\n  public static void main(String[] a) throws Exception {\n"
                              "    System.out.println(tiere.Hund.name() + java.nio.file.Files.exists(\n"
                              "        java.nio.file.Files.createTempFile(\"ş\", \".txt\")));\n  }\n}\n",
@@ -311,55 +278,14 @@ def test_a_users_name_outside_the_code_page_runs_both_languages(rig, monkeypatch
 
 # ── who may read the app's folder ──────────────────────────────────────────
 
-def test_a_folder_the_container_was_not_let_into_runs_nothing_until_it_is(rig, monkeypatch):
-    """The per-user install before the broker's first start: the account's own files, which name no container."""
-    copy = rig.runtime.parent / "neu"
-    try:
-        for part in ("python", "runner", "jdk"):
-            shutil.copytree(rig.runtime / part, copy / part)
-        subprocess.run(["icacls", str(copy), "/remove:g", f"*{rig.container.sid}", "/T", "/Q"], check=True,
-                       capture_output=True, timeout=300)
-        rig.broker.runtime = product.Runtime(str(copy))
-        assert win_acl.first_unshared(rig.container.sid, copy) == str(copy)
-        failures = self_test.judge(rig.broker, self_test.LANGUAGES)
-        assert {language: failure.kind for language, failure in failures.items()} == {"python": "broken", "java": "broken"}
-        assert rig.broker.make_ready() == {}, "it lets the container in by itself"
-    finally:
-        shutil.rmtree(copy, ignore_errors=True)
-
-
-def test_a_program_can_read_every_file_of_the_runtime(rig, record_property):
+def test_a_program_can_read_every_file_of_the_runtime(rig):
     """From inside, each opened as a program would: whatever keeps one shut, an access list or a scanner."""
     program = rig.run("import os, sys\nseen = 0\nfor place, _, files in os.walk(os.path.dirname(sys.prefix)):\n"
                       "    for name in files:\n        seen += 1\n        try:\n"
                       "            open(os.path.join(place, name), 'rb').close()\n        except OSError as error:\n"
                       "            print(os.path.join(place, name), error.winerror)\nprint(seen)\n")
     files = sum(path.is_file() for path in rig.runtime.rglob("*"))
-    began = time.perf_counter()
-    first = win_acl.first_unshared(rig.container.sid, rig.runtime)
-    record_property("seconds_to_look_at_every_access_list", f"{time.perf_counter() - began:.2f} ({files} files)")
-    assert program.said == [str(files)] and first is None, (first, program.story()[-3000:])
-
-
-def test_a_file_that_was_moved_into_the_runtime_or_has_a_list_of_its_own_is_let_in(rig, record_property):
-    """An updater moves one in; JDK's jar tool leaves a protected list, which takes nothing from the folder's. Recorded is what
-    Windows makes of them, before and after the folder's entry is written."""
-    folder, made = rig.runtime.parent / "bewegt", Path(tempfile.gettempdir(), "edubotics-bewegt.txt")
-    try:
-        folder.mkdir()
-        (folder / "hier.txt").write_text("hier", encoding="utf-8")
-        made.write_text("bewegt", encoding="utf-8")
-        os.replace(made, folder / "bewegt.txt")
-        (folder / "eigen.txt").write_text("eigen", encoding="utf-8")
-        subprocess.run(["icacls", str(folder / "eigen.txt"), "/inheritance:d"], check=True, capture_output=True, timeout=60)
-        record_property("before", _access(folder / "bewegt.txt") + _access(folder / "eigen.txt"))
-        win_acl.grant_runtime(rig.container.sid, folder)
-        record_property("after", _access(folder / "bewegt.txt") + _access(folder / "eigen.txt"))
-        program = rig.run(f"for name in ('hier', 'bewegt', 'eigen'):\n    print(open({str(folder)!r} + '\\\\' + name + '.txt').read())\n")
-        assert program.said == ["hier", "bewegt", "eigen"], program.story()
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-        made.unlink(missing_ok=True)
+    assert program.said == [str(files)], program.story()[-3000:]
 
 
 def _access(path) -> str:
@@ -368,7 +294,7 @@ def _access(path) -> str:
 
 
 def test_the_folder_names_the_container_once_and_everything_in_it_inherits(rig):
-    win_acl.grant_runtime(rig.container.sid, rig.runtime)
+    win_acl.grant_runtime(rig.runtime)       # a second time, as an installation of the same version once more
     names = (rig.container.sid.lower(), sandbox.CONTAINER_NAME.lower())
     for path in (rig.runtime, rig.runtime / "python" / "Lib" / "os.py", rig.runtime / "jdk" / "bin" / "java.exe"):
         said = _access(path)
@@ -429,87 +355,6 @@ def test_measure_what_a_class_archive_saves(rig, record_property):
             path.unlink()
 
 
-def test_measure_what_nobody_knows_yet(rig, tmp_path, record_property):
-    """Facts for this package's next decisions, each named in windows.md."""
-    folder = Path(rig.container.folder)
-    for path in (folder.parent, folder, folder / "Temp"):
-        record_property(f"acl_{path.name}", _access(path))
-    record_property("in_the_containers_folder", str([(entry.name, entry.is_dir()) for entry in os.scandir(folder)]))
-    record_property("runtime_path", str(rig.runtime))
-    for number in range(4000):               # near the most a program may have
-        (folder / f"{number}.txt").write_bytes(b"x")
-    began = time.perf_counter()
-    counted = run_folder.bytes_below(str(folder), win_limits.FOLDER_BYTES * 2)
-    record_property("seconds_to_count_4000_files", f"{time.perf_counter() - began:.3f} ({counted} bytes)")
-    began = time.perf_counter()
-    assert run_folder.renew(str(folder), win_spawn.open_container)
-    moved = time.perf_counter()
-    left = run_folder.throw_away(str(folder))
-    record_property("seconds_to_put_4000_files_away", f"{moved - began:.3f}, and to delete them {time.perf_counter() - moved:.3f}")
-    assert set(left) <= set(rig.of_before)
-    program = rig.run(
-        "import getpass, json, locale, os, sys, time\n"
-        "def attempt(action):\n    try:\n        return repr(action())\n"
-        "    except OSError as error:\n        return repr(error)\n"
-        "print(json.dumps({'environment': dict(os.environ)}))\n"
-        "print(json.dumps({'null_read': attempt(lambda: open('NUL', 'rb').read(1)),\n"
-        "    'null_write': attempt(lambda: open('NUL', 'wb').write(b'x')),\n"
-        "    'null_both': attempt(lambda: os.open('NUL', os.O_RDWR)), 'home': os.path.expanduser('~'),\n"
-        "    'cpus': [os.cpu_count(), os.process_cpu_count()], 'user': attempt(getpass.getuser), 'zone': time.tzname,\n"
-        "    'locale': locale.getlocale(), 'german': attempt(lambda: locale.setlocale(locale.LC_ALL, 'de_DE.UTF-8')),\n"
-        "    'junction': attempt(lambda: __import__('_winapi').CreateJunction(\n"
-        "        os.environ['SYSTEMROOT'], os.path.join(os.getcwd(), 'weg')))}))\n")
-    record_property("inside", json.dumps(program.said))
-    record_property("inside_end", json.dumps([program.end, program.report]))
-    # Two programs of the one container and loopback: does the package let its own through?
-    listening = rig.run("import socket, threading\nserver = socket.create_server(('127.0.0.1', 0))\nserver.settimeout(5)\n"
-                        "def ask():\n    try:\n"
-                        "        socket.create_connection(server.getsockname(), timeout=4).close()\n        print('verbunden')\n"
-                        "    except OSError as error:\n        print('Kunde', repr(error))\n"
-                        "thread = threading.Thread(target=ask)\nthread.start()\n"
-                        "try:\n    server.accept()\n    print('angenommen')\n"
-                        "except OSError as error:\n    print('Server', repr(error))\nthread.join()\n")
-    record_property("loopback_to_itself", str(listening.said or listening.report))
-    record_property("threads_that_wait", str([thread.name for thread in threading.enumerate()]))
-
-
-JAVA_SURVEY = """import java.util.concurrent.Callable; public class Main {
-  static void ask(String what, Callable<Object> how) {
-    try { System.out.println(what + " = " + how.call()); } catch (Throwable e) { System.out.println(what + " ! " + e); }
-  }
-  public static void main(String[] args) {
-    for (String name : "user.home user.name user.dir java.io.tmpdir native.encoding sun.jnu.encoding file.encoding".split(" "))
-      ask(name, () -> System.getProperty(name));
-    ask("time zone", () -> java.time.ZoneId.systemDefault());
-    ask("File.createTempFile", () -> java.io.File.createTempFile("abc", null).exists());
-    ask("Files.createTempFile", () -> java.nio.file.Files.exists(java.nio.file.Files.createTempFile("abc", null)));
-    ask("toRealPath", () -> java.nio.file.Path.of(".").toRealPath());
-    ask("free space", () -> new java.io.File(".").getUsableSpace() > 0);
-    ask("text in a picture", () -> { new java.awt.image.BufferedImage(40, 20, 2).createGraphics().drawString("Hi", 2, 12); return 1; });
-    ask("fonts", () -> java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames().length);
-    ask("ImageIO", () -> javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(4, 4, 1), "png", new java.io.File("b.png")));
-    ask("message box", () -> { javax.swing.JOptionPane.showMessageDialog(null, "x"); return 1; });
-    ask("beep", () -> { java.awt.Toolkit.getDefaultToolkit().beep(); return 1; });
-    ask("sound", () -> javax.sound.sampled.AudioSystem.getClip());
-    ask("awt.Robot", () -> new java.awt.Robot());
-    ask("preferences", () -> { var p = java.util.prefs.Preferences.userRoot().node("x"); p.put("a", "b"); p.flush(); return 1; });
-    ask("DISCARD", () -> new ProcessBuilder(ProcessHandle.current().info().command().get(), "-version")
-        .redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor());
-    ask("a process", () -> new ProcessBuilder(ProcessHandle.current().info().command().get(), "-version")
-        .inheritIO().start().waitFor());
-    ask("modules", () -> ModuleLayer.boot().modules().size());
-  }
-}
-"""
-
-
-def test_measure_what_java_offers_here(rig, record_property):
-    """The questions today's container was asked on 2026-12-23 (report.md has its answers beside these)."""
-    program = rig.run(JAVA_SURVEY, "java")
-    record_property("java", json.dumps(program.said, ensure_ascii=False))
-    record_property("java_end", json.dumps([program.end, program.errors[-5:]], ensure_ascii=False))
-
-
 # What teachers are told is different from today's container: a line of a program for each row, and what it says.
 TOLD_TO_TEACHERS = {
     "a CSV file without newline=''": (
@@ -523,6 +368,12 @@ TOLD_TO_TEACHERS = {
     "replacing it": ("open('a', 'w').close()\nopen('b', 'w').close()\nos.replace('a', 'b')\nprint(os.listdir())", "['b', 'main.py']"),
     "a day without its zero": ("print(datetime.date(2026, 3, 5).strftime('%-d.%-m.'))", "ValueError None"),
     "a time before 1970": ("print(datetime.datetime(1965, 5, 3).timestamp())", "OSError 22"),
+    "a queue between processes": ("import multiprocessing\nmultiprocessing.Queue()", "PermissionError 13"),
+    "a pool of processes": ("import multiprocessing\nmultiprocessing.Pool(2)", "PermissionError 13"),
+    "asyncio's own processes": ("import asyncio, sys\nasyncio.run(asyncio.create_subprocess_exec(sys.executable, '-c', '', stdout=-1))",
+                                "PermissionError 13"),
+    "threads instead of them": ("from concurrent.futures import ThreadPoolExecutor\nwith ThreadPoolExecutor(2) as pool:\n"
+                                "    print(list(pool.map(abs, [-1, -2])))", "[1, 2]"),
     "counting days before 1970": ("print((datetime.date(2026, 12, 24) - datetime.date(1965, 5, 3)).days)", "22515"),
     "a command of Linux": ("subprocess.run(['ls'])", "FileNotFoundError 2"),
     "a function without a name in a process": (

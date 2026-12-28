@@ -304,8 +304,9 @@ def test_a_program_moves_the_arm(bench):
     goal = station.move(0, 0.4, 1.0)
     station.until(lambda: abs(station.pose()[0] - goal[0]) < 0.02, "the arm at its goal")
     seen = len(station.followers)
-    time.sleep(1.0)
-    assert len(station.followers) - seen >= 50, "a hundred readings a second; half of them on a busy computer"
+    station.until(lambda: len(station.followers) - seen > 50, "fifty more readings")
+    took_us = station.followers[seen + 50].board_us - station.followers[seen].board_us
+    assert took_us <= 50 * 20_000, "a hundred readings a second by the board's own clock, whatever this computer does; half of them at least"
     assert station.ends() == 0
     assert bench.kernel()["torque_mask"] == HOLDS, "the arm link's end lets go of nothing"
 

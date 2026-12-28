@@ -12,7 +12,7 @@ at once; a record that is still refused at the end is not written, its data is k
 
 Two kinds of session: **the HAT** (sections 1–5: the `diag` firmware, B1, B3, S13c; spec B's B03; section 17: the
 arm moving behind it, B4, B5, B10, HIL and the images for X1–X10; spec B's B09; sections 18 and 19: the motion gates and
-the leader's; spec B's B17) and
+the leader's; spec B's B17; section 20: B6 and X11 on the `bench` firmware, spec B's B16) and
 **today's V1 on its plain adapter** (sections 6–15: RG-H1, B2, B7, B9, the VR checks, PULL-IN, PF-1; and on
 today's WSL product X7 and the OMX's teleop lag; spec B's B02). The V1 scripts run today's driver code — its probe,
 its torque-on guards, its floor and tower checks, its read tick and its goal writes — extracted from the driver
@@ -23,8 +23,9 @@ re-typed piece, one iteration of the driver's write loop, is held byte-equal to 
 
 Everything that is still to be measured is ordered into four sittings of two and a half to three and a half hours, each of which you can
 break off after any step, a fifth that waits
-for the leader arm, and a sixth of an hour and three quarters that needs the HAT alone, any day after the first. Each has a page to print,
-`native/bench/sittings/1.md` to `6.md`: what lies on the table, what is
+for the leader arm, a sixth of an hour and three quarters that needs the HAT alone, any day after the first, a seventh for the collision
+stop, in parts, with the build session's work between them, and an eighth for a second arm (section 20). Each has a page to print,
+`native/bench/sittings/1.md` to `8.md`: what lies on the table, what is
 plugged where, the steps with their minutes, what moves and how fast, what you should see, what to do if not, when to pull
 the 12 V, what Ctrl+C does. The sections below explain the single programs. The programs make those pages
 (`sitting.py 3 --page`): a page and a program cannot say different things.
@@ -34,7 +35,7 @@ Once, on the Docker machine: `native/bench/images.sh` builds the eight images th
 
 ```
 python native/bench/sitting.py rig        (once: the arm, the ports, the supply)
-python native/bench/sitting.py 1          (then 2, 3, 4; 6 any day after 1)
+python native/bench/sitting.py 1          (then 2, 3, 4, and the first part of 7; 6 any day after 1)
 ```
 
 It says which step is next, prints the command and starts it when you type `go`. Before that it asks for what your hands have to do: the 12 V,
@@ -810,7 +811,9 @@ native/firmware/hat_a/build.sh --variant bench --bench-key <bench pub> --acceler
 
 Each build overwrites `build/bench/`: copy the folder before the next (`images.sh` does it for all of them). The board offers those gates goal ramps up to
 4.36 rad/s, steps from one tick, a new target in mid-motion and a hold at speed (`TRAJ`, `STOP`), goal, position, speed and
-load of every cycle (STATE, the 10 s ring) and the cycle's own time (HEALTH `max_cycle_us`, X9). It does **not** read or
+load of every cycle (STATE, the 10 s ring) and the cycle's own time (HEALTH `max_cycle_us`, X9). It alone also reads and sends every servo's current in every
+cycle (`DIAG_CURRENTS`), 15 bytes a servo instead of 6: about half a millisecond a cycle more than the product's image, so X9 measures a little too much, never too
+little. It does **not** read or
 write the servos' registers 21–27, 37–39 and 84–86: put SW1 in the set-up position and use `b9_register_dump.py` on the
 HAT's servo socket for that, before and after.
 
@@ -865,7 +868,91 @@ laptop (what the app's patience with a leader rests on); `b12_teleop_lag_v1.py` 
 **What nobody has measured yet**: `python native/bench/unmeasured.py` lists every constant the firmware runs on that waits
 for one of these gates. An entry goes when you have signed its record off.
 
+## 20. B6 and X11 — the collision stop (`b6_collision.py`, `b6_fit.py`)
+
+The board stops an arm **that stands on something**: when a servo at rest carries much more, or much less, than the arm's own weight explains (spec B, B16). For
+that it must know this arm. **What it does not do:** it judges a joint only while that joint rests. An arm that is led, by the leader or by a program, does not
+rest: the claw stands on the thing, the servos give way, and the joints fold on around it. Until the leader stops, only the servos' own torque limit holds the
+force down, about 12 N at the claw at HOME by the vendor's numbers, more nearer the base. The step `touch` measures it.
+**As long as it does not, its collision stop is not armed**: `COLLISION_FIT_RECORD` in `native/protocol/arm_spec.py` is `None`, every program that moves the
+arm says so before it starts, and so does every page. Then only you stop the arm.
+
+Before the first school gets this stop, a **second arm** goes through its load maps: sitting 8, about 3 h 35 min. Every arm gets the same numbers, and one that hangs
+less than the measured one climbs after a stop. „evaluate“ prints how far, and ships the smaller hang of the two.
+
+Sitting 7 (`python native/bench/sitting.py 7`) has the steps in their order and says what it waits for. Three times that is the build session:
+
+| | Step | Needs | What it gives |
+|---|---|---|---|
+| 1 | `load-maps-0.3`, `-0.8`, `-1.6` | nothing but the first sittings; no weights, no fit | what each servo carries in 200 poses, at rest and moving |
+| 2 | *the build session* | the scale (sitting 1, `weigh`) | the masses in the stop's model are this arm's. The drawing's are twice too heavy |
+| 3 | `evaluate` | 1 and 2 | the first numbers: a block for `arm_spec.py` |
+| 4 | *the build session* | 3 | new images with these numbers; sitting 3's checklist once more on them |
+| 5 | `press`, `touch`, `lift`, `half-hour` | 4; for the half hour the leader | how hard it must be pressed; how hard it presses when it comes down by itself; whether the heaviest object a school lifts stops it; whether it ever stops for nothing |
+| 6 | `evaluate-again` | 5 | the numbers that ship, for your signature |
+| 7 | *the build session* | 6 | the images that ship |
+| 8 | `lift` once more, `press-shipping`, `half-hour-shipping` | 7 | the weight with the numbers that ship; X11: the same two on what ships |
+
+**What is done once and for all: the maps, 54 minutes.** They are true of the arm, whatever stop is reckoned from them, and hold every servo's current, too, so
+that a later stop which also judges a moving arm needs no new ones. **What comes again when the build session changes how the stop decides:** steps 5 and 8, 71 and
+56 minutes; they test one way of stopping, and what an arm does after a stop is in no record of another one. The presses, too, stay valid when only the numbers
+change and new images are made from them. Neither is valid any more when a servo, the supply or a printed
+part was changed (`sitting.py changed`), and B6 is repeated once a wrist camera is mounted (`--camera-mounted wrist:<model>`).
+
+```
+python native/bench/b6_collision.py maps --bench --port COM5 --arm-serial V1-0001
+python native/bench/b6_fit.py --arm-serial V1-0001
+python native/bench/b6_collision.py contact --bench --port COM5 --arm-serial V1-0001
+python native/bench/b6_collision.py touch --bench --port COM5 --arm-serial V1-0001
+python native/bench/b6_collision.py lift --bench --port COM5 --arm-serial V1-0001
+python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 --arm-serial V1-0001
+```
+
+- **maps**: from HOME through five blocks of forty poses and back to HOME, at three speeds, a second in every pose. The poses are in `b6_poses.json`;
+  `b6_poses.py` wrote them (seeded) and says what it asked of every glide: 30 mm above the table, clear of the arm itself, no joint above 40 % of its
+  `Max_Torque_Limit` (a third more weight than calculated still stays under the shoulder's stop rule). A record for three blocks, kept after each of them; what is
+  missing is asked for again, nothing else. A servo that protects itself ends the run: the arm stays where it is, and you take it. Nothing is judged here beyond
+  that: what the loads mean is the evaluation's. The table holds the goals too: how far each servo hangs below its goal for what it carries. And the currents (one step is 6.5 mA by the
+  vendor), which nothing uses yet.
+- **`b6_fit.py`** takes all of this arm's own records by itself: the maps, the soaks (one with a false trip counts like the others: those cycles are the ones θ has to clear), the presses. It leaves out every cycle with a missed reply
+  or a status bit. For each joint it fits a and d at rest (a only where gravity acts: joints 2 to 4), then b and c in motion; every fifth block of 500 cycles
+  is held out and judged on its own. θ is 6 σ of what is left at rest, 100 at least, and a θ that does not clear the largest run of 15 cycles by 10 % fails.
+  It replays its numbers on the board's own detector: never a trip where nothing touched the arm, a trip in every press. **It gives no block for `arm_spec.py`**
+  while this arm has not been on the scale, while a servo's goal does not lie against what it carries, while a joint hangs farther than an image may be built with, while the model's moving links weigh more or less than any real arm's (0.6 to 1.0 kg), or while a block of the maps
+  is missing: it says which. **At the end it says what other stops would have done with the same records** (`lib/other_stops.py`), reckoned only, nothing of it is
+  armed: the allowance of an empty claw; the weight allowed only downwards, where a weight can pull, so that a hand under the claw would stop the arm at about a third
+  of the force; and all joints together as one force at the claw. For each: how often it would have tripped with nothing touched and in the lifts, and how much
+  earlier in every press. What it cannot say: how a tight one does while pupils carry things, because the half hour is run with an empty claw.
+- **contact**: the arm holds HOME, its claw closed (open, its tips stand 14 cm apart); three points (the claw's tip, the forearm just before the wrist, the upper arm at its middle), three times each. It asks you
+  to come near, says PRESS NOW, and you press slowly, from above or from the side, until it gives way; then you type the gauge's peak. 15 N at the claw's tip is
+  the most, and 150 ms after the debounce. A stop that the board does not call armed is a failure, not a quiet pass. After a trip the arm holds at its reading
+  and the hang its weight explains, so it neither presses on nor sinks: 3 cm at the claw is the most it may go. **An arm that carries something the model does not
+  know still sinks, 2 cm with 100 g in the claw.** The record has how far it went (`sank_cm`) and what it pressed before and after
+  (`pressed_before_and_after`). **It fails when the claw goes UP by more than 1 cm** (`climbs_cm`): then the board has another arm's numbers, or one was typed
+  wrong. That is read from the arm once your hands are off it, because a hand that lets go late hides most of the rise.
+- **touch**: the arm itself comes down. PF-1's gauge stands upright in its vise on the padded block, its head 13 to 15 cm above the table, 28 cm in front of the
+  middle of the base, never held by hand. Joint 3 lowers the claw onto it at 0.1 rad/s, then at 0.3, then at 1, each only when the slower one stayed under 15 N,
+  and goes on for a second and a half after the end of its way; you type the peak. The record says how long some joint had been beyond its threshold before
+  the stop tripped (`looked_away_ms`): what a stop that also judges moving joints would have gained. What such a stop would need, `b6_fit.py` prints from the
+  maps: the threshold each joint would have to have, by speed, not to trip with nothing touched.
+- **lift**: a bag of 200 g taped to the claw (`COLLISION_PAYLOAD_G`), twelve poses at 0.5 rad/s, a second and a half in each. The stop does not know what the
+  claw carries, so this is what its threshold was made wide enough for. It must not trip; the record says how much room was left (`room_left`). Another weight is
+  that one constant, `python native/bench/b6_poses.py` for the poses, then the evaluation, the lift and the half hour again.
+- **soak**: half an hour behind the leader. After a trip it asks whether something touched the arm. „y“: the half hour counts for nothing and ends. „n“: a false
+  trip, it goes on after your word, and it counts against these numbers for good: no other half hour takes it back, only other numbers. It says „pass“ only when the board called its stop
+  armed all the time and the arm came to rest at least twice a minute: it judges an arm that rests, and one that never does proves nothing.
+- `--gate X11` names these runs X11's; `--program-scope` adds programs to what the stop guards.
+
+**The list of trips** (`lib/trips.py`, records of their own named `TRIP-…`). Every time the board's stop trips, in whatever program, it is written down in that moment:
+which joints, what the claw carried, the numbers the stop ran with; then what had touched the arm. Whether the stop ever took a sound arm for a collision is
+answered from this list alone. You may lift again, or run another half hour with other numbers, but no entry goes away by it: the sentence you sign
+(`proposed_values.py`, `COLLISION_THETA`) names every trip with nothing touching the arm, of every arm, with the threshold then and now.
+
+X11 is more than these two: 180 legs of every moving arm motion (each joint is judged once it rests) in seven classes (program contact and transit legs, jog moves, replays, the two home glides, the
+sync glide). The app itself drives them, so they wait for it; until they are done without a false trip the stop guards teleoperation alone.
+
 ## After the session
 
-Commit the records under `native/bench/records/phase1/`. Tell the build session which proposed bars
+Commit the records under `native/bench/records/phase1/`. Tell the build session which
+proposed bars
 you approve, change or reject; it writes the sign-off files from your message, quoted verbatim.

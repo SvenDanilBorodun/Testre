@@ -41,6 +41,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b2_power as b2  # noqa: E402
 import b4_link_loss as b4  # noqa: E402
+import b6_collision as b6  # noqa: E402
+import b6_fit  # noqa: E402
 import hil_checklist as hil  # noqa: E402
 import p7_ota_power_cut as p7  # noqa: E402
 import shoulder_load  # noqa: E402
@@ -53,7 +55,7 @@ import x5_stops as x5  # noqa: E402
 import x8_noise_heat as x8  # noqa: E402
 import x9_cycle_time as x9  # noqa: E402
 import x10_dead_zone as x10  # noqa: E402
-from lib import bench_bus, hat_bars, record, records  # noqa: E402
+from lib import bench_bus, hat_bars, record, records, trips  # noqa: E402
 
 KEEP, CHANGE, STOP, DECIDE = "keep", "change", "STOP", "decide"
 MISSING, OLDER, FAILED, NOT_RUN, UNANSWERED = "missing", "older", "failed", "not run", "unanswered"
@@ -1036,6 +1038,123 @@ def _envelope(key, scale, digits=0):
     return compute
 
 
+# ── the collision stop ──────────────────────────────────────────────────────
+def _fitted(key):
+    """A term of the stop's model, joint by joint, out of the newest evaluation of the maps. Never „keep“ and never „change“: the stop counts as signed only by the
+    owner's own word."""
+    def compute(said, _old):
+        doc = said.newest("B6", run="fit")
+        a, summary = doc["record_id"], doc["summary"]
+        if summary.get("not_taken_over"):
+            raise NoAnswer(UNANSWERED, f"the numbers of the fit are not taken over: {summary['not_taken_over']}", a)
+        value = [number((summary.get("joints") or {}).get(j, {}).get(key), f"the fit: joint {j}'s {key}", a) for j in "12345"]
+        return Proposal(DECIDE, value, f"the fit says {value}. The stop is yours to sign, with the presses and the half hour", (a,))
+    return compute
+
+
+def _hang(said, old):
+    """How far each servo stands off its goal for what it carries; and what the presses say of the hold that is built on it."""
+    fit = _fitted("hang")(said, old)
+    if len(said.newest("B6", run="fit")["summary"].get("arms", ())) < 2:
+        fit = Proposal(NOT_RUN, None, "one arm alone: the load maps of a second arm come first (sitting 8). Every school's arm gets this number, and one that hangs less climbs after a stop",
+                       fit.records)
+    try:
+        presses = said.cases("B6", b6.CONTACT_CASES, run="contact")
+    except NoAnswer as none:
+        if none.word == MISSING:
+            return fit                           # before the first press
+        raise
+    ways = {case: max((number(numbers.get("sank_cm"), f"{case}: how far the claw went after the trip", a), -number(numbers.get("climbs_cm"), f"{case}: how far it climbs", a)), key=abs)
+            for case, (numbers, _f, a) in presses.items()}
+    ids = tuple(dict.fromkeys((*fit.records, *(a for _n, _f, a in presses.values()))))
+    wrong = {case: cm for case, cm in ways.items() if not -b6.CLIMBS_CM <= cm <= b6.SINKS_CM}
+    if wrong:
+        case, cm = max(wrong.items(), key=lambda one: abs(one[1]))
+        return Proposal(STOP, fit.value, f"after a trip the claw went {'down' if cm > 0 else 'up'} by {abs(cm):g} cm ({case}): it holds neither with these numbers nor by this weight", ids)
+    return fit._replace(why=f"{fit.why}; after a trip the claw moved by {max(map(abs, ways.values())):g} cm at the most", records=ids)
+
+
+def _threshold(said, old):
+    """θ is judged by what it does: how hard the arm presses until it trips, and that nothing else trips it. Whether anything else ever did, says the list of trips
+    alone (``lib/trips.py``), and he reads every one of them: of every arm, with whatever numbers, also when the same thing was done again and was quiet."""
+    fit = _fitted("theta")(said, old)
+    presses = said.cases("B6", b6.CONTACT_CASES, failed=True, run="contact")
+    these = {"stop_numbers": b6.STOP_NUMBERS}
+    lifts = said.cases("B6", b6.LIFT_CASES, failed=True, run="lift", **these)
+    # every half hour with the numbers the board has now, B6's or X11's: one that is run until it passes is no bar
+    soaks = [d for d in b6_fit.of_run(said.docs, said.arm, "soak") if d["parameters"].get("stop_numbers") == b6.STOP_NUMBERS]
+    quiet = [d for d in soaks if not b6_fit.was_touched(d)]
+    soak = (quiet or soaks)[-1] if soaks else said.newest("B6", failed=True, run="soak", **these)           # which says why there is none
+    ids = tuple(dict.fromkeys((*fit.records, *(a for _n, _f, a in (*presses.values(), *lifts.values())), *(d["record_id"] for d in soaks))))
+    alone = [t for t in trips.of(said.docs) if trips.false(t)]
+    told = "" if not alone else f" WITH NOTHING TOUCHING THE ARM IT TRIPPED {len(alone)} TIME{'S' * (len(alone) != 1)}, and nothing done since takes that back: " + \
+        "; ".join(trips.named(t, fit.value) for t in alone) + "."
+    wrong = [f"{case}: {f}" for found in (presses, lifts) for case, (_n, failures, _a) in found.items() for f in failures] + \
+        [f"{d['record_id']}: {f}" for d in soaks for f in d["summary"].get("failures", ())] + \
+        [f"{t['record_id']}: a false trip" for t in alone if t["parameters"]["run"] == "soak" and t["parameters"]["stop_numbers"] == b6.STOP_NUMBERS]
+    if wrong:
+        return Proposal(STOP, fit.value, f"with these numbers the stop is not right, and no further half hour makes it so: {first(wrong)}.{told}", ids)
+    soaked = number(soak["summary"].get("soaked_s"), "the half hour: how long it was", soak["record_id"])
+    if soak["verdict_by_script"] != "pass" or soaked < MOST_OF * 60 * b6.MINUTES:
+        raise NoAnswer(NOT_RUN, f"the half hour says nothing: {soak['summary'].get('cannot_say') or f'{soaked / 60:.0f} minutes only'}", soak["record_id"])
+    force = max(number(n.get("force_n"), f"{case}: the force", a) for case, (n, _f, a) in presses.items() if case.startswith("tip:"))
+    ran = f"{len(quiet)} half hour{'s' if len(quiet) != 1 else ''} and the lifts with {b6.LIFT['grams']} g in the claw ran with the numbers the board has now"
+    return Proposal(DECIDE, fit.value, f"the fit says {fit.value}. It tripped at {force:g} N at the claw's tip at most. {ran}.{told or ' With nothing touching the arm it never tripped.'} "
+                                       f"More than {b6.LIFT['grams']} g may read as a collision. The stop is yours to sign, and with it that weight", ids)
+
+
+def _maps(said):
+    return said.cases("B6", b6.CASES, run="maps")
+
+
+def speed_gate(said, old):
+    steps, a = max((number(n.get("speed_read_at_rest_steps"), f"the maps, {case}: the speed read at rest", a), a) for case, (n, _f, a) in _maps(said).items())
+    now = steps * b6.spec.RAD_PER_TICK
+    if steps <= b6.model.GATE_STEPS:
+        return Proposal(KEEP, old, f"an arm at rest reads {now:.3f} rad/s at most, 999 times in 1000: the stop judges it", (a,))
+    return Proposal(DECIDE, math.ceil(100 * now) / 100, f"an arm at rest reads up to {now:.3f} rad/s: the stop would look away from an arm that stands. A wider gate is a rule of "
+                                                        "safety, the owner's, and needs the fit again", (a,))
+
+
+def stale_cycles(said, old):
+    n, a = max((number(n.get("missed_in_a_row"), f"the maps, {case}: the replies lost in a row", a), a) for case, (n, _f, a) in _maps(said).items())
+    if n <= old:
+        return Proposal(KEEP, old, f"no servo missed more than {n} replies in a row in {b6.minutes_of(b6.CASES)} minutes of motion", (a,))
+    return Proposal(STOP, old, f"a servo missed {n} replies in a row: the stop pauses and begins to count again", (a,))
+
+
+def stop_tail(said, old):
+    """From full speed the slowest joint brakes with what X1 found it to plan with (a servo that plans nothing: with the board's own braking), and its loop trails."""
+    verdict, ids = _planner(said)
+    lags = {j: number(one.get("tau_ms"), f"joint {j}: what its loop trails by", *ids) / 1000 for j, one in verdict["joints"].items()}
+    brakes = dict.fromkeys(lags, b6.spec.A_STOP_TICKS_S2) if verdict["planner"] == "none" else _slowest(verdict, ids)[2]
+    took = {j: b6.spec.GOAL_SPEED_CAP_STEPS / brakes[j] + lags[j] for j in lags}
+    joint = max(took, key=took.get)
+    if 2 * took[joint] <= old:
+        return Proposal(KEEP, old, f"the slowest, joint {joint}, stands {took[joint]:.2f} s after full speed: half of it", ids)
+    return Proposal(CHANGE, math.ceil(40 * took[joint]) / 20, f"joint {joint} needs {took[joint]:.2f} s from full speed to rest: twice that", ids)
+
+
+# X11's legs, one false trip in any class keeps PROGRAM out (appendix proofs X11; owner M5).
+LEGS = {"program_contact": 50, "program_transit": 20, "jog": 20, "replay": 30, "home_glide": 20, "activation_glide": 20, "sync_glide": 20}
+
+
+def stop_scope(said, old):
+    """The app drives X11's 180 legs: a record of the run „legs“ with ``legs`` {class: how many} and ``false_trips`` {class: how many}."""
+    doc = said.newest("X11", failed=True, run="legs")
+    a, legs, trips = doc["record_id"], doc["summary"].get("legs") or {}, doc["summary"].get("false_trips") or {}
+    for name, least in LEGS.items():
+        if number(legs.get(name), f"X11: how many legs of „{name}“", a) < least:
+            raise NoAnswer(NOT_RUN, f"X11: {legs[name]} of {least} legs of „{name}“", a)
+        number(trips.get(name), f"X11: the false trips of „{name}“", a)
+    wrong = {name: trips[name] for name in LEGS if trips[name]}
+    if wrong:
+        return Proposal(KEEP, old, f"false trips in {', '.join(wrong)}: programs stay out of the stop's scope", (a,))
+    if doc["verdict_by_script"] == "fail":
+        raise NoAnswer(FAILED, f"X11 failed: {first(doc['summary'].get('failures', ()))}", a)
+    return Proposal(DECIDE, ["teleop", "program"], f"no false trip on {sum(legs[name] for name in LEGS)} legs in seven classes: that programs are guarded too is yours to sign", (a,))
+
+
 _CAPS = {"speed_ticks_s": [2840] * 6, "speed_q8": [7270] * 6, "acceleration_q8": [768] * 6, "jerk_q8": [32767] * 6}
 
 RULES = {
@@ -1137,6 +1256,22 @@ RULES = {
                          "no release", stop_distance),
     "DARK_LUMA": Rule(("S-CAM-9",), "summary.tag_lost_at, slow_at (native/bench/CAMERAS.md, B19)", "kept when it lies up to 10 above the brightness at which a tag was lost or the "
                       "pictures came slowly, else that brightness", "light on the mat", dark_luma),
+    **{f"COLLISION_{name}": Rule(("B6",), f"summary.joints.1-5.{key} of the fit", "the fit's number, once the masses are the scale's; the owner signs the stop",
+                                 "the stop is armed only where CONFIG asks", _fitted(key))
+       for name, key in (("A", "a"), ("B", "b"), ("C", "c"), ("D", "d"), ("OMEGA0_RAD_S", "omega0_rad_s"))},
+    "HANG_TICKS_PER_LOAD": Rule(("B6",), "summary.joints.1-5.hang of the fit; summary.cases.*.sank_cm of the presses", "the fit's number, when the claw stays where it is after a trip; the "
+                                "owner signs the stop", "the hold after a trip takes the bare reading, and the arm sinks", _hang),
+    "COLLISION_THETA": Rule(("B6",), "summary.joints.1-5.theta of the fit; summary.cases.tip:*.force_n of the presses; summary.false_trips of the half hour",
+                            "the fit's number, when 15 N at the claw's tip trip it and nothing else does; the owner signs the stop",
+                            "the stop is armed only where CONFIG asks", _threshold),
+    "COLLISION_VELOCITY_GATE_RAD_S": Rule(("B6",), "summary.cases.*.speed_read_at_rest_steps of the maps", "kept when an arm at rest reads less, 999 times in 1000; a wider one "
+                                          "is the owner's", "the stop is armed only where CONFIG asks", speed_gate),
+    "COLLISION_STALE_CYCLES": Rule(("B6",), "summary.cases.*.missed_in_a_row of the maps", "kept when no servo misses more replies in a row", "every servo cable first, then the maps "
+                                   "again", stale_cycles),
+    "COLLISION_TAIL_MAX_S": Rule(("X1", "B9"), "what each joint plans with at image 50, and its loop's lag (tau_ms)", "at least twice the slowest joint's way from full speed to rest",
+                                 "the longer time", stop_tail),
+    "COLLISION_SCOPE_COMPILED": Rule(("X11",), "summary.legs, summary.false_trips of the 180 legs the app drives", "teleop alone until every class of legs is without a false trip and "
+                                     "the owner has signed", "programs are not guarded", stop_scope),
     "DTR_BAR_US": Rule(("HIL",), "summary.cases.dtr-alone.latched_after_us", "kept with a quarter of room, else half as much again", "call the build session",
                        dtr_bar),
 }

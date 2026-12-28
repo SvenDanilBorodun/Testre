@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-15",
+ "reason": "merge of main (c89a14b5: #167, C4-05c) into B16: both memory changes kept",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+  ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h', 'native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+  ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

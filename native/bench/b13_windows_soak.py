@@ -120,7 +120,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     verdict = "fail" if failures else "pass" if ended is None else "no_bar"
     folder = record.write_record(
         GATE, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None,
-        parameters={"hours": args.hours, "part_s": args.part_s, "port": args.port}, summary=summary,
+        parameters={"hours": args.hours, "part_s": args.part_s, "port": args.port, **link.image}, summary=summary,
         proposed_bar={"ports_that_went_away": 0, "gaps_over_250_ms_an_hour": BAR_LONG_AN_HOUR}, verdict=verdict,
         raw_tables={"gaps": (["t_s", "gap_ms"], stalls), "links": (["t_s", "follower", "leader", "code"], [list(v)[:4] for v in vanished])},
         notes=args.notes, records_dir=args.records_dir)
@@ -148,7 +148,7 @@ def main(argv=None):
     record.preflight(GATE, __file__, started_at=started_at, rig=record.rig(args, board="hat_a"), parameters={}, notes=args.notes,
                      records_dir=args.records_dir)
     try:
-        verdict = pair.session(args, lambda link: run(link, args, started_at))
+        verdict = pair.session(args, lambda link: run(link, args, started_at), gate=GATE)
     except (pair.BenchStop, OSError) as exc:
         print(f"STOPPED: {exc}")
         return 2

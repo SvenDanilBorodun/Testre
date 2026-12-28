@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "the collision stop (B16) on B09's kernel: float on the bus task, its float families on the ESP32, no prod image before the fit",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

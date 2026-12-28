@@ -35,6 +35,8 @@ sys.path.insert(0, BENCH)
 
 import b4_link_loss as b4  # noqa: E402
 import b5_stall_smoothness as b5  # noqa: E402
+import b6_collision as b6  # noqa: E402
+import b6_fit  # noqa: E402
 import b10_seam as b10  # noqa: E402
 import b12_teleop_lag_v1 as b12  # noqa: E402
 import b13_windows_soak as b13  # noqa: E402
@@ -54,7 +56,7 @@ import x8_noise_heat as x8  # noqa: E402
 import x9_cycle_time as x9  # noqa: E402
 import x10_dead_zone as x10  # noqa: E402
 import x12_leader_noise as x12  # noqa: E402
-from lib import announce, before, hat_arm, hat_bars, keyboard, record, records, trial  # noqa: E402
+from lib import announce, before, hat_arm, hat_bars, keyboard, payload, record, records, trial, trips  # noqa: E402
 from lib.before import ARM, ESP32, USB  # noqa: E402
 
 RIG = os.path.join(BENCH, "rig.json")
@@ -87,6 +89,7 @@ class Step(NamedTuple):
     holds_back: tuple = ()           # the steps that must be done before this one, of any sitting
     needed: Callable = lambda docs, rig: None     # None, or why this arm does not need it
     reflashes: bool = False          # its program puts other images on the board: what is on it is read back before the next step
+    waits: Callable = lambda docs, rig: None      # None, or what it waits for beside other steps: something the build session does
     failed: str = ""                 # where ``otherwise`` is an alarm for while it runs: what to do once its program has ended and something failed
 
 
@@ -287,6 +290,95 @@ BESIDE_THE_LIMP_ARM = [
 ]
 
 
+# ── the collision stop ──────────────────────────────────────────────────────
+def right_weights(docs, rig):
+    """The evaluation is of no use before the masses in the stop's model are this arm's."""
+    return b6_fit.not_taken_over(docs, rig["arm_serial"])
+
+
+def on_the_board(docs, rig):
+    """The newest evaluation that passed, when the images have its numbers: the model's record names what it took in. None: they have older ones, or none."""
+    fits = [d for d in b6_fit.of_run(docs, rig["arm_serial"], "fit") if d["verdict_by_script"] == "pass"]
+    return fits[-1] if fits and set((b6.spec.COLLISION_FIT_RECORD or "").split(",")) == set(fits[-1]["parameters"]["records"]) else None
+
+
+def knows_the_arm(docs, rig):
+    return None if on_the_board(docs, rig) else "for the build session: it puts the numbers of the newest evaluation into the board's images"
+
+
+def what_ships(docs, rig):
+    """X11 proves the numbers of an evaluation with the presses in it."""
+    fit = on_the_board(docs, rig)
+    return None if fit and fit["parameters"]["contact_records"] else "for the build session: it sets what ships, with the numbers of „evaluate-again“"
+
+
+def weight_words():
+    """What the owner signs with the stop: the heaviest object, and what it costs in force."""
+    spec, now = b6.spec, b6.spec.COLLISION_PAYLOAD_G
+    rows = [payload.line(g, [b6_fit.FLOOR + w for w in payload.load(g, spec.COLLISION_A)], spec.COLLISION_A) for g in b6_fit.WEIGHTS_G]
+    return (f"**You sign a weight with it: the heaviest object the arm lifts, {now} g now.** The stop does not know what the claw carries. A weight reads as a push, so its threshold has "
+            "to be wide enough for it, and then a hand has to press harder, too. By the design numbers („evaluate“ prints the same lines with this arm's own):\n\n"
+            + "\n".join(f"- {row}" for row in rows)
+            + "\n\nWhere the servos do not hold a weight for good, joint 2 protects itself after a while and gives way: the arm sinks there, and the stop ends the teleoperation. "
+              "With more than the weight you sign the arm may stop although nothing touched it. To choose another weight, tell the build session: it is one number, then „evaluate“ again.")
+
+
+def evaluated(*runs):
+    """The newest evaluation that did not fail took in every B6 record of ``runs``, of each there is one, and every half hour with a false trip (X11's: the evaluation
+    that takes half hours at all): new numbers have to clear its cycles. And it looked at the maps of every other arm."""
+    def left(docs, rig):
+        fits = [d for d in b6_fit.of_run(docs, rig["arm_serial"], "fit") if d["verdict_by_script"] == "pass"]
+        seen = set() if not fits else set(fits[-1]["parameters"]["records"]) | set(fits[-1]["parameters"]["contact_records"])
+        mine = {run: [d for d in b6_fit.of_run(docs, rig["arm_serial"], run) if not b6_fit.was_touched(d)] for run in (*runs, "soak")}
+        found = [[d["record_id"] for d in mine[run] if d["gate"] == "B6"] for run in runs]
+        tripped = [d["record_id"] for d in mine["soak"] if d["summary"].get("false_trips") and d["gate"] == ("X11" if "soak" in runs else "B6")]
+        theirs = {d["record_id"] for serial in b6_fit.other_arms(docs, rig["arm_serial"]) for d in b6_fit.of_run(docs, serial, "maps")}
+        compared = bool(fits) and theirs.issubset(fits[-1]["parameters"]["other_maps"])
+        return [] if compared and all(found) and seen.issuperset(sum(found, tripped)) else ["the evaluation"]
+    return left
+
+
+def maps(speed):
+    """The load maps at one speed. Another build of the firmware does not make them older: they are true of the arm."""
+    mine = [case for case in b6.CASES if case.startswith(f"{speed}:")]
+    return Step(f"load-maps-{speed}", f"{sum(map(len, b6.BLOCKS))} poses at {speed} rad/s, a second in each", b6.minutes_of(mine) + 2, FREE_ESP32, "bench-50",
+                on_board("b6_collision.py", "maps", option="--cases"), cases("B6", mine, run="maps"), "every block ok", "„its servo protects itself“: a hand under the "
+                "forearm, the 12 V off; call the build session", holds_back=("checklist", "shoulder"), needed=bears(in_motion(b6)), failed=LAY_IT_DOWN)
+
+
+def evaluation(name, what, holds_back, *runs):
+    return Step(name, what, 5, {}, None, lambda rig, left: ["b6_fit.py"], evaluated(*runs), "a line for each joint, and at the end a block for arm_spec.py", "send the record to the build "
+                "session", holds_back=holds_back, waits=right_weights)
+
+
+def stop_step(gate, name, what, minutes, run, *own, see, **more):
+    """A test of the stop itself. B6's are what the numbers that ship are reckoned from, on whatever numbers they ran; X11's prove these and no others."""
+    waits = what_ships if gate == "X11" else knows_the_arm
+    image = "prod" if gate == "X11" else "bench-50"           # the bench image records every servo's current, too
+    if run in b6.STREAMED:
+        before = {"contact": FREE_ESP32, "touch": {**FREE_ESP32, "near": "gauge"}, "lift": {**FREE_ESP32, "bag": b6.LIFT["grams"]}}[run]
+        def left(docs, rig):
+            these = {"stop_numbers": b6.STOP_NUMBERS, "grams": b6.LIFT["grams"]} if run == "lift" else {}
+            return cases(gate, b6.EVERY[run], "prod" if gate == "X11" else None, run=run, **these)(docs, rig)
+        return Step(name, what, minutes, before, image,
+                    on_board("b6_collision.py", run, "--gate", gate, *own, option="--cases", every=b6.EVERY[run]), left, see, WRITE_DOWN, waits=waits, **more)
+
+    def tripped(docs, rig):
+        """Every half hour with these numbers counts: tried until it passes, no false trip would be a bar."""
+        found = [d["record_id"] for d in records.of(docs, trips.GATE, rig["arm_serial"], run=run, stop_numbers=b6.STOP_NUMBERS, **{"in": gate}) if trips.false(d)]
+        return f"for the build session: a false trip with these numbers ({', '.join(found)}), and no further half hour makes them right" if found else None
+
+    def left(docs, rig):
+        """B6's quiet half hour from which these numbers were reckoned has done its work: X11's proves them."""
+        wrong, named = tripped(docs, rig), (b6.spec.COLLISION_FIT_RECORD or "").split(",")
+        if wrong:
+            return [wrong]
+        if gate == "B6" and any(d["verdict_by_script"] == "pass" and d["record_id"] in named for d in records.of(docs, gate, rig["arm_serial"], run="soak")):
+            return []
+        return once(gate, complete=True, image="prod" if gate == "X11" else None, run="soak", stop_numbers=b6.STOP_NUMBERS)(docs, rig)
+    return with_leader(name, b6, minutes, what, see, "soak", "--gate", gate, *own)._replace(left=left, waits=lambda docs, rig: waits(docs, rig) or tripped(docs, rig), image=image, **more)
+
+
 SITTINGS = {
     1: Sitting("The limp arm", "Nothing moves by itself today. You learn whether this arm is built as drawn and whether the board hears its servos.", (
         "the arm, lying down, its jig, and a cushion", "a kitchen or parcel scale (1 g), a caliper, a protractor",
@@ -467,6 +559,33 @@ SITTINGS = {
             "is, it shows what went wrong. STOP, call the build session", holds_back=("checklist-limp", "updates"))
         ._replace(before={"usb": "board", "power": "off", "sw1": ESP32}),          # with the arm or without
     ]),
+    7: Sitting("The collision stop", "The board learns how much each servo of this arm carries, so that it notices when the arm stands on something. In two halves, with the build session in "
+               "between: first the load maps, for which the arm needs nobody but you; then, with new images, the stop itself. **What it does not do: while the arm is led, by the "
+               "leader or by a program, it looks away, and only the servos' own torque limit holds the force down, about 12 N at the claw at HOME by the vendor's numbers, more nearer "
+               "the base.** The step „touch“ measures that.\n\n" + weight_words() + "\n\n**What is done once and for all, and what may come again.** The load maps are true of "
+               "this arm, whatever stop is reckoned from them: 54 minutes, once. They hold every servo's current as well now, so that a later stop which also judges a moving arm can "
+               "be reckoned from the same maps. Press, touch, lift and the half hour are 71 minutes and test one way of stopping; so do the lift, the presses and the half hour with what ships, "
+               "56 minutes more. If the build session ever changes how the stop decides, these come again and the maps do not. So plan two evenings, the maps on the first.\n\n**One arm is enough for this sitting, not for the schools.** Before the first school gets the "
+               "stop a second arm goes through the load maps: sitting 8, best between the maps and „evaluate“ of this one.", (
+        f"the arm clamped to the table, a flat cushion where it falls (at most {announce.CUSHION_CM} cm), the camera tower taken off, {announce.FREE_CM} cm free all round",
+        "second half: a spring gauge that keeps its peak (0 to 50 N); for the step „touch“ PF-1's gauge in its vise, upright, on the padded block", "second half: the leader, as in sitting 5",
+        f"second half: a bag of {b6.LIFT['grams']} g, by the kitchen scale, and tape"), [
+        *[maps(speed) for speed in b6.SPEEDS_RAD_S],          # the slowest first: the arm has never been in these poses
+        evaluation("evaluate", "nothing moves: this computer works the maps out", tuple(f"load-maps-{speed}" for speed in b6.SPEEDS_RAD_S), "maps"),
+        stop_step("B6", "press", "nine times you press a spring gauge against the arm until it gives way", 15, "contact", see="under 15 N at the claw's tip",
+                  holds_back=("evaluate", "checklist")),      # new images: first every stop stops, on them too
+        stop_step("B6", "touch", "the claw itself comes down onto the gauge, at 0.1, then 0.3, then 1 rad/s: each only when the slower one stayed under 15 N", 15, "touch",
+                  see="under 15 N each time; nobody's hand is near the gauge while the arm moves", holds_back=("press",)),
+        stop_step("B6", "lift", f"the arm lifts a bag of {b6.LIFT['grams']} g to {len(b6.LIFT_CASES)} poses: the stop must not take it for a push", 5, "lift",
+                  see="it does not trip", holds_back=("press",), needed=bears(functools.lru_cache(lambda: ([shoulder_load.asked(b6.lift_moves(c)[1]) for c in b6.LIFT_CASES],
+                                                                                                            float(b6.LIFT["grams"]))))),
+        stop_step("B6", "half-hour", "half an hour of teleoperation, and nothing may touch the arm", 36, "soak", see="no FALSE TRIP", holds_back=("press", "lift", "lag", "checklist")),
+        evaluation("evaluate-again", "nothing moves: the maps once more, now with the presses and the half hour", ("half-hour",), "maps", "contact", "soak"),
+        stop_step("X11", "press-shipping", "the same nine presses, once the build session has set what ships", 15, "contact", see="under 15 N at the claw's tip",
+                  holds_back=("evaluate-again", "checklist")),
+        stop_step("X11", "half-hour-shipping", "the same half hour, now with the arm judged after programs, too, once it stands", 36, "soak", "--program-scope", see="no FALSE TRIP",
+                  holds_back=("press-shipping", "checklist")),
+    ]),
 }
 
 
@@ -566,6 +685,25 @@ def every_step():
     return {step.name: step for sitting in SITTINGS.values() for step in sitting.steps}
 
 
+SECOND_ARM = ("weigh", "order", "windows", "bus", "checklist-limp", "pull-in", "shoulder", "checklist", *(f"load-maps-{speed}" for speed in b6.SPEEDS_RAD_S), "evaluate")
+
+
+def second(name):
+    """The step once more, for an arm that needs only what its load maps rest on. What counts as done goes by the arm's serial number, as everywhere."""
+    step = every_step()[name]
+    return step._replace(name=f"{name}-2", holds_back=tuple(f"{before_it}-2" for before_it in step.holds_back if before_it in SECOND_ARM))
+
+
+SITTINGS[8] = Sitting("A second arm", "**Before the first school gets the collision stop.** Every school's arm gets the same numbers, and they come from one arm. After a stop the board aims a "
+                      "little above where the arm stands, because its servos give way under its weight. An arm that gives way less than the measured one climbs then, and pushes against "
+                      "what is above it. So a second arm is weighed, checked and put through the same load maps, and nothing else of the other sittings. „evaluate“ says how far apart the "
+                      "two are, and what ships takes the smaller number of the two: an arm that sinks a little is the harmless side.\n\n"
+                      "First `python native/bench/sitting.py rig` with the second arm's serial number. The board may be the same one: its cable goes to this arm. Best before „evaluate“ of "
+                      "sitting 7 on the first arm. If that was done already, sitting 7 asks for it again afterwards, and the lift, the presses and the half hour with what ships come again with the new numbers.", (
+                          "the second arm, built and provisioned like the first, on the scale and then clamped to the table; the rest as in sittings 1, 2 and 3",),
+                      [*map(second, SECOND_ARM[:-1]), second("evaluate")._replace(see="how far the claw of each arm would go with the other's numbers", otherwise="„is not compared“: it says why")])
+
+
 def state_of(step, docs, rig):
     """("done" | "not needed" | "waits" | "next", why)."""
     why = step.needed(docs, rig)
@@ -577,7 +715,8 @@ def state_of(step, docs, rig):
     before = [s for s in (known[name] for name in step.holds_back) if not s.needed(docs, rig) and s.left(docs, rig)]
     if before:
         return "waits", f"for {', '.join(s.name for s in before)}"
-    return "next", ""
+    why = step.waits(docs, rig)
+    return ("waits", why) if why else ("next", "")
 
 
 def with_reserve(steps):
@@ -635,6 +774,11 @@ def ways_out(number):
         if by in moving:
             names = [s.name for s, a in said if a.claw is not None and a.by == by]
             out.append(f"**{where}** ({', '.join(names)}): {announce.CTRL_C[by]}")
+    stops = {}
+    for s, a in said:
+        if a.claw is not None and a.by == announce.BOARD:
+            stops.setdefault(a.stop or announce.COLLISION, []).append(s.name)
+    out += [text + (f" ({', '.join(names)})" if len(stops) > 1 else "") for text, names in stops.items()]
     alone = {s.command(BY_HAND, s.left([], BY_HAND))[0][:-3] for s, a in said if a.claw is not None and a.by == announce.BOARD}
     again = any(hasattr(importlib.import_module(program), name) for program in alone for name in ("CASES", "ITEMS"))
     return out + ([WORDS] if moving else []) + ([AGAIN] if again else []) + ([WAITS] if announce.BOARD in moving else [])
@@ -646,6 +790,10 @@ HANGS = (f"**How low the arm may hang** below its goals: until `loops` has measu
 YOURS = ("**One decision is yours, and it comes here.** After `stops-254` and `stops-254t` the screen says how many centimetres the claw ran on after a stop at full speed, "
          f"beside the numbers that were computed. The program calls that neither good nor bad: you say what is all right (`{x5.DECISION}`). Tell the build session the "
          "number, like „… cm are all right“. Until then the new app cannot be released.")
+
+
+LEGS = ("**What is not here yet**: X11's 180 legs. The app itself drives them (programs, the jog, replays, the glides), and until every one of them was without a false trip the stop "
+        "guards teleoperation alone.")
 
 
 def hands_of(steps):
@@ -687,10 +835,12 @@ def page(number):
                 "before they start.", ""]
         same = {}
         for name, a in moving:
-            same.setdefault((a.what, str(a.claw)), []).append(name)
-        out += [f"- **{', '.join(names)}**: {what} {claw[0].upper()}{claw[1:]}." for (what, claw), names in same.items()]
+            same.setdefault((a.what, str(a.claw), "" if a.under == announce.UNDER else f" {a.under}"), []).append(name)
+        out += [f"- **{', '.join(names)}**: {what} {claw[0].upper()}{claw[1:]}.{under}" for (what, claw, under), names in same.items()]
     if number == 3:
         out += ["", HANGS, "", YOURS]
+    if number == 7:
+        out += ["", LEGS]
     out += ["", "**At the end**: lay the arm down, 12 V off, every plug out. Then `python native/bench/proposed_values.py --arm-serial "
             "V1-0001`, and send its list and the folder `native/bench/records` to the build session. Was a servo, a cable, the supply or a printed part changed "
             "since the last sitting: `python native/bench/sitting.py changed` first.", "",
@@ -774,6 +924,11 @@ class Runner:
     def docs(self):
         return records.load(self.rig.get("records_dir"))
 
+    def adopt(self):
+        """What a program that ended without a word had saved: its record up to then, and a trip of the collision stop he was being asked about."""
+        for folder in record.adopt_open(self.rig.get("records_dir")):
+            self.say(f"An earlier run ended without a word; its record up to then: {folder}")
+
     def next(self, docs):
         for step in self.steps:
             if step.name not in self.skipped and state_of(step, docs, self.rig)[0] == "next":
@@ -832,7 +987,7 @@ class Runner:
         return next(words(end) for _name, holds, words in ENDS if holds(end))
 
     def end(self, step, docs, before):
-        return End(step, [d for d in docs if d["record_id"] not in before])
+        return End(step, [d for d in docs if d["record_id"] not in before and d["gate"] != trips.GATE])
 
     def recorded(self, step, docs, before, code):
         """What else there is to say of a step that is complete: a record can be whole, and not everything in it right; and a program can fail after its record. None: nothing."""
@@ -856,8 +1011,7 @@ class Runner:
 
     def run(self):
         """Step after step until everything is done, or the operator stops. 0 when nothing is left."""
-        for folder in record.adopt_open(self.rig.get("records_dir")):
-            self.say(f"An earlier run ended without a word; its record up to then: {folder}")
+        self.adopt()
         self.say("BEFORE ANYTHING ELSE:\n" + "\n".join(f"  - {line.replace('**', '')}" for line in ways_out(self.number)))
         self.put_back_first()
         docs = self.docs()                # read again only when a program ran: every raw file of every record is checked in it
@@ -887,6 +1041,7 @@ class Runner:
                 continue
             known = {d["record_id"] for d in docs}
             code = self.start(argv)
+            self.adopt()
             # one that failed may have said „switch the 12 V off", or left the arm standing; and one that broke off may have had a cable out, or SW1 over
             for thing in () if code == 0 else ("power",) if code == 1 else ("power", "usb", "servo", "sw1"):
                 self.have.pop(thing, None)

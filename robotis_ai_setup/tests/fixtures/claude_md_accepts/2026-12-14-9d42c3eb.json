@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-14",
+ "reason": "B16: native-tests budget is re-measured on the branch's first CI run (verifier re-check MINOR 6)",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

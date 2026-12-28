@@ -742,13 +742,15 @@ class StopKey(KernelCase):
 
 
 class LatchEndsMode(KernelCase):
-    LATCHES = ("servo_torque_lost", "bus_fault", "stop_key")
+    LATCHES = ("servo_torque_lost", "bus_fault", "stop_key", "collision")
 
     def _trigger(self, r, latch, q):
         if latch == "servo_torque_lost":
             r.bus.brown_out(ids=[2])
         elif latch == "bus_fault":
             r.bus.set_silent(4, True)
+        elif latch == "collision":
+            r.bus.set_external_load(2, 400.0)     # pressed on joint 2 (θ 300): the stop trips after its settle window
         else:
             r.sb.io0_low = True
         for _ in range(150):
@@ -762,7 +764,10 @@ class LatchEndsMode(KernelCase):
         for latch in self.LATCHES:
             for mode in (1, 2):
                 with self.subTest(latch=latch, mode=mode):
-                    r = self.energised(fs.v1_arm(present=HOME))
+                    # TELEOP is in the collision scope once the stop's model is fitted, SETPOINT only when added
+                    r = self.energised(fs.v1_arm(present=HOME), defines=("BP_TEST_FITTED=1",) if latch == "collision" else ())
+                    if latch == "collision" and mode == 2:
+                        self.assertEqual(r.do("CONFIG", key=1, reserved=0, value=1), "ok")
                     self.assertEqual(r.do("MODE", mode=mode, reserved=0), "ok")
                     q = list(HOME)
                     q[0] += 25

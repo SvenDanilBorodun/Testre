@@ -37,7 +37,7 @@ EVERY_LATCH = 0x7FF
 THERE = [HOME[0] + 200, *HOME[1:]]
 # Every latch the board sets today, by the event that tells of it, and the start.
 LATCH_EVENTS = {"stop_key", "link_lost", "teleop_lost", "setpoint_lost", "bus_fault_latched", "servo_torque_lost",
-                "idle_torque_off", "restart_hold"}
+                "idle_torque_off", "restart_hold", "collision"}
 
 ORDERS = {
     "the torque-on": ("ENERGISE", {}),
@@ -220,7 +220,8 @@ class TheNumber(KernelCase):
         self.assertEqual(NAMES_STOPS, {"ENERGISE", "TRAJ", "MODE", "CLEAR_LATCH"})
 
     def test_a_latch_is_set_in_one_place(self):
-        """… which counts. One that is set beside it is a stop an older order undoes. (B15's and B16's go through it too.)"""
+        """… which counts. One that is set beside it is a stop an older order undoes. (The collision stop's goes through it too:
+        ``test_native_collision.py::ACollisionIsAStop``.)"""
         found = {}
         for name in sorted(os.listdir(hostbuild.CORE)):
             if name.endswith((".c", ".h")):

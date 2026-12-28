@@ -21,6 +21,7 @@ paths:
   - "native/bench/hil_checklist.py"
   - "native/bench/vr11_joint4.py"
   - "native/bench/x*.py"
+  - "native/bench/b6_*.py"
   - "native/bench/b12_teleop_lag_v1.py"
   - "native/bench/b13_windows_soak.py"
   - "native/bench/sitting.py"
@@ -82,7 +83,7 @@ _The HAT (A)'s firmware (spec B, B03, B08, B09): two tasks and what crosses betw
 
 ## What stops the arm, and what an order must know (B11)
 
-- **A latch is set in one place, `kernel.c::latch`, which counts it in `stops`** (a start's `boot_id`, plus one for each latch, also one that is set already). ENERGISE, TRAJ, MODE TELEOP/SETPOINT and CLEAR_LATCH name the number their asker had READ; another one → nothing is done, `stopped_since`. So no order from before a stop or a restart needs a rule or a window of its own, and a guard that comes later (B15, B16) only has to go through `latch`. Compared for equality: two starts' numbers have no order. STOP, TORQUE_OFF and MODE HOLD are never refused for it.
+- **A latch is set in one place, `kernel.c::latch`, which counts it in `stops`** (a start's `boot_id`, plus one for each latch, also one that is set already). ENERGISE, TRAJ, MODE TELEOP/SETPOINT and CLEAR_LATCH name the number their asker had READ; another one → nothing is done, `stopped_since`. So no order from before a stop or a restart needs a rule or a window of its own, and a guard that comes later (B15) only has to go through `latch`, as the collision stop does. Compared for equality: two starts' numbers have no order. STOP, TORQUE_OFF and MODE HOLD are never refused for it.
 - **The arm link waits for an answer as long as the board waits for us, 1 s** (`bp_schema.ack`): the same `cmd_id` at 0, 0.1, 0.3 and 0.7 s, for a stop as for a movement. `BoardClient._tick` judges every deadline as of the moment the last read BEGAN, and each new one begins now: the program may stand still anywhere, and then the answers lie in the port (`test_native_armlink_patience.py`).
 - **The number is the engine's.** The arm link hands it on as it came (`link.py`, both MODEs of a teleoperation's start, every frame of a rail message) and never fills in its own newer one: it knows of a STOP before the engine does and would vouch for an order it never judged. Only a client that judges and asks in one thread (a bench program) may leave it out.
 - **In a motion no goal goes further than `SILENT_GOAL_TICKS` from the last one a silent servo has heard** (`k->heard`, set by `read_arm`); the goal beyond is not written and `bus_fault` trips early. From the goal, never from the reading: a sound joint trails its goal by up to 326 ticks. The number waits for X8.

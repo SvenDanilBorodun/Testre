@@ -38,6 +38,12 @@ def busy(t):
     return [q + ease * s for q, s in zip(REST, swing)]
 
 
+def visiting(t):
+    """A hand that moves the arm for a second and a half and lets it rest for one."""
+    whole, part = divmod(t, 2.5)
+    return busy(3.0 + 1.5 * whole + min(part, 1.5))
+
+
 class SimPair:
     """A ``TeleopRig`` whose leader follows ``hand`` and whose engine is the program's ``Pair``."""
 
@@ -61,6 +67,16 @@ class SimPair:
     def begin(self):
         self.began = self.rig.now_s()
 
+    def push(self, at_s, permille=400.0, for_s=0.6):
+        """Something pushes the arm at joint 2, so many seconds after the hand began to move, each time it begins."""
+        step, bus = self.rig.step, self.rig.bus
+
+        def pushed():
+            since = 0.0 if self.began is None else self.rig.now_s() - self.began
+            bus.set_external_load(2, permille if at_s < since < at_s + for_s else 0.0)
+            step()
+        self.rig.step = self.rig.engine._pump = pushed
+
     def unplug(self, seconds=math.inf):
         """The board's cable is out (``out_us``: the board's clock then), and in again after ``seconds``; the arm link looks for it by itself."""
         self.rig.port.failed, self.out_us, self.in_again_at = True, self.rig.sb.now_us, self.now() + seconds
@@ -83,6 +99,15 @@ class SimPair:
 
     def sleep(self, seconds):
         self.rig.run_for(seconds)
+
+    def wait(self, seconds, until=None):
+        """``Pair.wait`` on this time line."""
+        end = self.now() + seconds
+        while self.now() < end:
+            if until is not None and until():
+                return True
+            self.rig.run_for(max(self.rig.quantum_s, min(0.05, end - self.now())))
+        return until is not None and until()
 
 
 class PairCase(BenchCase):
@@ -113,17 +138,7 @@ class PairCase(BenchCase):
             if text.startswith(pair.GO):
                 sim.begin()
 
-        client = sim.make
-
-        def wait(seconds, until=None):
-            end = sim.now() + seconds
-            while sim.now() < end:
-                if until is not None and until():
-                    return True
-                sim.rig.run_for(max(sim.rig.quantum_s, min(0.05, end - sim.now())))
-            return until is not None and until()
-
-        with pair.Pair(client, wait=wait, clock=sim, say=say) as link:
+        with pair.Pair(sim.make, wait=sim.wait, clock=sim, say=say) as link:
             try:
                 link.connect()
                 verdict = program.run(link, args, "2026-12-23T00:00:00Z", ask=ask)
@@ -135,4 +150,4 @@ class PairCase(BenchCase):
         return verdict, mine[-1] if mine else None, said
 
 
-__all__ = ["PairCase", "SimPair", "resting", "busy", "REST", "pair"]
+__all__ = ["PairCase", "SimPair", "resting", "busy", "visiting", "REST", "pair"]

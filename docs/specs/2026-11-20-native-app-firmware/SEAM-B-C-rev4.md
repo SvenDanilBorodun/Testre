@@ -106,6 +106,11 @@ Latch **`COLLISION`** (clear key `'collision'`), event **`collision`** (code 110
 `teleop_lost`) and `on_teleop_state(LOST, 'collision')`. **General rule (CHANGED, see the top):** every latch set in
 TELEOP or SETPOINT — `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `stop_key` — ends that
 mode the same way (HOLD in that cycle, later setpoints refused `latched`, in teleop LOST with that code).
+**A second latch after the mode's end (B16, 2026-12-14).** The board keeps judging HOLD after TELEOP, SETPOINT or
+PROGRAM ends — whatever ended it, a latch included — until the arm has rested 0.3 s (at most 1.25 s): a contact that
+persists trips there, so the event `collision` and the latch `COLLISION` can follow `on_teleop_state(LOST,
+'stop_key')` (or `teleop_lost`, `bus_fault`). C5-03 must accept that event while teleop is already LOST and clear both
+keys (`bus_fault` clears itself).
 
 ## 6. The BOOT key stops and holds (R4)
 - The HAT's BOOT key (IO0) is read every bus cycle; **pressed = low for 3 consecutive cycles (≈ 30 ms), released =

@@ -181,6 +181,8 @@ class Endings(Reads):
             said = self.runner.what_now(sitting.every_step()["stalls"], [doc], set())
             self.assertEqual(next(n for n, holds, _words in sitting.ENDS if holds(self.runner.end(sitting.every_step()["stalls"], [doc], set()))), name)
             self.held(world, name, said)
+            trip = dict(doc, record_id="TRIP-1", gate="TRIP", summary={"touched": None}, verdict_by_script="no_bar")
+            self.assertEqual(self.runner.what_now(sitting.every_step()["stalls"], [doc, trip], set()), said, "an entry of the list of trips is no record of the step")
         self.assertEqual([name for name, _holds, _words in sitting.ENDS], list(TRUE))
         self.assertTrue(self.runner.recorded(sitting.every_step()["stalls"], [dict(doc, summary={"not_run": {"x": "NOT MEASURED"}, "not_measured": ["x"]}, verdict_by_script="no_bar")], set(), 0)
                         .startswith("But not everything in it is measured. "), "a step that is complete without it says it, too")
@@ -219,6 +221,9 @@ WRITES = {
     **dict.fromkeys(("b12_teleop_lag_v1.py", "b13_windows_soak.py", "x3_replay_parity.py", "x12_leader_noise.py"), PAIR),
     **dict.fromkeys(("hil_checklist.py", "b4_link_loss.py", "b5_stall_smoothness.py", "b10_seam.py", "vr11_joint4.py", "x1_planner.py", "x10_dead_zone.py", "x2_inner_loop.py",
                      "x4_jumps.py", "x5_stops.py", "x6_stall_at_speed.py", "x8_noise_heat.py", "x9_cycle_time.py", "p7_ota_power_cut.py"), SHARED),
+    "b6_collision.py": [*SHARED, ("fail", {"failures": ["1 false trip(s): nothing touched the arm"], "false_trips": 1}, "wrong"), ("no_bar", {"failures": [], "ended_by": "Ctrl+C"}, "his"),
+                        ("no_bar", {"failures": [], "cannot_say": "something touched the arm, so this half hour says nothing"}, "left")],
+    "b6_fit.py": [("fail", {"failures": ["joint 2 hangs 3.6 times as far as designed"]}, "wrong"), ("no_bar", {"failures": [], "not_taken_over": "this arm has not been on the scale"}, "left")],
 }
 
 

@@ -104,17 +104,17 @@ def degrees(ticks):
     return ticks * 360.0 / FULL
 
 
-def sag_ticks(goal):
-    """Per joint, the guard's design sag with the arm at ``goal`` (ticks)."""
-    return [abs(sag) for sag in sag_signed(goal)]
+def sag_ticks(goal, payload_g=0.0):
+    """Per joint, the guard's design sag with the arm at ``goal`` (ticks) and ``payload_g`` in its claw."""
+    return [abs(sag) for sag in sag_signed(goal, payload_g)]
 
 
-def sag_signed(goal):
+def sag_signed(goal, payload_g=0.0):
     """The same with its sign: how far short of its goal gravity would hold each joint (goal less position, ticks). With the masses the
     guard's own compliance belongs to (``lib/gravity.py``)."""
     fg = driver_ast.load_geometry()
     pose = [convert.tick_to_rad(goal[j], spec.JOINT_SIGNS[j]) for j in range(5)]
-    torque = gravity.holding_torques(fg, pose, masses=fg.TOWER_DROOP_LINK_MASSES_V1)
+    torque = gravity.holding_torques(fg, pose, payload_g, masses=fg.TOWER_DROOP_LINK_MASSES_V1)
     out = [0.0] * N
     for k in range(3):
         out[k + 1] = -torque[k] * fg.TOWER_DROOP_DESIGN_ENV_V1_RAD[k] / fg.TOWER_DROOP_TAU_AC_V1_NM[k] / \
@@ -122,19 +122,20 @@ def sag_signed(goal):
     return out
 
 
-def rest_bar(goal, bars):
+def rest_bar(goal, bars, payload_g=0.0):
     """Per joint, the ticks a resting joint may be from ``goal``."""
-    return [REST_TICKS + bars.sag_factor * sag for sag in sag_ticks(goal)]
+    return [REST_TICKS + bars.sag_factor * sag for sag in sag_ticks(goal, payload_g)]
 
 
 HANGS = re.compile(r"joint (\d) hangs (\d+) ticks")
 TOWER_COUNTS_ON_LESS = "the tower protection counts on less; tell the build session; no program beside the tower"
 
 
-def rest_failures(goal, pos, bars):
-    """A sentence for every joint that rests too far from its goal. One that gravity pulls down hangs, and what that means is said."""
+def rest_failures(goal, pos, bars, payload_g=0.0):
+    """A sentence for every joint that rests too far from its goal. One that gravity pulls down hangs, and what that means is said. ``payload_g``: what the
+    program had him put into the claw; it lets a soft arm hang half as far again."""
     out = []
-    for j, (g, p, bar, sag) in enumerate(zip(goal, pos, rest_bar(goal, bars), sag_signed(goal))):
+    for j, (g, p, bar, sag) in enumerate(zip(goal, pos, rest_bar(goal, bars, payload_g), sag_signed(goal, payload_g))):
         off = g - near(p, g)
         if abs(off) <= bar:
             continue

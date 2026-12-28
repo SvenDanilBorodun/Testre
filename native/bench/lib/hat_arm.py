@@ -52,7 +52,7 @@ import random
 import re
 import time
 
-from . import announce, before, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records, trial
+from . import announce, before, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records, trial, trips
 from . import record
 
 from edubotics_armlink import transport  # noqa: E402 - hat_link put both on the path
@@ -60,6 +60,7 @@ from edubotics_boardproto import NAMES_STOPS  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import convert  # noqa: E402
+from edubotics_boardproto.reference import collision  # noqa: E402
 
 HEARTBEAT_S = 0.05              # the arm link's period (main spec §8.3)
 READ_TIMEOUT_S = 0.005          # a STATE comes every 10 ms
@@ -183,6 +184,14 @@ def latches(mask):
     return sorted(name for name, bit in LATCH.items() if mask & bit)
 
 
+def trip_said(event):
+    """What the collision stop's EVENT says, in his words."""
+    residuals, overload = collision.event_residuals(event["data"])
+    joints = [j + 1 for j in range(len(residuals)) if event["joint_mask"] >> j & 1]
+    return "the board's collision stop tripped: " + ", ".join(
+        f"joint {j} ({'the servo reports an overload' if overload >> (j - 1) & 1 else f'{residuals[j - 1]:+d} beside the load it expects'})" for j in joints)
+
+
 class HatArm:
     def __init__(self, opener, *, clock=WallClock, say=print, period_s=HEARTBEAT_S):
         """``opener()`` opens the board's port (``hat_link.open_port``)."""
@@ -193,6 +202,9 @@ class HatArm:
         self.link = self.ser = None
         self.hello = None
         self.heard = []                 # (arrival s, name, fields) of everything but PROBE_ACK and HELLO_ACK
+        self._state = None              # the newest STATE; the bench image sends its currents behind it
+        self.trips = []                 # the collision stop's trips (``trips.Trip``) nobody has accounted for yet
+        self.trip_facts = self.case = None      # what the list of trips says beside each
         self.last_heartbeat = None      # when the last one was written
         self.beating = False
         self.certain = []               # what a case has found so far that no silence brings about (``sure``)
@@ -215,6 +227,7 @@ class HatArm:
         self._driver = None
         self.geometry = driver_ast.load_geometry()
         self.bars = hat_bars.BEFORE_X2   # what this arm may hang and trail by (``cases_run`` asks the records)
+        self.payload_g = 0.0             # what the program has had him put into the claw
 
     @property
     def driver(self):
@@ -455,9 +468,15 @@ class HatArm:
     def _listen(self):
         self._at_the_port(self.link._pump)
         for name, fields, at in self.link.pending:
+            if name == "DIAG_CURRENTS":          # it belongs to the STATE before it; when that one got lost, to nothing
+                if self._state is not None and self._state["board_us"] == fields["board_us"]:
+                    self._state["current"] = fields["current"]
+                continue
             if name == "STATE":
-                fields = around_goals(fields)
+                fields = self._state = dict(around_goals(fields), current=[spec.CURRENT_UNREAD] * N)
                 self.torque_mask = fields["torque_mask"]
+            elif name == "EVENT" and code_name(fields["code"]) == "collision":
+                self.trips.append(trips.Trip(fields, self.trip_facts, case=self.case, grams=self.payload_g))
             self.heard.append((at, name, fields))
         self.link.drain()
 
@@ -757,7 +776,7 @@ class HatArm:
         state = self.state()
         if STATE_NAME.get(state["kernel_state"]) != "hold" or state["torque_mask"] != ALL_SERVOS:
             return []
-        return hat_bars.rest_failures(state["goal"], state["pos"], self.bars)
+        return hat_bars.rest_failures(state["goal"], state["pos"], self.bars, self.payload_g)
 
     # ── the board's memory ─────────────────────────────────────────────────
     def ring(self):
@@ -904,21 +923,34 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
             summary["not_run"][first] = f"the program was ended in it, by {summary['ended_by']}"
             summary["failures"] += [f"{first}: {f}" for f in arm.certain]          # what he has seen before he ended it
 
+    def tripped():
+        """Every trip that nobody has accounted for, in words, wherever it came: in a case, or on the way back from it. The board says it, and no silence of this computer
+        brings one about; so it counts at once, and it is on the list whatever becomes of the case."""
+        said = [Certain(f"{trip_said(trip.event)}. Did nothing touch the arm? Then it takes a sound arm for a collision") for trip in arm.trips]
+        while arm.trips:
+            arm.trips.pop(0).was(None)
+        return said
+
     def tried(case):
         """(the numbers, the failures, the raw rows, why it was not done) of one run of it."""
-        since = arm.mark()
+        since, arm.case = arm.mark(), case
         arm.certain.clear()
         try:
             numbers, found, raw = one(case)
-        except PortGone:
-            raise
         except (BenchStop, OSError) as exc:
+            arm.certain += tripped()
+            if isinstance(exc, PortGone):
+                raise
             if isinstance(exc, NotDone) and not arm.certain:
                 return {}, [], [], exc
             numbers, found, raw = {}, [*arm.certain, *([] if str(exc) in arm.certain else [str(exc)])], []
+        except BaseException:
+            arm.certain += tripped()
+            raise
         if arm.link is not None:
             with contextlib.suppress(OSError):
                 arm.run(NEAR_S)           # a standstill in its last moment shows with the next heartbeat
+        found = tripped() + found
         why = arm.held_up(since, found)
         if why is None:
             return numbers, found, raw, None
@@ -966,11 +998,14 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
             arm.say("  " + ("FAILED: " + "; ".join(found) if found else f"no verdict: {not_done}. Once more" if again else
                             f"not done: {summary['not_run'][case]}" if not_done is not None else "ok") + brief(numbers))
             try:
-                if arm.link is None:          # the case gave the port away and ended before it took it back
-                    arm.connect()
-                if late is not None and (not_done is not None or arm.port_was_gone and arm.torque_mask):
-                    late()
-                ready()
+                try:
+                    if arm.link is None:          # the case gave the port away and ended before it took it back
+                        arm.connect()
+                    if late is not None and (not_done is not None or arm.port_was_gone and arm.torque_mask):
+                        late()
+                    ready()
+                finally:
+                    summary["failures"] += [f"after {case}: {f}" for f in tripped()]
                 summary["notes" if measures else "failures"] += [f"after {case}: {f}" for f in arm.rest_failures()]
             except PortGone as exc:
                 return without_its_port(exc, k)
@@ -1135,6 +1170,7 @@ def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, case
         arm.say(f"an earlier run ended without a word; its record up to then: {folder}")
     arm.bars = hat_bars.of_arm(records.load(args.records_dir), args.arm_serial)
     keeper = record.Keeper(gate, script, say=arm.say, **facts)
+    arm.trip_facts = trips.facts(args, gate, run=parameters.get("run"), rig=facts["rig"], image={"image": about["image"], "git_sha": about["git_sha"]}, say=arm.say)
     summary, rows = run_cases(arm, cases, one, between, keep=lambda s, r: keeper.save(s, tables(r)), tells=tells, measures=measures,
                               late=(lambda: stand_again(arm, ask)) if arm.torque_mask else None)
     if done is not None and arm.ended is None:

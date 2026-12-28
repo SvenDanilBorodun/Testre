@@ -296,6 +296,7 @@
     "5953967e6a8323c1",
     "60e0e1e1515cb492",
     "38727bad4918a0b5",
+    "ca159f4b07b7c467",
     "772fcfbfa633e516",
     "0e61d0592e2c4989",
     "88acc4b3f2eb69f5",
@@ -1497,6 +1498,55 @@
     "e3b0c44298fc1c14"
    ]
   },
+  ".claude/rules/native-collision-stop.md": {
+   "paths": [
+    "native/firmware/core/collision.*",
+    "native/firmware/core/gravity.*",
+    "native/firmware/core/kernel.c",
+    "native/protocol/edubotics_boardproto/reference/collision.py",
+    "native/protocol/vectors/gen_collision_vectors.py",
+    "native/bench/b6_*.py",
+    "native/bench/lib/payload.py",
+    "native/bench/lib/other_stops.py",
+    "native/bench/lib/trips.py",
+    "robotis_ai_setup/tests/test_native_collision*.py",
+    "robotis_ai_setup/tests/native_collision_arms.py",
+    "robotis_ai_setup/tests/test_native_bench_other_stops.py",
+    "robotis_ai_setup/tests/test_native_bench_play_stop.py"
+   ],
+   "mentions": [
+    "native/protocol/arm_spec.py",
+    "native/protocol/edubotics_boardproto/arm_spec_gen.py",
+    "native/bench/lib/announce.py",
+    "native/bench/lib/hat_arm.py",
+    "native/bench/lib/records.py",
+    "native/bench/proposed_values.py",
+    "native/bench/sitting.py"
+   ],
+   "lines": [
+    "e3b0c44298fc1c14",
+    "ab063092ed81eb7a",
+    "e3b0c44298fc1c14",
+    "9453dd2382154b25",
+    "e3b0c44298fc1c14",
+    "f28590ba04a22f72",
+    "e3b0c44298fc1c14",
+    "9aa74428d38137ad",
+    "ac2c1b782e5a3e58",
+    "2c83d406377332ee",
+    "2475e7775daa3f17",
+    "e3b6c33a8a2f4ceb",
+    "794a26ab0cf1f9d9",
+    "d07c91cb07d5f7af",
+    "e3b0c44298fc1c14",
+    "de943298d91598b8",
+    "e3b0c44298fc1c14",
+    "4c42a6b9b2788c89",
+    "25de44abca49982f",
+    "0f7821328aef68f4",
+    "e3b0c44298fc1c14"
+   ]
+  },
   ".claude/rules/native-engine.md": {
    "paths": [
     "native/engine/**",
@@ -1713,6 +1763,7 @@
     "native/bench/hil_checklist.py",
     "native/bench/vr11_joint4.py",
     "native/bench/x*.py",
+    "native/bench/b6_*.py",
     "native/bench/b12_teleop_lag_v1.py",
     "native/bench/b13_windows_soak.py",
     "native/bench/sitting.py",
@@ -1775,7 +1826,7 @@
     "e3b0c44298fc1c14",
     "ea53fc49fb0c3ebc",
     "e3b0c44298fc1c14",
-    "a8d14fe393d7064c",
+    "0e6174354331633b",
     "54e36bb290c980d8",
     "65fbcf6d38517fc7",
     "360b863e7be8bba4",
@@ -3157,7 +3208,12 @@
     "robotis_ai_setup/tests/test_collision_monitor_contract.py",
     "robotis_ai_setup/tests/test_feetech_tower_check.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "native/firmware/core/collision.c",
+    "native/protocol/edubotics_boardproto/arm_spec_gen.py",
+    "native/protocol/arm_spec.py",
+    "robotis_ai_setup/tests/test_native_collision.py"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "c9cae71c47045806",
@@ -3182,6 +3238,7 @@
     "f867df770c2df063",
     "7c08c32fee9b10d1",
     "0cecaa8cecbebf92",
+    "7b11808a23ac049f",
     "2abdd4563603452d",
     "46196133c725de3c",
     "e3b0c44298fc1c14"
@@ -4652,8 +4709,13 @@
    "mentions": [
     "native/bench/lib/hat_arm.py",
     "native/bench/flash_image.py",
+    "native/firmware/core/generated/bp_arm_spec.h",
+    "native/firmware/core/gravity.c",
     "native/firmware/hat_a/tools/fwsign.py",
-    "native/protocol/edubotics_boardproto/passthrough_client.py"
+    "native/protocol/edubotics_boardproto/arm_spec_gen.py",
+    "native/protocol/edubotics_boardproto/passthrough_client.py",
+    "native/protocol/render.py",
+    "robotis_ai_setup/tests/test_native_collision.py"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -4699,6 +4761,7 @@
     "3c8315c2d1a31ebf",
     "3993859b22f285cf",
     "2c12510a47d8852e",
+    "18ac47b55d4a9a07",
     "e8f8b64e664c7906",
     "443168272215ebc7",
     "59bbc042087d3833",

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import ast
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import sys
 import textwrap
@@ -68,9 +68,11 @@ def test_the_snapshot_names_the_default_group_where_r1_to_r3_rest_on_it():
         assert (sampler["target"], sampler["group"]) == ("1.0 / _MANUAL_RECORD_FPS", DEFAULT_GROUP)
     node_constants = lanes._constants(ast.parse(NODE_FILE.read_text(encoding="utf-8")))
     assert node_constants["_MANUAL_RECORD_FPS"] == 25
+    monitor = PurePosixPath(lanes.reference_paths.COLLISION_MONITOR).relative_to(
+        lanes.reference_paths.SERVER_PACKAGE).as_posix()
     for callback in ("self._on_relax_timer", "self._on_glide_timer", "self._on_resync_complete"):
         one_shot = _entry("timer", callback)
-        assert (one_shot["file"], one_shot["group"]) == ("safety/collision_monitor.py", DEFAULT_GROUP)
+        assert (one_shot["file"], one_shot["group"]) == (monitor, DEFAULT_GROUP)
 
 
 def _code_lines(source: str) -> list[str]:

@@ -201,7 +201,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     verdict = "fail" if failures else "no_bar" if ended is not None or why else "pass"
     folder = record.write_record(
         GATE, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None,
-        parameters={"relay_tick": args.relay_tick, "rest_s": args.rest_s, "hand_s": args.hand_s, "move_s": args.move_s, "port": args.port},
+        parameters={"relay_tick": args.relay_tick, "rest_s": args.rest_s, "hand_s": args.hand_s, "move_s": args.move_s, "port": args.port, **link.image},
         summary=summary, proposed_bar={"period_error_p99_us": BAR_PERIOD_ERROR_US, "uneven_share": BAR_UNEVEN_SHARE}, verdict=verdict,
         raw_tables=tables, notes=args.notes, records_dir=args.records_dir)
     link.say(f"{GATE} ({args.relay_tick}): {summary.get('relay')}\nthe leader's answers: {summary['answers']}\n{verdict}" +
@@ -241,7 +241,7 @@ def main(argv=None):
     record.preflight(GATE, __file__, started_at=started_at, rig=record.rig(args, board="hat_a"), parameters={}, notes=args.notes,
                      records_dir=args.records_dir)
     try:
-        verdict = pair.session(args, lambda link: run(link, args, started_at), relay_tick=args.relay_tick)
+        verdict = pair.session(args, lambda link: run(link, args, started_at), gate=GATE, relay_tick=args.relay_tick)
     except (pair.BenchStop, OSError) as exc:
         print(f"STOPPED: {exc}")
         return 2

@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-14",
+ "reason": "B16 fix round: native-tests timeout 50 min (owner-pre-approved CI validation edit, verifier MAJOR 3)",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

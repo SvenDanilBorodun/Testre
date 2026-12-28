@@ -51,6 +51,8 @@ class TheGuardsOwnLimit(unittest.TestCase):
         """What the owner is told: at HOME the elbow may be 54 ticks below its goal, 42 of them gravity's. With the URDF's masses, 2.3 times too
         heavy, the first version allowed 86."""
         self.assertEqual([round(b) for b in hat_bars.rest_bar(HOME, hat_bars.BEFORE_X2)], [12, 26, 54, 41, 12, 12])
+        # 200 g in the claw, by hand: 1.96 N at 0.30 m from joint 2's axis, 13.8 ticks a N·m, 2.6 times that
+        self.assertAlmostEqual(hat_bars.rest_bar(HOME, hat_bars.BEFORE_X2, 200.0)[1] - hat_bars.rest_bar(HOME, hat_bars.BEFORE_X2)[1], 0.2 * 9.81 * 0.30 * 13.82 * 2.6, delta=1.5)
         self.assertAlmostEqual(sum(kg for _f, kg, _c in fg.TOWER_DROOP_LINK_MASSES_V1), 0.625)
         self.assertAlmostEqual(sum(kg for _f, kg, _c in gravity.CAD_MASSES), 0.7053)
         self.assertAlmostEqual(sum(kg for _f, kg, _c in fg.V1_LINK_MASSES), 1.522, places=3)

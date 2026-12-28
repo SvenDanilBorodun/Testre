@@ -2,6 +2,8 @@
 # runs with -no-reboot, so the restart ends the run. No watchdog: a family may run for minutes.
 CONFIG_IDF_TARGET="esp32"
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+# 1.5 MB for the app: every vector file lies in it.
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 CONFIG_ESP_TASK_WDT_EN=n
 CONFIG_ESP_INT_WDT=n
 CONFIG_APP_REPRODUCIBLE_BUILD=y

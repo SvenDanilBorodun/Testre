@@ -2828,7 +2828,7 @@ def _move_to_position(ctx, name: str, pose: list[float], tempo) -> None:
             plan = _route_plan(ctx, legs)
             refusal = _route_refusal(ctx, plan)
         if refusal is not None:
-            raise tower_refusal(refusal, ctx.fixture_guard, q_start, n)
+            raise tower_refusal(refusal, getattr(ctx, 'fixture_guard', None), q_start, n)
         if rung == 'via':
             ctx.log(_POSITION_VIA_DE.format(name=name))
         elif rung == 'home':

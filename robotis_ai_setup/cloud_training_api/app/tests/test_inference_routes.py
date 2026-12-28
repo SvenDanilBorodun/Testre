@@ -315,8 +315,9 @@ class TestReserve(_Case):
     def test_the_happy_path(self) -> None:
         body = self.assertAnswer(self.reserve(), 200)
         self.assertEqual(set(body), {"session_id", "summary", "session_s", "remaining_today_s", "reserve_s",
-                                     "scene_camera_profile"})
-        self.assertIsNone(body["scene_camera_profile"])  # TRAINING names no dataset (D58)
+                                     "scene_camera_profile", "dataset_robot_type", "dataset_joint_names"})
+        # TRAINING names no dataset: nobody knows its scene camera (D58) or its robot (C5-07).
+        self.assertEqual([body[k] for k in ("scene_camera_profile", "dataset_robot_type", "dataset_joint_names")], [None] * 3)
         self.assertEqual(body["summary"]["expected_cameras"], ["gripper", "scene"])
         self.assertEqual(body["reserve_s"], svc.RESERVE_S)
         row = self.store.rows[body["session_id"]]

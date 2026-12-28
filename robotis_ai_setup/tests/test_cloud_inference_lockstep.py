@@ -232,6 +232,8 @@ class TheRobotContract(unittest.TestCase):
         """The rule itself is held to one table by both sides' own tests (modelRobotCases.json)."""
         self.assertEqual(_js_string(self.js, "ROBOT_OF_OLD_MODELS"), self.contract.ROBOT_OF_OLD_MODELS)
         said = _load_texts(_load("_cloud_lockstep_protocol_robot", PROTOCOL_PY)).MODEL_ROBOT_DE
+        self.assertEqual(_load("_cloud_lockstep_model_robot", REPO_ROOT / "robotis_ai_setup" / "cloud_training_api" / "app" / "services"
+                               / "model_robot.py").REFUSED_DE, said, "the cloud API refuses in the robot's words")
         table = re.search(r"\n  modelRobot: \{(.*?)\n  \},", _text(COPY_JS), re.S)
         self.assertEqual(dict(re.findall(r"(\w+): '([^']*)',", table.group(1))), said)
 

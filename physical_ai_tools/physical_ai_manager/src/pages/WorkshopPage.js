@@ -952,7 +952,7 @@ function WorkshopPage({ isActive }) {
       replaceBlocklyJson(left.blocklyJson);
     }
     setSimScene(left.simScene);
-    markOpened(left.savedAt, true);
+    markOpened(left.savedAt, left.unsaved);
     setHydrating(false);
   }, [setOpenDocId, setUnsavedJson, openCodeDocument, replaceBlocklyJson, markOpened, setHydrating]);
 
@@ -1459,21 +1459,34 @@ function WorkshopPage({ isActive }) {
   // hasn't already loaded a server workflow. Scoped per user so two
   // students sharing a browser don't see each other's drafts.
   const handleAutosaveRestore = useCallback(
-    (state) => {
+    (state, { savedAt, unsaved } = {}) => {
       if (selectedWorkflowId) return;  // server workflow takes precedence
       if (initialJsonForEditor) return;
-      // The draft replaces the (empty) unsaved document — and it is not saved.
+      // The draft replaces the (empty) unsaved document. One without a mark
+      // (written before 2.41.18) counts as not saved.
       replaceBlocklyJson(state);
-      markOpened(null, true);
+      markOpened(savedAt, unsaved !== false);
     },
     [selectedWorkflowId, initialJsonForEditor, replaceBlocklyJson, markOpened]
   );
+  // What a draft remembers beside its content (`holder`: the canvas or the
+  // files it was taken from): whether it was saved, or „Neu" would ask about
+  // changes nobody made each time the window was closed in between. Null while
+  // the holder is not the open document's any more.
+  const aboutDraft = useCallback((holder) => {
+    const isOpen = holder === codeFilesRef.current
+      || (holder === workspaceRef.current && workspaceDocTokenRef.current === docTokenRef.current);
+    if (!isOpen) return null;
+    return { unsaved: saveMarkRef.current.dirty, savedAt: saveMarkRef.current.savedAt };
+  }, []);
   // The local crash recovery only; the toolbar shows the CLOUD save (saveMark).
   useAutosave({
     workspace,
     enabled: isActive && (calibrated || simMode),
     scopeKey: userId,
     onRestore: handleAutosaveRestore,
+    about: aboutDraft,
+    changed: saveMark,
   });
 
   // The same crash recovery for a CODE document, which `useAutosave` cannot
@@ -1492,7 +1505,7 @@ function WorkshopPage({ isActive }) {
         files: draft.files,
         blocklyJson: draft.destinations ? { [DESTINATIONS_SERIALIZER_NAME]: draft.destinations } : null,
       });
-      markOpened(null, true);
+      markOpened(draft.savedAt, draft.unsaved !== false);
       setEditorKey((k) => k + 1);
     },
     [selectedWorkflowId, codeLanguage, openCodeDocument, markOpened]
@@ -1505,6 +1518,8 @@ function WorkshopPage({ isActive }) {
     enabled: isActive && (calibrated || simMode),
     scopeKey: userId,
     onRestore: handleCodeAutosaveRestore,
+    about: aboutDraft,
+    changed: saveMark,
   });
 
   // ONE save path. The Speichern button, Strg+S, and every caller that needs a
@@ -1530,7 +1545,8 @@ function WorkshopPage({ isActive }) {
   // A save that began before „Neu" is the program's before, not this one's.
   const sentIsOpenDocument = useCallback(() => !!sentRef.current && sentRef.current.token === docTokenRef.current, []);
   // Another tab takes this page down. Unsaved work goes into the store with its
-  // row, and the page coming up opens it. Not while another program loads: the
+  // row, and the page coming up opens it; so does a canvas that has no row to
+  // be loaded from, saved or not. Not while another program loads: the
   // student has let go of this one. A layout effect: the canvas is taken down
   // by an effect, so it is still there.
   useLayoutEffect(() => () => {
@@ -1541,7 +1557,8 @@ function WorkshopPage({ isActive }) {
     const reported = editorJsonRef.current;
     const dirty = saveMarkRef.current.dirty
       || (!!reported && held.doc !== JSON.stringify(slimSavePayload(reported)));
-    if (documentLoadingRef.current || !(dirty || saving)) return;
+    const rowless = !openDocIdRef.current && !!unsavedJsonRef.current;
+    if (documentLoadingRef.current || !(dirty || saving || rowless)) return;
     const language = codeLanguageRef.current;
     const ziele = isCodeLanguage(language) && codeStoreRef.current ? codeStoreRef.current.getEntries() : [];
     dispatch(leaveWork({
@@ -1550,6 +1567,7 @@ function WorkshopPage({ isActive }) {
       work: JSON.parse(JSON.stringify({
         workflowId: openDocIdRef.current,
         savedAt: saveMarkRef.current.savedAt,
+        unsaved: dirty,
         saving,
         saved: false,
         language,

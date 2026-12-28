@@ -41,7 +41,7 @@
 // Windows account is one WebView2 profile and one IndexedDB for a whole class.
 // `utils/sessionScope.js` classifies the key.
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { get as idbGet, set as idbSet, del as idbDel } from 'idb-keyval';
 import toast from 'react-hot-toast';
 import { DE } from '../blocks/messages_de';
@@ -88,7 +88,9 @@ function idbSafe(run, onError) {
  *   shape an older draft has, which still restores.
  * @param {boolean} options.enabled
  * @param {string|null} options.scopeKey - the Supabase user id.
- * @param {({language, files, destinations?}) => void} options.onRestore - the caller decides
+ * @param {((files) => object|null) | null} options.about - as in `useAutosave`.
+ * @param {*} options.changed - as in `useAutosave`.
+ * @param {({language, files, destinations?, ...facts}) => void} options.onRestore - the caller decides
  *   whether to apply it (a selected cloud workflow takes precedence, exactly
  *   as it does for the Blockly draft).
  */
@@ -99,6 +101,8 @@ export function useCodeAutosave({
   enabled = true,
   scopeKey = null,
   onRestore = null,
+  about = null,
+  changed = null,
 } = {}) {
   // The restore ATTEMPT has finished — not that it found anything. Held as
   // state, not a ref, because the delete effect below has to re-run on it.
@@ -109,31 +113,31 @@ export function useCodeAutosave({
   // the literal consts its single-line initializer names.
   const storageKey = `${CODE_STORAGE_KEY}:${scopeKey || autosaveSessionScope()}`;
 
-  // One debounce, no interval: `files` is a new object on every edit, so the
-  // prop IS the change signal — unlike the Blockly hook, which listens to a
-  // workspace and needs the timer as a floor. The write is inline rather than
-  // a `save` callback of its own: this effect would be its only caller, and a
-  // callback repeating the guard on the line above it is a branch no test can
-  // reach.
-  useEffect(() => {
-    if (!enabled || !isCodeLanguage(language) || !isProject(files)) return undefined;
+  const save = useCallback(() => {
+    if (!enabled || !isCodeLanguage(language) || !isProject(files)) return;
+    const facts = about ? about(files) : {};
+    if (!facts) return;
     const state = Array.isArray(destinations)
       ? { language, files, destinations: serializeState(destinations) }
       : { language, files };
-    const t = setTimeout(() => {
-      idbSafe(
-        () => idbSet(storageKey, { state, ts: Date.now() }),
-        (e) => {
-          if ((e && e.name) === 'QuotaExceededError') {
-            toast.error(DE.AUTOSAVE_QUOTA_FULL, { id: 'autosave-quota' });
-          } else {
-            console.error('useCodeAutosave: idb-set failed', e);
-          }
-        },
-      );
-    }, DEBOUNCE_MS);
+    idbSafe(
+      () => idbSet(storageKey, { ...facts, state, ts: Date.now() }),
+      (e) => {
+        if ((e && e.name) === 'QuotaExceededError') {
+          toast.error(DE.AUTOSAVE_QUOTA_FULL, { id: 'autosave-quota' });
+        } else {
+          console.error('useCodeAutosave: idb-set failed', e);
+        }
+      },
+    );
+  }, [enabled, language, files, destinations, storageKey, about]);
+  // One debounce, no interval: `files` is a new object on every edit, so the
+  // prop IS the change signal — unlike the Blockly hook, which listens to a
+  // workspace and needs the timer as a floor.
+  useEffect(() => {
+    const t = setTimeout(save, DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [enabled, language, files, destinations, storageKey]);
+  }, [save]);
 
   // Restore, once. `restoreSettled` is set on EVERY exit — a read that found
   // nothing, and a read that threw — because the delete below waits on it and
@@ -150,7 +154,8 @@ export function useCodeAutosave({
       if (cancelled) return;
       if (state && isCodeLanguage(state.language) && isProject(state.files)
           && typeof onRestore === 'function') {
-        const draft = { language: state.language, files: state.files };
+        const { state: _state, ts: _ts, ...facts } = cached;
+        const draft = { ...facts, language: state.language, files: state.files };
         // An older draft has no Ziele: no key, and the page opens it with none.
         if (state.destinations && typeof state.destinations === 'object') {
           draft.destinations = state.destinations;
@@ -164,6 +169,12 @@ export function useCodeAutosave({
     // the open document changes, and a restore must happen once per mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, storageKey, restoreSettled]);
+
+  // As in `useAutosave`: at once, and only when `changed` is another value.
+  useEffect(() => {
+    if (restoreSettled) save();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changed]);
 
   useEffect(() => {
     if (!enabled || !restoreSettled || isCodeLanguage(language)) return;

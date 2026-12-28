@@ -69,6 +69,18 @@ const row = (id, more) => ({ id, name: id, blockly_json: {}, sim_scene: SCENE, c
 class FakeResizeObserver { observe() {} disconnect() {} } // eslint-disable-line class-methods-use-this, lines-between-class-members
 vi.setConfig({ testTimeout: 60_000 });
 let store;
+const newStore = () => {
+  store = configureStore({
+    reducer: {
+      workshop: workshopReducer,
+      auth: (s = { session: { access_token: 'jwt', user: { id: 'u1' } } }) => s,
+      tasks: (s = { heartbeatStatus: 'connected' }) => s,
+      tab: (s = 'studio', a) => (a.type === 'tab' ? a.to : s),
+    },
+    middleware: (given) => given({ serializableCheck: false }),
+  });
+  store.dispatch(setCalibrationState({ state: 'ok' }));
+};
 beforeEach(() => {
   globalThis.ResizeObserver = FakeResizeObserver;
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -85,16 +97,7 @@ beforeEach(() => {
   cloud.getWorkflow.mockImplementation(async (_token, id) => structuredClone(cloud.rows[id]));
   cloud.updateWorkflow.mockImplementation(async (_token, id, body) => { Object.assign(cloud.rows[id], structuredClone(body)); return cloud.rows[id]; });
   cloud.createWorkflow.mockImplementation(async (_token, body) => { cloud.rows.neu = row('neu', structuredClone(body)); return cloud.rows.neu; });
-  store = configureStore({
-    reducer: {
-      workshop: workshopReducer,
-      auth: (s = { session: { access_token: 'jwt', user: { id: 'u1' } } }) => s,
-      tasks: (s = { heartbeatStatus: 'connected' }) => s,
-      tab: (s = 'studio', a) => (a.type === 'tab' ? a.to : s),
-    },
-    middleware: (given) => given({ serializableCheck: false }),
-  });
-  store.dispatch(setCalibrationState({ state: 'ok' }));
+  newStore();
 });
 afterEach(async () => {
   cleanup();
@@ -419,5 +422,142 @@ describe('left while a save is on its way', () => {
     await returns();
     expect(store.getState().workshop.selectedWorkflowId).toBeNull();
     expect([blocks(), status()]).toEqual([['home'], 'Nicht gespeichert']);
+  });
+});
+
+// The window is closed and opened again: only the draft on the disk is left. „Neu" asks exactly when the draft was not saved;
+// a question that is wrong every morning is clicked away on the day it is right.
+describe('the draft remembers whether it was saved', () => {
+  const closesAndOpens = async () => {
+    cleanup();
+    await vi.advanceTimersByTimeAsync(0);
+    newStore();
+    await opens(null);
+  };
+  const asks = async () => {
+    window.confirm.mockClear();
+    await starts(CODE_DE.LANG_BLOCKS);
+    return window.confirm.mock.calls.length;
+  };
+  const SAVED_AT = Date.parse('2026-12-01T10:00:00Z');
+  const isSaved = () => status().startsWith('Gespeichert');
+
+  test('a saved program that was only looked at is there, saved, and nobody is asked', async () => {
+    await opens('A');
+    act(() => { canvas().getTopBlocks(false)[0].select(); });
+    await settled();
+    await closesAndOpens();
+    expect([blocks(), isSaved()]).toEqual([['home', 'open_gripper'], true]);
+    expect([...disk.values()].at(-1).savedAt).toBe(SAVED_AT);
+    expect(await asks()).toBe(0);
+  });
+
+  test.each([['after a while', 20_000], ['within a second', 100]])('changed and saved, the window closed %s: the same', async (_when, ms) => {
+    await opens('A');
+    await adds('lift');
+    await settled();
+    fireEvent.click(screen.getByRole('button', { name: DE.TOOLBAR_SAVE }));
+    await settled(ms);
+    expect(isSaved()).toBe(true);
+    await closesAndOpens();
+    expect([blocks(), isSaved()]).toEqual([['home', 'open_gripper', 'lift'], true]);
+    expect(await asks()).toBe(0);
+  });
+
+  test('changed and not saved: it is there, not saved, and the page asks', async () => {
+    await opens('A');
+    await adds('lift');
+    await settled();
+    await closesAndOpens();
+    expect([blocks(), status()]).toEqual([['home', 'open_gripper', 'lift'], 'Nicht gespeichert']);
+    expect(await asks()).toBe(1);
+  });
+
+  test('the draft that comes up is never written over by the empty canvas it replaces', async () => {
+    await opens('A');
+    await adds('lift');
+    await settled();
+    const writes = vi.spyOn(disk, 'set');
+    await closesAndOpens();
+    await settled(20_000);
+    expect(writes.mock.calls.length).toBeGreaterThan(0);
+    expect(writes.mock.calls.map(([, draft]) => blocksOf(draft.state).length)).toEqual(writes.mock.calls.map(() => 3));
+  });
+
+  test('changed again after the save: not saved', async () => {
+    await opens('A');
+    await adds('lift');
+    await settled();
+    await save();
+    await adds('home');
+    await settled();
+    await closesAndOpens();
+    expect(status()).toBe('Nicht gespeichert');
+    expect(await asks()).toBe(1);
+  });
+
+  test('a draft from before, without the mark, counts as not saved', async () => {
+    disk.set('edubotics:workshop:autosave:u1', { state: program('edubotics_lift'), ts: 1 });
+    await opens(null);
+    expect([blocks(), status()]).toEqual([['lift'], 'Nicht gespeichert']);
+    expect(await asks()).toBe(1);
+  });
+
+  test('so does one of a Python program', async () => {
+    disk.set('edubotics:workshop:code-autosave:u1', { state: { language: 'python', files: { 'main.py': 'alt' } }, ts: 1 });
+    await opens(null);
+    expect([seen.code.files, status()]).toEqual([{ 'main.py': 'alt' }, 'Nicht gespeichert']);
+    expect(await asks()).toBe(1);
+  });
+
+  test('an empty canvas that was only touched is nothing to ask about', async () => {
+    await opens(null);
+    act(() => { canvas().scroll(-40, -40); });
+    await settled(20_000);
+    await closesAndOpens();
+    expect([blocks(), status()]).toEqual([[], 'Noch nicht gespeichert']);
+    expect(await asks()).toBe(0);
+  });
+
+  test.each([['python', 'main.py'], ['java', 'Main.java']])('a %s program: the same rule', async (id, main) => {
+    await opens(id);
+    await settled();
+    await closesAndOpens();
+    expect([seen.code.language, isSaved()]).toEqual([id, true]);
+    expect(await asks()).toBe(0);
+    cleanup();
+    await vi.advanceTimersByTimeAsync(100);
+    disk.clear();
+    newStore();
+    await opens(id);
+    act(() => { seen.code.onFilesChange({ [main]: 'neu' }); });
+    await settled();
+    fireEvent.click(screen.getByRole('button', { name: DE.TOOLBAR_SAVE }));
+    await settled(100);
+    await closesAndOpens();
+    expect([seen.code.files, isSaved()]).toEqual([{ [main]: 'neu' }, true]);
+    act(() => { seen.code.onFilesChange({ [main]: 'neuer' }); });
+    await settled();
+    await closesAndOpens();
+    expect([seen.code.files, status()]).toEqual([{ [main]: 'neuer' }, 'Nicht gespeichert']);
+    expect(await asks()).toBe(1);
+  });
+
+  test('and another tab changes nothing of it: saved stays saved, and an empty canvas is no work', async () => {
+    await opens('A');
+    await settled();
+    await closesAndOpens();
+    act(() => { canvas().getTopBlocks(false)[0].select(); });
+    await settled();
+    leaves();
+    await returns();
+    expect([blocks(), isSaved()]).toEqual([['home', 'open_gripper'], true]);
+    expect(await asks()).toBe(0);
+    act(() => { canvas().scroll(-40, -40); });
+    await settled();
+    leaves();
+    await returns();
+    expect([blocks(), status()]).toEqual([[], 'Noch nicht gespeichert']);
+    expect(await asks()).toBe(0);
   });
 });

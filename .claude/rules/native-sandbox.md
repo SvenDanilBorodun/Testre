@@ -49,7 +49,6 @@ What a program is, how it speaks to the robot and what a fault reads like is `st
 - **The pupil reads one sentence for all that is the PC's** (`texts_de.NOT_HERE_DE`: not his program, once more, then the teacher); the reason is in the log. It also stands for a program Windows' loader ended before its first line (`NEVER_BEGAN`; 0xC00000FD is no such code: a recursion too deep is his own) and for a compile error that names no file of his (javac could not read something of its own). `unavailable` on the control channel is said once, where the PC gives no container, for the System page.
 - **„started“ is said before the folder is touched** (`Broker._claim_slot`): the robot side waits `CODE_CONTROL_TIMEOUT_S` for the word and says „bitte die Umgebung neu starten“ without it.
 - **The room for the next program is made at the last one's end** (`Run._remove`, `Broker.make_room`), while nobody waits; a press makes it only where that failed. What was left is deleted after the next one may start (`Run.execute`).
-- **An endless `print` keeps nobody busy** (`Run._on_drop`): behind lines nobody is shown the reader takes a breath and the program waits with its next line. At full speed the reading took a processor beside the program's own, and on a full PC a clock among the ordinary programs came 170 to 240 ms late (run 52284377286).
 
 ## The wall
 

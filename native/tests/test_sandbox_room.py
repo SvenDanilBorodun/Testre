@@ -224,25 +224,6 @@ def test_a_start_right_after_the_end_waits_for_nobodys_look(rig, monkeypatch):
 
 
 @pytest.mark.depsfree
-def test_a_print_without_end_keeps_nobody_busy_with_reading_it(rig):
-    """More than anybody is shown is read slowly, and the program waits with its next line: reading it at full speed took a processor beside
-    the program's own, and everything else on a full PC stood still for a quarter of a second (run 52284377286)."""
-    program = rig.start("import time\nend, lines = time.monotonic() + 2.0, 0\nwhile time.monotonic() < end:\n    print('x' * 200)\n    lines += 1\n"
-                        "import robot\nrobot.log(lines)\n")
-    lines = int(program.called("log")[0])
-    program.wait()
-    assert run.L.STDOUT_BURST_LINES < lines < 20_000, "at full speed it is hundreds of thousands"
-
-
-@pytest.mark.depsfree
-def test_a_program_that_prints_a_few_hundred_lines_at_once_waits_for_nobody(rig, monkeypatch):
-    """The breath is taken behind lines nobody is shown, and only there."""
-    monkeypatch.setattr(run, "DROP_PAUSE_S", 60.0)
-    program = rig.run(f"for n in range({run.L.STDOUT_BURST_LINES}):\n    print(n)\n").wait(20.0)
-    assert program.said == [str(n) for n in range(run.L.STDOUT_BURST_LINES)] and program.end == {"ev": "exited", "code": 0}
-
-
-@pytest.mark.depsfree
 def test_what_a_pupil_is_shown_of_a_print_without_end_is_whole_and_in_order(rig):
     program = rig.start("n = 0\nwhile True:\n    print(n)\n    n += 1\n")
     program.until(lambda: len(program.said) > run.L.STDOUT_BURST_LINES + 20)

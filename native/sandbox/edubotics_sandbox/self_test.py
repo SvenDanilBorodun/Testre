@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """Do Python and Java run on this PC, and does the wall stand? The installer's check asks it (``edubotics_host/selftest.py``), and
-„EduBotics prüfen" in the start menu; no broker does, before no program.
+„EduBotics prüfen" in the start menu. No broker does it before a program.
 
     python -X utf8 -I -m edubotics_sandbox.self_test --runtime <the sandbox's folder>
 

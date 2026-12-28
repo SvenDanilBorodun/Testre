@@ -28,7 +28,6 @@ from edubotics_sandbox.todays import L, supervisor
 
 WATCH_EVERY_S = 0.25                         # the disk is looked at this often; a fast one takes 500 MB in it
 STAGE_TRIES = 5                              # for a folder somebody holds, while the student waits
-DROP_PAUSE_S = 0.005                         # after 4 KB of lines nobody is shown
 # Windows' loader ends a program with one of these before its first line: what it needs cannot be read, is not there, or is none.
 NEVER_BEGAN = {status - 2 ** 32 for status in (0xC0000022, 0xC000007B, 0xC0000135, 0xC0000142)}
 _log = logging.getLogger("edubotics_sandbox")
@@ -86,12 +85,6 @@ class Run(supervisor.Run):
                 super().send({"ev": "stdout", "lines": [line]})
                 event = {"ev": "exited", "code": 1 if kind == "refused" else supervisor.KILLED_CODE, "kind": kind}
         super().send(event)
-
-    def _on_drop(self) -> None:
-        """More lines than anybody is shown are read slowly, and the program waits with its next one. At full speed an endless ``print``
-        kept a processor busy here beside its own, and on a full PC the page stood still for it (run 52284377286)."""
-        super()._on_drop()
-        time.sleep(DROP_PAUSE_S)
 
     def _not_here(self) -> str:
         return texts_de.NOT_HERE_DE.format(language=self.language.capitalize())

@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-28",
+ "reason": "managed-training: a joint's spread is raised to 0.01 rad before LeRobot starts",
+ "changes": [
+  ".claude/rules/managed-training.md: paths removed ['native/tests/fence/test_start_of_a_run.py']",
+  ".claude/rules/managed-training.md: paths added ['native/tests/fence/test_still_joint.py']",
+  ".claude/rules/managed-training.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

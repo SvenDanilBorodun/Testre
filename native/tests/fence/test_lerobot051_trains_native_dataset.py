@@ -11,7 +11,7 @@ CPython 3.12 with ``native/packaging/requirements-reference-lerobot051.linux.loc
 
 The training is the trainer image's own check, ``runpod_training/ci_train_smoke.py``, on the V1 dataset instead of its
 0.5.1 one: the command a pod runs (``training_handler._fresh_args``: ACT, batch 8, 4 steps, on the CPU), judged by the
-worker's reader, resume check and regenerated ``train_config.json`` and by the API's artifact rules.
+worker's reader, resume check, statistics (a claw that stands still) and regenerated ``train_config.json`` and by the API's artifact rules.
 """
 
 from __future__ import annotations
@@ -49,7 +49,8 @@ finally:                                    # the pod's fixed output directory, 
 sys.exit(code)
 """
 # Measured: 34 s on a workstation (Apple M5 Pro), 103 s in the trainer's base image with this lock, amd64 emulated
-# there on 4 CPUs, resnet18's weights (45 MB) fetched first.
+# there on 4 CPUs, resnet18's weights (45 MB) fetched first; since it also resumes a checkpoint, 183 s on that workstation
+# under a load of 40.
 BOUND_S = 600
 
 

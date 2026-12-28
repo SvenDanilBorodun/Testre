@@ -18,6 +18,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import own_computer  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[3]
 MANAGER = REPO / "physical_ai_tools" / "physical_ai_manager"
 CLOUD = {"REACT_APP_SUPABASE_URL": "https://supabase.lesson.invalid", "REACT_APP_SUPABASE_ANON_KEY": "lesson-anon-key",
@@ -35,7 +38,7 @@ def packages_for(sources: Path, work: Path) -> Path:
     shutil.copytree(sources, copy)
     # ``--ignore-scripts``: nothing of them runs here but what the tests start.
     made = subprocess.run([shutil.which("npm") or "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=copy, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=INSTALL_S)
+                          encoding="utf-8", errors="replace", env=own_computer.way_out(), timeout=INSTALL_S)
     if made.returncode != 0:
         raise RuntimeError(f"{sources.name}: npm ci: {made.stdout[-2000:]}{made.stderr[-2000:]}")
     return copy

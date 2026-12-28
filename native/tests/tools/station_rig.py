@@ -18,6 +18,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import own_computer  # noqa: E402
 import product_path  # noqa: E402
 import station_children  # noqa: E402
 from edubotics_proc import log_drain, sandbox  # noqa: E402  (station_children put native/engine on the path)
@@ -388,8 +389,9 @@ class StationProcess:
             pump.start()
 
     def _pump(self, stream) -> None:
-        for line in stream:
-            self.output.append(line.decode("utf-8", "replace").rstrip("\r\n"))
+        for raw in stream:
+            if own_computer.STATION_SAYS not in (line := raw.decode("utf-8", "replace").rstrip("\r\n")):
+                self.output.append(line)
 
     def __enter__(self) -> "StationProcess":
         try:

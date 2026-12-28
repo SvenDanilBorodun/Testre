@@ -27,6 +27,9 @@ import sys
 import pytest
 
 REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "native" / "tests" / "tools"))
+import own_computer  # noqa: E402
+
 LOCK = REPO / "native" / "packaging" / "requirements-reference-lerobot051.linux.lock"
 FIXTURE = REPO / "native" / "tests" / "fixtures" / "v1_dataset_061"
 RAS = REPO / "robotis_ai_setup"
@@ -65,7 +68,7 @@ def test_the_environment_is_the_trainers():
 def test_the_051_trainer_trains_what_the_native_recorder_wrote(tmp_path):
     argv = [sys.executable, "-c", JUDGE, RAS / "runpod_training", RAS / "modal_training", FIXTURE,
             RAS / "cloud_training_api" / "app" / "services" / "artifact_validation.py", tmp_path / "lerobot"]
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("HF_", "EDUBOTICS_"))}
+    env = {k: v for k, v in own_computer.way_out().items() if not k.startswith(("HF_", "EDUBOTICS_"))}
     result = subprocess.run([str(a) for a in argv], cwd=tmp_path, env=dict(env, HF_HOME=str(tmp_path / "hf")),
                             capture_output=True, text=True, timeout=BOUND_S)
     tail = result.stdout[-6000:] + result.stderr[-3000:]

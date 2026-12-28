@@ -27,7 +27,8 @@ REPO = 'lena-schmidt/omx_f_a'
 def test_the_bytes_of_a_video_are_told_while_they_leave(tmp_path, monkeypatch):
     """The line stands still in the middle of the video until a part of it was told."""
     from huggingface_hub import CommitOperationAdd, HfApi
-    from huggingface_hub.utils import _xet_progress_reporting as reporting
+    from huggingface_hub.utils import _detect_agent, _xet_progress_reporting as reporting
+    monkeypatch.setattr(_detect_agent, '_registry', {})         # else asked of huggingface.co, once a day
     monkeypatch.setattr(reporting, 'XetUploadProgressReporter', reporting.XetUploadProgressReporter)
     (tmp_path / 'hub').mkdir()
     video = tmp_path / 'file-000.mp4'

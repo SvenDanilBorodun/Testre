@@ -81,6 +81,18 @@ class TheApp(Page):
         self.until(lambda: self.cards()[-1]["state"] in ("active", "failed") and len(self.cards()) > heard + 1, 60.0)
         return list(dict.fromkeys((card["state"], card["step"], card["message"], card["has_leader"]) for card in self.cards()[heard:]))
 
+    def story(self, begun: int) -> str:
+        """The session as the page heard it, and the ends of what the station's processes wrote. Why one ends early is said on the way:
+        its last word speaks of the upload alone."""
+        told, was = [], None
+        for at, status in zip(self.heard_at["/task/status"][begun:], self.heard["/task/status"][begun:]):
+            now = status["phase"], status["current_episode_number"], status["error"]
+            if now != was:
+                told.append(f"{at - self.heard_at['/task/status'][begun]:6.2f} s: phase {now[0]}, takes {now[1]} {now[2]}")
+            was = now
+        written = [f"--- {file.name}\n{file.read_text('utf-8', 'replace')[-3000:]}" for file in sorted(self._station.root.rglob("*.log"))]
+        return "\n".join(["the session:", *told, *written])
+
     def records(self, takes: int) -> str:
         """A session of so many takes, with a reset between two; what its last word says."""
         begun = len(self.heard.get("/task/status", []))
@@ -92,7 +104,8 @@ class TheApp(Page):
         last = self.until(lambda: [status for status in self.heard["/task/status"][begun:] if status["task_info"]["task_name"]
                                    and status["phase"] == led_arm.READY], 90.0)
         phases = {status["phase"] for status in self.heard["/task/status"][begun:]}
-        assert {led_arm.WARMING_UP, led_arm.RECORDING, *([led_arm.RESETTING] if takes > 1 else [])} <= phases
+        assert {led_arm.WARMING_UP, led_arm.RECORDING, *([led_arm.RESETTING] if takes > 1 else [])} <= phases, self.story(begun)
+        assert last[0]["current_episode_number"] == takes, self.story(begun)
         return last[0]["error"]
 
     def behind(self, hand) -> float:

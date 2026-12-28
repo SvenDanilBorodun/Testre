@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-28",
+ "reason": "the line of a text program that is lit is the one it is at (C4-12b): the newest that came too soon waits, a held program says paused, none behind the end",
+ "changes": [
+  ".claude/rules/studio-code-runtime.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

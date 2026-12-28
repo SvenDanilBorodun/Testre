@@ -332,8 +332,8 @@ class WorkflowContext:
     #   dispatch worker only.
     # student_objects — name → the recipe dict a Greifobjekt registered THIS
     #   RUN (the merge into ctx.object_catalog lands with register_object).
-    # code_status_last_emit — monotonic time of the last „running" status the
-    #   dispatcher emitted; the B13 throttle (never per line) keys on it.
+    # code_status_last_emit — monotonic time at which the last line of a text
+    #   program went to the page; the B13 throttle (never per line) keys on it.
     rpc_handles: OrderedDict = field(default_factory=OrderedDict)
     student_objects: dict = field(default_factory=dict)
     code_status_last_emit: float = 0.0

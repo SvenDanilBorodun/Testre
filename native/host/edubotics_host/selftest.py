@@ -196,11 +196,20 @@ def window() -> Part:
         if taken and screen in LEAVING and _ends_within(app, max(1.0, end - time.monotonic())) == 0:
             return Part("window", details=(f"the page after {shown - begun:.1f} s; its script heard the X {taken - shown:.1f} s later, asked every "
                                            f"{2 * BETWEEN_S:.0f} s",))
-        says = texts_de.NOT_STARTED_DE if screen in (*WAITING, *LEAVING, ASKS) else ". ".join(texts_de.PANELS_DE[screen]).replace("{}", "")
+        says = texts_de.NOT_STARTED_DE if screen in (*WAITING, *LEAVING, ASKS) else _words_of(screen)
         return Part("window", says, True, (f"the window's last screen: {screen}; its page took the X: {taken is not None}; exit code {app.poll()}",))
     finally:
         app.kill()
         app.wait()
+
+
+def _words_of(panel: str) -> str:
+    from edubotics_host import texts_de
+
+    said = ". ".join(texts_de.PANELS_DE[panel]).replace("{}", "")
+    for with_a_button, without in texts_de.WITHOUT_BUTTONS_DE:
+        said = said.replace(with_a_button, without)
+    return texts_de.NOT_STARTED_DE if any(f"„{button}“" in said for button in texts_de.BUTTONS_DE.values()) else said
 
 
 def _screen(line: str, before: str) -> str:

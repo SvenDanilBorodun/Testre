@@ -137,7 +137,8 @@ def test_a_window_that_closes_over_a_white_page_is_not_in_order(app):
 
 
 @pytest.mark.parametrize("before, after, code, says", [
-    (["starting -> webview2 missing"], [], 0, ". ".join(texts_de.PANELS_DE["webview2 missing"])),
+    (["starting -> webview2 missing"], [], 0, ". ".join(texts_de.PANELS_DE["webview2 missing"]).replace(
+        " und danach hier auf „Erneut versuchen“ klicken. Wer", ". Wer")),
     (["starting -> crashed"], [], 0, ". ".join(texts_de.PANELS_DE["crashed"])),
     (["starting -> page"], ["page -> page keeps breaking"], 0, ". ".join(texts_de.PANELS_DE["page keeps breaking"])),
     (["starting -> page"], ["page -> closing"], 1, texts_de.NOT_STARTED_DE),
@@ -146,6 +147,16 @@ def test_every_other_end_of_the_window_is_said_in_its_own_words(app, before, aft
     app(before, *([after] if after else ()), code=code)
     part = selftest.window()
     assert part.fails and part.says == says
+
+
+def test_nobody_is_sent_to_a_button_that_is_not_there():
+    """The installer's last page told a teacher to click „Erneut versuchen“ (trial 10)."""
+    for panel in texts_de.PANELS_DE:
+        said = selftest._words_of(panel)
+        assert said and not any(button in said for button in texts_de.BUTTONS_DE.values()), panel
+    assert "Evergreen Bootstrapper“ herunterladen und öffnen. Wer" in selftest._words_of("webview2 missing")
+    for phrase, _ in texts_de.WITHOUT_BUTTONS_DE:
+        assert any(phrase in below for _, below in texts_de.PANELS_DE.values()), f"no panel says {phrase!r} any more"
 
 
 def test_the_screens_are_the_machines():

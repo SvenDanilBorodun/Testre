@@ -101,7 +101,9 @@ jobs:
       - name: The one for an account, as a pupil
         run: |
           & native\ci\run_as_pupil.ps1 -Program C:\eb\tools\Scripts\python.exe -Arguments '-X','utf8','-I','-m','pytest',"$PWD\native\tests\test_installer.py",'-q','-rfEs','-s','-p','no:cacheprovider' -Log C:\eb\logs\installer.log -TimeoutSeconds 2400 -Environment "EDUBOTICS_SETUPS=$env:EDUBOTICS_SETUPS",'EDUBOTICS_SMALL_DISK=V:\'
-          exit $LASTEXITCODE
+          $code = $LASTEXITCODE
+          Copy-Item -Recurse C:\Users\Public\edubotics-setup C:\eb\logs\setup-window -ErrorAction SilentlyContinue
+          exit $code
 
       - name: A signed one, by a certificate made here and gone with the machine
         if: ${{ !cancelled() }}

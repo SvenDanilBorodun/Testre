@@ -23,7 +23,7 @@ pytestmark = pytest.mark.pupil
 
 def test_without_webview2_the_window_says_what_the_teacher_does(place, click):  # noqa: F811
     code, lines = self_test(place)               # first: beside an app that runs it leaves the window out
-    assert code == 1 and "Evergreen Bootstrapper" in lines[-1], lines
+    assert code == 1 and "Evergreen Bootstrapper" in lines[-1] and texts_de.BUTTONS_DE["retry"] not in lines[-1], lines
     above, below = texts_de.PANELS_DE["webview2 missing"]
     assert below in " ".join(until_it_says(click(), above).split())
 

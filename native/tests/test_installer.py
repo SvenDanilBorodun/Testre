@@ -24,6 +24,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(Path(__file_
 import boxes  # noqa: E402
 import family  # noqa: E402
 import small_app  # noqa: E402
+import wizard  # noqa: E402
 from edubotics_host import texts_de  # noqa: E402
 
 pytestmark = pytest.mark.installer
@@ -161,6 +162,25 @@ def test_a_teacher_installs_starts_and_removes_it(pc):
     assert not pc.place.exists() and not any(link.exists() for link in links) and pc.value("DisplayName") is None
     assert (old_product / ".env").is_file()
     shutil.rmtree(old_product)
+
+
+@pytest.mark.parametrize("name, ends_with", [("4.0.0", 0), ("broken", 10)])
+def test_what_a_teacher_reads_and_clicks_in_the_setup(pc, name, ends_with):
+    """The window itself; every other test here is silent. The pictures are for a person to look at (the run's artifact)."""
+    pictures = Path(os.environ["PUBLIC"], "edubotics-setup", name)
+    pictures.mkdir(parents=True, exist_ok=True)
+    process = pc.setup(name, "/LANG=german")
+    pc.started.append(process)
+    pages = wizard.go_through(lambda: family.pids_of(process.pid), pictures)
+    code = process.wait(WITHIN_S)
+    print(*(f"--- page {number}\n{text}" for number, text in enumerate(pages, 1)), sep="\n")
+    assert code == ends_with and len(pages) >= 3
+    last = " ".join(pages[-1].split())
+    if ends_with:
+        assert f"{texts_de.APP_DE} {texts_de.INSTALLER_DE['not installed']}" in last and small_app.SAYS_DE in last and pc.current() == ""
+    else:
+        pc.until(lambda: pc.journal(), "„starten“ is ticked, and nothing started")
+        assert texts_de.INSTALLER_DE["not installed"] not in last and pc.current() == "4.0.0"
 
 
 def test_an_update_beside_a_running_app(pc):

@@ -73,6 +73,9 @@ BUTTONS_DE = {                               # machine.RETRY, NEW_PORT, STAY, RE
     "close": "Trotzdem schließen",
 }
 
+# The self-test says a panel's words where no panel and no button is: in the installer, in a text that is sent on.
+WITHOUT_BUTTONS_DE = ((" und danach hier auf „Erneut versuchen“ klicken", ""), ("Hilft „Erneut versuchen“ nicht, bitte", "Bitte"))
+
 # Boxes of Windows: there is no window to say it in.
 RUNS_HERE_DE = ("EduBotics läuft schon, antwortet aber gerade nicht. Bitte einen Moment warten und dann noch einmal auf das Symbol klicken. Hilft das "
                 "nicht, bitte den PC neu starten.")

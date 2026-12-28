@@ -60,4 +60,5 @@ The check of the joined cloud (28 December) found the price of that question for
 before asked Hugging Face for its robot, also for a 2.41.x page, which ignores the answer. With thirty starts at once and a Hugging Face
 that needs ten seconds, a start took 14 seconds instead of 4. Only a page that names its robot is asked for now. And two things in a
 model's start pose failed the reserve instead of reading as no pose: a number of 400 digits, and half a Unicode character in a
-joint's name, the latter after the GPU had begun.
+joint's name, the latter after the GPU had begun. The same half character in a dataset's own robot type or joint names counts as not
+said.

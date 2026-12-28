@@ -50,9 +50,9 @@ class WhatADatasetSays(unittest.TestCase):
     def test_only_what_can_be_read_is_known(self) -> None:
         self.assertEqual(model_robot.of_info(info_of(OMX)), OMX)
         good = info_of(V1)
-        for bad in (None, "", 7, ["v1_studio"], "x" * 65):
+        for bad in (None, "", 7, ["v1_studio"], "x" * 65, "v1\ud83d"):
             self.assertEqual(model_robot.of_info(dict(good, robot_type=bad)), {"dataset_joint_names": V1["dataset_joint_names"]})
-        for bad in (None, [], "joint1", {"0": "joint1"}, ["joint1", 2], ["joint1", ""], ["x" * 65], ["j"] * 21):
+        for bad in (None, [], "joint1", {"0": "joint1"}, ["joint1", 2], ["joint1", ""], ["x" * 65], ["j"] * 21, ["joint\ud83d"]):
             self.assertEqual(model_robot.of_info(dict(good, features={"action": {"names": bad}})), {"dataset_robot_type": "v1_studio"})
         for bad in (None, [], "info", {}, {"features": None}, {"features": {"action": None}}):
             self.assertEqual(model_robot.of_info(bad), {})

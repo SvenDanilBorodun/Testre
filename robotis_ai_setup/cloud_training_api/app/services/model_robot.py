@@ -31,7 +31,7 @@ _NAME_MAX, _JOINTS_MAX = 64, 20  # a dataset is a stranger's file; dataset_prefl
 
 
 def _name(value) -> bool:
-    return isinstance(value, str) and 0 < len(value) <= _NAME_MAX
+    return isinstance(value, str) and 0 < len(value) <= _NAME_MAX and value.isprintable()      # half a character breaks the answer
 
 
 def _known(robot_type, joint_names) -> dict:

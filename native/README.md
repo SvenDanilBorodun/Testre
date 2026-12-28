@@ -136,7 +136,7 @@ in the app is one list, `edubotics_sources.py::SHIPPED`. The invariants are `.cl
 | `sign.ps1` | signs with the command in `EDUBOTICS_SIGN_CMD`; without it the build is unsigned and says so |
 | `release_gate.py <tag>` | every reason why a build of a tag stops |
 
-**To go back to the version before by hand:** in the app's folder (`%LOCALAPPDATA%\Programs\EduBotics Station` or
+**To go back to the version before by hand,** as long as it lies there (the next installation begins with deleting it): in the app's folder (`%LOCALAPPDATA%\Programs\EduBotics Station` or
 `C:\Program Files\EduBotics Station`) write the name of the other folder, without `app-`, into `current.txt` and start EduBotics again.
 
 ## Commands (from the repository root)

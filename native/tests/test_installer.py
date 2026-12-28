@@ -315,7 +315,9 @@ def test_a_full_disk_leaves_the_old_version(pc):
     process = ours.setup("4.0.1")
     ours.until(lambda: process.log.exists() and BEGINS in process.log.read_text("utf-8-sig", "replace"), "the setup does not begin")
     with open(volume / "full", "wb") as file:                                  # another program takes the rest, at once
-        file.truncate(shutil.disk_usage(volume).free - (1 << 20))
+        while shutil.disk_usage(volume).free > 2 << 20:
+            with contextlib.suppress(OSError):           # the setup writes meanwhile, and has taken some of it
+                file.truncate(os.fstat(file.fileno()).st_size + shutil.disk_usage(volume).free - (1 << 20))
     assert process.wait(WITHIN_S) not in (0, 7), process.log.read_text("utf-8-sig", "replace")[-3000:]
     assert (ours.current(), ours.versions()) == ("4.0.0", ["app-4.0.0"]) and ours.starts() == "app-4.0.0"
     (volume / "full").unlink()

@@ -657,4 +657,5 @@ def test_constants():
     assert (C.CONNECT_TIMEOUT_S, C.HELLO_HTTP_TIMEOUT_S, C.INFER_HTTP_TIMEOUT_S, C.BYE_TIMEOUT_S) == (10.0, 90.0, 8.0, 1.0)
     assert C.HELLO_ATTEMPTS == 3 and C.BACKOFF_S == (0.5, 1.0, 2.0)
     assert cc.EndInfo._fields == ('kind', 'code', 'reason', 'server_v')
-    assert cc.ClientSnapshot._fields == ('phase', 'ready', 'end', 'rtt_ms_p50', 'gpu_ms_p50', 'failures')
+    assert cc.ClientSnapshot._fields == ('phase', 'ready', 'end', 'rtt_ms_p50', 'gpu_ms_p50', 'failures', 'sent_bytes',
+                                          'made_smaller')

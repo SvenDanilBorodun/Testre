@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "C5-07: the node's own end is the one place that waits for the Hugging Face helper",
+ "changes": [
+  ".claude/rules/inference-hf-worker.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

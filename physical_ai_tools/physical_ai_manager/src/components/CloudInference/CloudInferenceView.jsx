@@ -24,7 +24,11 @@ import '../sucher-pages/inference.css';
 import { useCameraLiveness } from '../../hooks/useCameraLiveness';
 import useCloudInferenceSession from '../../hooks/useCloudInferenceSession';
 import useCloudInferenceState from '../../hooks/useCloudInferenceState';
+import useSignalStatus from '../../hooks/useSignalStatus';
 import useSceneCameraProfile, { sceneCameraProfileOf } from '../../hooks/useSceneCameraProfile';
+import { notSending } from '../../features/cloudInference/robotContract';
+import { cameraRoleLabel } from '../../utils/robotIdentity';
+import { isSignalFresh } from '../../utils/signalStatus';
 import CloudInferencePanel from './CloudInferencePanel';
 import CloudWait from './CloudWait';
 import { cloudCopy, fill } from './cloudCopy';
@@ -37,6 +41,15 @@ const CHIP = 'su-inf-chip';
  * @param {boolean} p.isActive
  * @param {{offered: boolean, enabled: boolean, reason: ?string}} p.cloud
  */
+/** What keeps a loading run waiting beside the model, from the robot's own facts: every camera that sends nothing, else the arm. */
+function waitsForText({ payload, receivedAt }) {
+  if (!isSignalFresh(payload, receivedAt, performance.now())) return null;
+  const silent = notSending(payload);
+  const cameras = silent.filter((s) => s.kind === 'camera').map((s) => cameraRoleLabel(s.name));
+  if (cameras.length > 0) return fill(cloudCopy.waitsFor.camera, { name: cameras.join(' und der ') });
+  return silent.length > 0 ? cloudCopy.waitsFor.follower : null;
+}
+
 export default function CloudInferenceView({ isActive = true, cloud }) {
   const robotType = useSelector((s) => s.tasks.taskStatus.robotType);
   const robotProfile = useSelector((s) => s.tasks.taskStatus.robotProfile);
@@ -48,6 +61,8 @@ export default function CloudInferenceView({ isActive = true, cloud }) {
   const modelScene = sceneCameraProfileOf(useCloudInferenceSession().sceneCameraProfile);
   const robotScene = useSceneCameraProfile({ enabled: isActive });
   const sceneMismatch = modelScene !== null && robotScene !== null && modelScene !== robotScene;
+  const loading = phase === TaskPhase.INFERENCE_LOADING;
+  const signal = useSignalStatus({ enabled: isActive && loading });
   const configured = imageTopicList?.length || 0;
   const rtt = cloudState && cloudState.active && typeof cloudState.rtt_ms_p50 === 'number'
     ? Math.round(cloudState.rtt_ms_p50)
@@ -76,12 +91,12 @@ export default function CloudInferenceView({ isActive = true, cloud }) {
           </div>
           <div className="su-inf__grid">
             <ImageGrid isActive={isActive} />
-            {phase === TaskPhase.INFERENCE_LOADING && (
+            {loading && (
               <div
                 className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
                 data-testid="cloud-loading-overlay"
               >
-                <CloudWait kind="model" tone="dark" robotProfile={robotProfile || robotType} />
+                <CloudWait kind="model" tone="dark" waitsFor={waitsForText(signal)} robotProfile={robotProfile || robotType} />
               </div>
             )}
           </div>

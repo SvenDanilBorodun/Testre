@@ -12,11 +12,14 @@ paths:
   - "native/tests/test_teleop_gates.py"
   - "native/tests/test_link_loss_flow.py"
   - "native/tests/test_leader_lesson.py"
+  - "native/tests/test_leader_and_model.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "native/armlink/edubotics_armlink/link.py"
   - "native/armlink/edubotics_armlink/teleop.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/guarded_glide.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/may_move.py"
+  - "native/engine/edubotics_robot/arm_bridge/rail.py"
   - "native/engine/edubotics_robot/arm_bridge/activation.py"
   - "native/engine/edubotics_robot/arm_bridge/events.py"
   - "native/engine/edubotics_robot/arm_bridge/readings.py"
@@ -43,6 +46,7 @@ _Spec C, C5-01 and C5-02: the V1's leader arm in the native app, what it says an
 - **Whether the arm follows is asked, never remembered** (`Teleop.follows`, the arm link's own word). The rail, the card, the station's row and the node's five gates (`collision_monitor.py::CollisionMonitorMixin.leader_appears_active`) go by that one word. An answer alone proves neither a start nor an end: „busy“ may hide either.
 - **Home, PREPARE, a glide, PREPARE, `teleop_on`.** A leader within `CLOSE_RAD` of what the servos are told is followed at once, without a glide, and a glide begins there as well (`readings.begins_at`): by the reading a hanging arm is elsewhere, and drops first. Else the node plans the way (`guarded_glide.py`: the home glide's ladder over the table, beside the tower, 1 rad/s at most); the bridge moves. The start's bound is the arm link's (0.30 rad, three looks): never a second one here, and none for how fast the leader moves: no hand rests, and what counts is where the leader is when the arm has come (`D-20261227-a-start-asks-for-no-still-leader`).
 - **Of the claw every look takes where it is told to be, of the five arm joints where they stand** (`begins_at` here, `link.py::follows_from` in the arm link). An object holds the claw off its goal: by its reading no start got past one. What holds an arm joint more than 0.30 rad off is in the arm's way, and the student reads that (`FOLLOWER_HELD_UP_DE`, `LEADER_TOO_LOW_DE`).
+- **The leader and a trained model never share the arm, and whoever has it keeps it** (`test_leader_and_model.py`: each pair, through every process). „Leader verbinden“ and „Leader prüfen“ ask one question first, `Teleop._whose_de`: the rail is claimed for only reading the leader as well, and a claim ends a cloud run. A model's start asks `may_move.refusal_de()`, whose answer names the leader (`Rail.refusal_de`: `claimed_de` before `shut_de`). A leader that is broken, unplugged or switched off keeps no model from the arm.
 - **A start that is none ends with `teleop_off`**, or the arm link goes on reading the leader and a late start could still come true after the student has read that there is none.
 - **A leader that is gone costs no activation** (`Teleop.on_teleop_state`): nothing has latched the board yet, so it goes into `hold` at once, inside the second after which it would latch; the robot stays active and the sentence names „Leader verbinden“. What does latch the board is an interrupted motion like any other (`Events.over`).
 - **The student's switch stands across activations** (`switched_on`), and so does the wish: „Leader verbinden“ on a robot that has to be activated first is refused, and the next activation brings the leader. A kit without one ends its activation „aktiv“ after the way home (owner R6).

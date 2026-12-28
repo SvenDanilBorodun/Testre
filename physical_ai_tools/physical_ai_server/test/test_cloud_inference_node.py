@@ -22,19 +22,23 @@ import os
 import textwrap
 import threading
 import types
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
+from physical_ai_server import may_move
 from physical_ai_server import robot_profiles as rp
 from physical_ai_server import signal_status
 from physical_ai_server.data_processing import camera_pictures, hf_token_crypto, record_texts_de
 from physical_ai_server.inference import cloud_client as real_cloud_client
 from physical_ai_server.inference import cloud_contract, cloud_protocol, cloud_schedule, cloud_texts_de
+import test_inference_rail_message as rail_message
 
 _ROOT = Path(__file__).resolve().parents[1] / 'physical_ai_server'
+_REPO = Path(__file__).resolve().parents[3]
 _SERVER_PY = _ROOT / 'physical_ai_server.py'
 _SOURCE = _SERVER_PY.read_text(encoding='utf-8')
 _TREE = ast.parse(_SOURCE)
@@ -48,7 +52,9 @@ POLICY = {'type': 'act', 'expected_cameras': ['gripper', 'scene'],
           'chunk_size': 100, 'n_action_steps': 100, 'state_dim': 6, 'action_dim': 6, 'requires_task': False}
 LIMITS = {'cadence_steps': 5, 'actions_per_chunk': 50, 'aggregate_new_weight': 0.7, 'max_obs_per_s': 8.0,
           'stall_end_s': 15.0, 'resend_after_s': 2.0, 'max_end_in_s': 3300}
-JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5', 'gripper_joint_1']
+# Which model may start on which robot: one table for the page and the robot (spec C, C5-07).
+MODEL_ROBOTS = json.loads((_REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'src' / 'features' / 'cloudInference'
+                           / '__tests__' / 'modelRobotCases.json').read_text(encoding='utf-8'))
 
 
 # ── stubs ───────────────────────────────────────────────────────────────────
@@ -196,6 +202,7 @@ class FakeCloudClient:
         self.closed = []
         self.joined = []
         self.started = False
+        self.sent_bytes = self.made_smaller = 0
         FakeCloudClient.instances.append(self)
 
     def tokens(self):
@@ -207,7 +214,8 @@ class FakeCloudClient:
     def snapshot(self):
         return real_cloud_client.ClientSnapshot(
             phase='ended' if self.end else ('ready' if self.ready else 'connecting'),
-            ready=self.ready, end=self.end, rtt_ms_p50=101.0, gpu_ms_p50=23.0, failures=0)
+            ready=self.ready, end=self.end, rtt_ms_p50=101.0, gpu_ms_p50=23.0, failures=0,
+            sent_bytes=self.sent_bytes, made_smaller=self.made_smaller)
 
     def take_chunks(self):
         out, self.chunks = self.chunks, []
@@ -320,7 +328,7 @@ NS = {
     'json': json, 'contextlib': contextlib, 'TaskStatus': TaskStatus,
     'SendCommand': types.SimpleNamespace(Request=_Req), 'record_texts_de': record_texts_de,
     'COMMAND_LOCK_TIMEOUT_S': _module_constant('COMMAND_LOCK_TIMEOUT_S'),
-    'ON_TIME_TICK_PERIODS': _module_constant('ON_TIME_TICK_PERIODS'), 'signal_status': signal_status,
+    'ON_TIME_TICK_PERIODS': _module_constant('ON_TIME_TICK_PERIODS'), 'may_move': may_move, 'signal_status': signal_status,
     'parse_topic_list_with_names': _parse_topic_list_with_names,
     'DataManager': FakeDataManager, 'SlotSampler': None, 'TakeIntegrity': None,
     'MutuallyExclusiveCallbackGroup': Group, 'QoSProfile': QoSProfile, 'String': String,
@@ -357,11 +365,11 @@ class Node:
         self._cloud_last_end_text = None
         self._cloud_state_pub = Pub(String, cloud_contract.STATE_TOPIC, None)
         self._arm_profile = rp.resolve(profile)
-        self.robot_type = 'omx_f'
+        self.robot_type = self._arm_profile.data_robot_type
         self.robot_profile = profile
         self.params = {'camera_topic_list': [f'{c}:/{c}/image_raw/compressed' for c in cams]}
-        self.total_joint_order = list(JOINTS)
-        self.joint_order = {'joint_order.leader': list(JOINTS)}
+        self.total_joint_order = list(self._arm_profile.joint_names)
+        self.joint_order = {'joint_order.leader': list(self._arm_profile.joint_names)}
         self.timer_manager = None
         self.timers = []
         self.publishers = []
@@ -372,6 +380,7 @@ class Node:
         self._record_cb_group = Group()
         self._hf_token_key = None
         self._token_key_lock = threading.Lock()
+        self._signal_status_boot_mono = CLOCK.t
         self.hf_states_published = 0
         self._setup_timer_callbacks()
 
@@ -426,8 +435,11 @@ def task(fps=30, instr=('',), record=False):
                                  if not record else True, push_to_hub=False)
 
 
-def start(node, tok=TOK, edge=EDGE, info=None):
-    req = types.SimpleNamespace(task_info=info or task(), session_token=tok, edge_token=edge)
+def start(node, tok=TOK, edge=EDGE, info=None, model=None):
+    """``model``: the robot it was trained for, as the page sends it; by default this one."""
+    model = model or {'type': node.robot_type, 'joints': node.total_joint_order}
+    req = types.SimpleNamespace(task_info=info or task(), session_token=tok, edge_token=edge,
+                                model_robot_type=model['type'], model_joint_names=list(model['joints']))
     return node.start_cloud_inference_callback(req, types.SimpleNamespace(success=None, message=None))
 
 
@@ -525,10 +537,107 @@ def test_start_refused_when_busy():
 
 
 def test_start_refuses_non_inferable_profile():
-    node = Node(cams=('scene',), profile='v1_studio')
+    node = Node(cams=('scene',))
+    node._arm_profile = replace(node._arm_profile, capabilities=replace(node._arm_profile.capabilities, inferable=False))
     r = start(node)
     assert (r.success, r.message) == (False, cloud_texts_de.NOT_INFERABLE_DE)
     assert not node.on_inference and FakeCloudClient.instances == []
+
+
+_REFUSALS_DE = {'other_robot': cloud_texts_de.OTHER_ROBOT_DE, 'unknown_robot': cloud_texts_de.OTHER_ROBOT_UNKNOWN_DE}
+
+
+@pytest.mark.parametrize('case', MODEL_ROBOTS['cases'], ids=lambda c: f"{c['robot']}-{c['why']}")
+def test_a_model_starts_on_the_robot_it_was_trained_for(case):
+    """Both arms are six wide and name the same cameras: only what the training stored tells them apart."""
+    node = Node(profile={'v1': 'v1_studio', 'omx': 'omx_full'}[case['robot']])
+    robot = MODEL_ROBOTS['robots'][case['robot']]
+    assert (node.robot_type, node.total_joint_order) == (robot['type'], robot['joints'])
+    r = start(node, model=case['model'])
+    if case['refusal'] is None:
+        assert (r.success, r.message) == (True, cloud_texts_de.STARTED_DE)
+    else:
+        assert (r.success, r.message) == (False, _REFUSALS_DE[case['refusal']])
+        assert not node.on_inference and FakeCloudClient.instances == [] and node.timers == []
+
+
+@pytest.mark.parametrize('refusal', _REFUSALS_DE)
+def test_a_model_of_another_robot_is_refused_before_the_claim(refusal):
+    """And before the envelopes are opened, each of which opens once: the student's next start brings the same page and
+    another model. With the words „another robot“, whatever else runs."""
+    model = next(c['model'] for c in MODEL_ROBOTS['cases'] if (c['robot'], c['refusal']) == ('v1', refusal))
+    node = _keyed(profile='v1_studio')
+    node._mode_lock = None                                    # taking it would raise
+    node.on_workflow = True
+    r = start(node, *_sealed_pair(node), model=model)
+    assert (r.success, r.message) == (False, _REFUSALS_DE[refusal])
+    assert not node.on_inference and FakeCloudClient.instances == []
+    node.on_workflow, node._mode_lock = False, threading.Lock()
+    sealed = _sealed_pair(node)
+    assert not start(node, *sealed, model=model).success and start(node, *sealed).success
+
+
+@pytest.mark.parametrize('source, sentence', [
+    ('camera:scene', 'Die Szenen-Kamera sendet keine Bilder. Prüfe das Kabel der Kamera und starte dann noch einmal.'),
+    ('camera:gripper', 'Die Greifer-Kamera sendet keine Bilder. Prüfe das Kabel der Kamera und starte dann noch einmal.'),
+    ('follower:follower', 'Der Follower-Arm sendet keine Daten. Prüfe Kabel und Stromversorgung des Follower-Arms und '
+                          'starte dann noch einmal.')])
+def test_a_start_beside_a_source_that_is_gone_is_refused_before_the_claim(source, sentence):
+    """Else the student looks at „Das Modell wird geladen“ for two minutes, and a GPU waits with them. Every configured
+    camera counts, also one the model does not use: no observation is made without it."""
+    node = _keyed()
+    node.communicator.last_new[source] = CLOCK.t - signal_status.SOURCE_STOPPED_S
+    r = start(node, *_sealed_pair(node))
+    assert (r.success, r.message) == (False, sentence)
+    assert not node.on_inference and FakeCloudClient.instances == [] and node.timers == []
+    sealed = _sealed_pair(node)
+    assert start(node, *sealed).message == sentence                          # its two envelopes open later all the same
+    node.communicator.last_new.clear()                                       # the plug is back
+    assert start(node, *sealed).success
+
+
+def test_an_arm_that_may_not_move_is_refused_before_the_claim(monkeypatch):
+    """Whoever knows that answers (``may_move``): the native app's arm bridge until „Roboter aktivieren“, and in the older products nobody."""
+    says = ['Bitte drücke zuerst „Roboter aktivieren“.']
+    monkeypatch.setattr(may_move, '_answers', None)
+    may_move.answered_by(lambda: says[0])
+    node = _keyed()
+    sealed = _sealed_pair(node)
+    r = start(node, *sealed)
+    assert (r.success, r.message) == (False, says[0])
+    assert not node.on_inference and FakeCloudClient.instances == [] and node.timers == []
+    says[0] = ''                                                             # pressed
+    assert start(node, *sealed).success                                      # its two envelopes open all the same
+
+
+def test_a_leader_that_rests_refuses_nothing():
+    """The run needs none; one that leads is refused by its own rule."""
+    node = Node()
+    others = node.communicator.source_counters
+    node.communicator.source_counters = lambda: [
+        *others(), {'id': 'leader:leader', 'kind': 'leader', 'name': 'leader', 'new_mono': CLOCK.t - 300.0}]
+    assert start(node).success
+
+
+def test_a_camera_that_is_still_opening_is_waited_for():
+    node = Node()
+    node.communicator.camera_topic_msgs['scene'] = None                      # nothing since the robot's boot
+    CLOCK.t += cloud_schedule.FIRST_MESSAGE_S - 1.0
+    assert start(node).success
+    late = Node()
+    late.communicator.camera_topic_msgs['scene'] = None
+    CLOCK.t += cloud_schedule.FIRST_MESSAGE_S
+    assert start(late).message == cloud_texts_de.source_silent_de('camera', 'Die Szenen-Kamera')
+
+
+def test_a_start_that_names_no_robot_is_an_unknown_model():
+    """A page that does not know the two fields leaves them out, and rosbridge fills in the defaults."""
+    text = (_REPO / 'physical_ai_tools' / 'physical_ai_interfaces' / 'srv' / 'StartCloudInference.srv').read_text(encoding='utf-8')
+    asked = [line.split('#')[0].split() for line in text.split('---')[0].splitlines()]
+    assert [f for f in asked if f and f[1].startswith('model_')] == [
+        ['string', 'model_robot_type'], ['string[]', 'model_joint_names']]
+    for profile, sentence in (('v1_studio', cloud_texts_de.OTHER_ROBOT_UNKNOWN_DE), ('omx_full', cloud_texts_de.STARTED_DE)):
+        assert start(Node(profile=profile), model={'type': '', 'joints': []}).message == sentence
 
 
 def test_start_refuses_a_degraded_node():
@@ -555,8 +664,8 @@ def test_start_refuses_a_bad_connect_or_edge_token_without_echo(tok, edge):
 
 # ── VC-06 (verification round C): the two tokens in the robot envelope ───────
 
-def _keyed():
-    node = Node()
+def _keyed(**kw):
+    node = Node(**kw)
     node._hf_token_key = hf_token_crypto.RobotKey.generate()
     return node
 
@@ -789,6 +898,10 @@ def test_end_inference_steps_are_individually_guarded():
     assert node._end_inference('Text', end_reason='robot_error') is True
     assert node._cloud_run is None and not node.on_inference
     assert end_status(node) == 'Text'
+    node, c = running_node()
+    c.snapshot = lambda: (_ for _ in ()).throw(RuntimeError('x'))            # the log line's numbers
+    assert node._end_inference('Text', end_reason='robot_error') is True
+    assert [reason for reason, _ in c.closed] == ['robot_error'] and end_status(node) == 'Text'
 
 
 # ── server / transport ends ─────────────────────────────────────────────────
@@ -1023,6 +1136,41 @@ def test_the_tick_sends_the_queues_next_row():
     for k in range(49):
         assert np.array_equal(conv.next_actions[k], rows[k + 1])
     assert conv.next_actions[49] is None
+
+
+def _rail_of_a_run(profile):
+    """What a run of 60 ticks sends that robot's arm when only its first chunk ever comes, through the real converter:
+    per message each point's time and joints."""
+    node = Node(profile=profile)
+    assert start(node).success
+    node.data_manager.data_converter = rail_message._converter_class()()
+    node.data_manager.data_converter.set_action_duration_from_fps(30)
+    node.joint_topic_types = {'leader': rail_message.JointTrajectory}
+    client().ready = (dict(POLICY), dict(LIMITS))
+    tick(node)
+    client().chunks = [(0, 0, chunk(0))]
+    tick(node, 60)
+    sent = [action['leader'] for action in node.communicator.actions]
+    assert all(msg.joint_names == list(node._arm_profile.joint_names) for msg in sent)
+    return [[(point.time_from_start.sec, point.time_from_start.nanosec, point.positions) for point in msg.points] for msg in sent]
+
+
+def test_the_v1_tick_sends_the_next_row():
+    sent, rows = _rail_of_a_run('v1_studio'), chunk(0).astype(float).tolist()
+    assert sent == [[(0, 0, rows[k]), (0, int(1e9 / 30), rows[k + 1])] for k in range(49)] + [[(0, 0, rows[49])]]
+
+
+@pytest.mark.parametrize('profile', ['omx_full', 'omx_follower'])
+def test_the_omx_tick_sends_the_next_row_too(profile):
+    """One form for every robot (owner F9): a form proven closer to the teleoperation changes all of them."""
+    assert _rail_of_a_run(profile) == _rail_of_a_run('v1_studio')
+
+
+def test_the_log_says_what_the_run_sent():
+    node, c = running_node()
+    c.sent_bytes, c.made_smaller = 1_234_567, 12
+    node._end_inference('')
+    assert ('info', 'Cloud inference ended (robot_stop): 1234567 bytes of observations sent, 12 pictures made smaller for it') in node.log.lines
 
 
 def test_the_tick_reads_the_plan_only_through_next_row():

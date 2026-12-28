@@ -259,7 +259,7 @@ class ServiceCase(BoundedTestCase):
                                           robot_type='omx_f', _init_hf_api_worker=lambda: None,
                                           get_logger=lambda: types.SimpleNamespace(info=lambda *a: None))
         self.cleanups = []
-        self.node._cleanup_hf_api_worker_with_threading = lambda: self.cleanups.append(1)
+        self.node._cancel_hf_api_worker = lambda: self.cleanups.append(1)
         self.token = TOKEN_A
         self.states = {}
         self.account = 'lena'

@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-28",
+ "reason": "The leader and a trained model on one arm: who has it keeps it, and the join of C5-02 with C5-07",
+ "changes": [
+  ".claude/rules/native-leader.md: paths added ['native/tests/test_leader_and_model.py']",
+  ".claude/rules/native-leader.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/may_move.py', 'native/engine/edubotics_robot/arm_bridge/rail.py']",
+  ".claude/rules/native-leader.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

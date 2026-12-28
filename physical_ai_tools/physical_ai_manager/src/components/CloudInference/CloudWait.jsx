@@ -10,7 +10,9 @@
 //                 features/cloudInference/controller.js). Usually seconds; in a
 //                 GPU shortage it was measured at up to several minutes.
 //   kind 'model'  the robot reports INFERENCE_LOADING: it connects and the model
-//                 loads on the GPU until the first plan arrives.
+//                 loads on the GPU until the first plan arrives. A camera or an
+//                 arm that sends nothing holds that up too, for two minutes at
+//                 most: `waitsFor` names it instead.
 //
 // What it shows: a small picture (your robot, three dots, the cloud — an
 // indeterminate movement, never a bar: nobody knows how far a GPU start has
@@ -160,10 +162,11 @@ function Picture({ robotProfile, reduced }) {
  * @param {?number} [p.startedAt]     ms (Date.now()); the mount when absent
  * @param {number}  [p.attempt]       the page's current attempt (1 = the first)
  * @param {number}  [p.attempts]      attempts in total; without it no retry line
+ * @param {?string} [p.waitsFor]      what keeps the robot waiting, a sentence; null: the model
  * @param {?string} [p.robotProfile]  the robot's profile id, for the sprite (Sucher)
  */
 export default function CloudWait({
-  kind = 'gpu', tone = 'light', startedAt = null, attempt = 1, attempts = null, robotProfile = null,
+  kind = 'gpu', tone = 'light', startedAt = null, attempt = 1, attempts = null, waitsFor = null, robotProfile = null,
 }) {
   const texts = waitTexts(kind);
   const seconds = useElapsedSeconds(startedAt);
@@ -171,7 +174,7 @@ export default function CloudWait({
   const showRetry = kind !== 'model'
     && Number.isInteger(attempt) && attempt >= 2
     && Number.isInteger(attempts) && attempts >= attempt;
-  const showLong = seconds >= texts.longAfterS;
+  const showLong = !waitsFor && seconds >= texts.longAfterS;
 
   return (
     <div
@@ -182,15 +185,15 @@ export default function CloudWait({
     >
       <Picture robotProfile={robotProfile} reduced={reduced} />
       <div className="ciw-text" role="status" aria-live="polite" aria-atomic="false">
-        <div className="ciw-title">{texts.title}</div>
-        <div className="ciw-sub">{texts.sub}</div>
+        <div className="ciw-title">{waitsFor ? cloudCopy.waitsFor.title : texts.title}</div>
+        <div className="ciw-sub">{waitsFor || texts.sub}</div>
         {showRetry && (
           <div className="ciw-retry" data-testid="cloud-wait-retry">
             <Icon name="refresh" size={13} className="ciw-retry-icon" />
             <span>{fill(cloudCopy.waiting.retry, { n: attempt, total: attempts })}</span>
           </div>
         )}
-        <div className="ciw-line">{texts.what}</div>
+        {!waitsFor && <div className="ciw-line">{texts.what}</div>}
         <div className="ciw-line">{texts.normal}</div>
         {showLong && <div className="ciw-line ciw-long" data-testid="cloud-wait-long">{texts.long}</div>}
       </div>

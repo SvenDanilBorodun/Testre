@@ -179,7 +179,6 @@ def story(asks: str, what: str, at, standing: bool, patch) -> tuple:
             beside.join(0.2)
         WATCH.at, WATCH.then = at, then
         ways = {"the press": lambda: rig.bridge.activation._on_request(None, Response()),
-                "the way home": lambda: rig.bridge.home._on_request(None, Response()),
                 "the torque service": lambda: torque_service(rig),
                 "the start": lambda: (setattr(rig.bridge.power, "by_itself", True), rig.bridge.power.tick())}
 
@@ -234,7 +233,7 @@ def wrong(what: str, asked: bool, after: list, card: str, state: str) -> list:
     return bad
 
 
-WAYS = ["the press", "the way home", "the torque service", "the start"]
+WAYS = ["the press", "the torque service", "the start"]
 
 
 @pytest.mark.stack
@@ -244,7 +243,7 @@ def test_whatever_falls_into_any_wait_is_seen_before_the_board_is_asked(asks, wh
     with pytest.MonkeyPatch.context() as patch:
         places, _, _, card, state = story(asks, "stop", None, True, patch)
     assert (card, state) in {"the press": [("active", "hold")]}.get(asks, [("idle", "hold"), ("failed", "hold")]), "undisturbed"
-    assert len(places) >= {"the press": 9, "the way home": 5}.get(asks, 4), places
+    assert len(places) >= {"the press": 9}.get(asks, 4), places
     record_property("waits", len(places))
     found, missed = [], []
     for at in places:

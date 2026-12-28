@@ -89,16 +89,16 @@ def test_caps_json_exact_follower():
 
 # The V1 manifest, byte for byte (21 keys; the OMX sends 18).
 _V1_MANIFEST = (
-    '{"recordable":true,"editable":true,"trainable":true,"inferable":false,'
+    '{"recordable":true,"editable":true,"trainable":true,"inferable":true,'
     '"roboter_studio":true,"has_leader":true,"arm_joints":5,'
     '"joint_names":["joint1","joint2","joint3","joint4","joint5","RL_joint"],'
     '"urdf_asset_id":"v1","gripper_open_rad":0.9,"gripper_closed_rad":0.0,'
     '"display_de":"V1","camera_roles":["scene","gripper"],'
-    '"code_languages":["python","java"],"cloud_inference":false,'
+    '"code_languages":["python","java"],"cloud_inference":true,'
     '"reach_inner_m":0.1,"reach_outer_m":0.34,"reach_sector_deg":[-90,90],'
     '"sim_close_threshold_rad":0.5,"tool_tip_tracks_gripper":true,'
     '"help_de":"Der 5-Achs-Arm V1 von EduBotics. Greifen und Programmieren im Roboter '
-    'Studio; mit einem Leader-Arm auch Aufnahme und Training."}'
+    'Studio, trainierte Modelle ausführen; mit einem Leader-Arm auch Aufnahme und Training."}'
 )
 
 
@@ -328,13 +328,12 @@ def test_resolve_v1():
     assert prof.pickup_close_rad is None
 
 
-def test_the_v1_records_and_is_trained():
+def test_the_v1_records_is_trained_and_runs_its_model():
     """The family's switches; whether THIS kit has a leader is the arm bridge's word."""
     caps = rp.resolve('v1_studio').capabilities
     assert (caps.roboter_studio, caps.has_leader) == (True, True)
     assert (caps.recordable, caps.editable, caps.trainable) == (True, True, True)
-    # Until another robot's model is refused (spec C, C5-07).
-    assert caps.inferable is False
+    assert caps.inferable is True      # another robot's model is refused at its start (spec C, C5-07)
 
 
 def test_v1_shares_a_point_width_with_omx_and_is_still_distinguishable():

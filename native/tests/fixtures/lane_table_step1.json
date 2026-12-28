@@ -124,7 +124,8 @@
    "value": "hf_status",
    "callback": "self._hf_status_timer_callback",
    "group": {
-    "group": "default"
+    "group": "self._hf_worker_cb_group",
+    "kind": "MutuallyExclusiveCallbackGroup"
    },
    "period": "2.0"
   },
@@ -265,7 +266,8 @@
    "value": "/huggingface/control",
    "callback": "self.control_hf_server_callback",
    "group": {
-    "group": "default"
+    "group": "self._hf_worker_cb_group",
+    "kind": "MutuallyExclusiveCallbackGroup"
    }
   },
   {

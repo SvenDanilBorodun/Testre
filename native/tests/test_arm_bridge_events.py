@@ -61,7 +61,7 @@ def test_every_code_reaches_the_page_in_spec_b_s_words(rig):
         assert bool(sentence) == code.displayed
         for arrives in ("event", "refusal", "verdict"):
             events._said.clear()
-            rig.bridge.rail.open(rig.bridge.rail.generation)
+            rig.opens()
             before, said = len(rig.notices()), [sentence] if code.displayed else []
             if arrives == "event" and code.name != "boot":
                 events.on_event(Event(code.name, sentence))
@@ -293,8 +293,7 @@ def test_what_the_bridge_serves_has_the_arm_side_s_names_and_types(monkeypatch):
             kind = getattr(entity, "msg_type", None) or entity.srv_type
             package, group = kind.__module__.split(".")[:2]
             served[getattr(entity, "srv_name", None) or entity.topic_name] = f"{package}/{group}/{kind.__name__}"
-    not_the_page_s = {"/leader/joint_trajectory": "trajectory_msgs/msg/JointTrajectory", "/v1/home": "std_srvs/srv/Trigger",
-                      "/edubotics/home_arm": "std_srvs/srv/Trigger", "/v1/set_torque": "std_srvs/srv/SetBool",
+    not_the_page_s = {"/leader/joint_trajectory": "trajectory_msgs/msg/JointTrajectory", "/v1/set_torque": "std_srvs/srv/SetBool",
                       "/dynamixel_hardware_interface/set_dxl_torque": "std_srvs/srv/SetBool",
                       "/leader/action": "trajectory_msgs/msg/JointTrajectory",            # the recorder's (C5-01)
                       "/edubotics/teleop_state": "std_msgs/msg/String"}

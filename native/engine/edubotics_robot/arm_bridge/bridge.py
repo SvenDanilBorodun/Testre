@@ -103,7 +103,6 @@ class ArmBridge:
         self.leader_action.attach(node, self._publish)
         self.activation.attach(node, self._publish, services, ticks)
         Services(self.rail, self.power, self.motions, self.events.over).attach(node, services)
-        self.home.attach(node, services)
         self.tower.attach(node)
         node.create_timer(TICK_S, self._tick, callback_group=ticks)
         self.node = node
@@ -261,7 +260,7 @@ class ArmBridge:
             return state.sentence_de or driver.agent.MSG_NO_JOINTS, True
         if self.teleop.follows:
             return driver.agent.MSG_TELEOP_ALREADY_RUNNING, False
-        if self.rail.in_setpoint or getattr(self._server(), "on_inference", False):
+        if self.rail.has_a_run:
             return texts_de.RUN_IS_ON_DE, False
         if not seen:
             return self._why_unseen().sentence_de, True

@@ -20,6 +20,7 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE / "tools"), str(HERE)]
+import a_cloud  # noqa: E402
 import family  # noqa: E402
 import product_path  # noqa: E402,F401  (the app's roots)
 import studio_lesson as studio  # noqa: E402
@@ -41,15 +42,12 @@ def wait_for(seconds: float) -> dict:
 
 MOVES = (studio.GO_HOME, wait_for(0.1))
 POINTS = json.dumps([[0.0, 0.64, 0.64, 0.0, 0.0, 0.9, 0.0], [0.1, 0.7, 0.7, 0.0, 0.0, 0.9, 1.0]])
-CLOUD_START = {"session_token": "s" * 43, "edge_token": "e" * 32, "task_info": {
+CLOUD_START = {"session_token": "s" * 43, "edge_token": "e" * 32, **a_cloud.V1, "task_info": {
     "task_name": "modell", "task_type": "inference", "user_id": "anna", "task_instruction": ["Lege den Würfel ab."], "fps": 30}}
 RECORD_START = {"command": 1, "task_info": {
     "task_name": "x", "task_type": "record", "user_id": "anna", "task_instruction": ["x"], "fps": 30, "warmup_time_s": 1,
     "episode_time_s": 2, "reset_time_s": 1, "num_episodes": 1, "push_to_hub": False, "private_mode": True,
     "use_optimized_save_mode": True}}
-# A cloud run on a V1 is feat/native-v1-models'; the gate is behind the question whether the robot has one.
-A_V1_THAT_INFERS = ("(lambda n, d: setattr(n, '_arm_profile', d.replace(n._arm_profile, capabilities=d.replace("
-                    "n._arm_profile.capabilities, inferable=True))))(node('physical_ai_server'), __import__('dataclasses')) or 1")
 
 
 @pytest.fixture(autouse=True)
@@ -77,18 +75,25 @@ def led(tmp_path):
         yield lesson
 
 
+@pytest.fixture
+def a_silent_cloud():
+    """A run loads until somebody ends it, and no test asks the real one for anything."""
+    with a_cloud.Cloud() as cloud:
+        cloud.silent = True
+        yield cloud
+
+
 def test_a_real_program_is_refused_while_teleop_is_on(led):
     """And everything else that would move the arm, each with the sentence it had; what moves nothing is not. Then the leader is
     switched off, and each of them works at once."""
     page = led.page
-    assert page.inside(A_V1_THAT_INFERS)
     before = orders(led)
     refused = {"a program": led.tries_to_start(*MOVES)[1], "a jog": led.jogs(delta=0.05), "the way home by hand": led.jogs(mode="home"),
                "guiding": led.guides(True), "a recording by hand": led.records("start"), "a playback": led.plays(POINTS),
                "a cloud run": page.call("/edubotics/cloud_inference/start", **CLOUD_START)}
     assert not [what for what, answer in refused.items() if answer["success"]], refused
     assert refused["a program"]["message"].startswith("Roboter Studio kann nicht starten, solange der Leader-Arm aktiv ist.")
-    assert refused["a cloud run"]["message"] == cloud_texts_de.LEADER_ACTIVE_DE
+    assert refused["a cloud run"]["message"] == texts_de.LEADER_LEADS_DE
     by_hand = {answer["message"] for what, answer in refused.items() if what not in ("a program", "a cloud run")}
     assert len(by_hand) == 1 and by_hand.pop().startswith("Handbetrieb nicht möglich, solange der Leader-Arm aktiv ist.")
     assert page.notices() == [], "the page shows each answer itself"
@@ -281,10 +286,11 @@ def test_a_program_that_moves_the_arm_keeps_the_leader_away(led):
     assert led.presses_leader("enable")["ok"]
 
 
-def test_a_cloud_run_ends_when_the_leader_leads(led):
+def test_a_cloud_run_ends_when_the_leader_leads(led, a_silent_cloud):
     """Nothing in the app lets the two meet; the node's own look, once a second, is behind that."""
     page = led.page
-    assert led.presses_leader("disable")["ok"] and page.inside(A_V1_THAT_INFERS)
+    a_cloud.is_called_by(page, a_silent_cloud)
+    assert led.presses_leader("disable")["ok"]
     page.inside("setattr(node('physical_ai_server'), '_preflight_contract', lambda *given: None) or 1")
     started = page.call("/edubotics/cloud_inference/start", **CLOUD_START)
     assert started["success"], started
@@ -296,7 +302,7 @@ def test_a_cloud_run_ends_when_the_leader_leads(led):
     assert time.monotonic() - begun < 1.0 + 1.0, "a second, one tick, and the way to the page"
 
 
-def test_a_kit_without_a_leader_activates_to_home_and_runs_a_program(tmp_path):
+def test_a_kit_without_a_leader_activates_to_home_and_runs_a_program(tmp_path, a_silent_cloud):
     """Owner R6. And a leader that is plugged in afterwards leads without a new start."""
     with studio.Lesson(tmp_path) as lesson:
         page = lesson.page
@@ -311,9 +317,8 @@ def test_a_kit_without_a_leader_activates_to_home_and_runs_a_program(tmp_path):
 
         assert lesson.end_of(lesson.starts(*MOVES)) == ("finished", "")
         assert lesson.jogs(delta=0.1)["success"] and lesson.guides(True)["success"] and lesson.guides(False)["success"]
-        assert page.inside(A_V1_THAT_INFERS)
-        assert page.call("/edubotics/cloud_inference/start", **CLOUD_START)["message"] != cloud_texts_de.LEADER_ACTIVE_DE
-        page.until(lambda: not page.inside("node('physical_ai_server').on_inference"))
+        a_cloud.is_called_by(page, a_silent_cloud)
+        assert page.call("/edubotics/cloud_inference/start", **CLOUD_START)["success"] and a_cloud.stop(page)["success"]
 
         before = orders(lesson)
         answer = lesson.presses_leader("enable")

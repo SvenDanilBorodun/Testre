@@ -1454,7 +1454,7 @@ class DatenService:
         if what not in C.CANCEL_WHAT:
             raise _invalid()
         if what == 'upload':
-            cleanup = getattr(self.node, '_cleanup_hf_api_worker_with_threading', None)
+            cleanup = getattr(self.node, '_cancel_hf_api_worker', None)
             if cleanup is not None:
                 cleanup()
             with self._lock:

@@ -173,7 +173,7 @@ class _Node:
     def get_logger(self):
         return self._logger
 
-    def _cleanup_hf_api_worker_with_threading(self):
+    def _cancel_hf_api_worker(self):
         self.cleanup_calls += 1
         if self._cleanup_raises is not None:
             raise self._cleanup_raises

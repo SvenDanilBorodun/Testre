@@ -25,7 +25,7 @@ ones, brightness of 255, and by how many milliseconds our clock ran away from Me
 
 | # | Do | What must come | Which assumption falls if not |
 |---|---|---|---|
-| B2 | Show each camera; reload the page five times; close it. Write down the seconds of each open | the picture within 15 s, after a reload at once; the LED goes out within 2 s of closing. An open of more than 60 s: the bound `cameras.OPEN_HUNG_S` of 120 s is too small | a browser ends its stream; an open takes less than half the bound |
+| B2 | Show each camera; reload the page five times; close it. Write down the seconds of each open | the picture within 15 s, after a reload at once; the LED goes out within 2 s of closing. An open of more than 60 s: the bound `cameras.OPEN_HUNG_S` of 120 s is too small. More than 40 s: a trained model's start refuses a camera that is still opening too early, `cloud_schedule.FIRST_MESSAGE_S` of 80 s goes up | a browser ends its stream; an open takes less than half the bound |
 | B3 | Pull the shown camera | black within 5 s, one line „Die Kamera-Vorschau wurde beendet: …" | OpenCV's reads fail at once after a pull |
 | B4 | Tick „Turm-Kamera" with the tower camera | within 20 s „ein"; the line „Turm-Kamera-Prüfung: Windows liefert MJPG 1920×1080 …, Direktdurchleitung aktiv" | Media Foundation chooses 1080p MJPG by size and rate |
 | B5 | The same with the wrist camera | „kein Bild mit 1920 × 1080 Bildpunkten", the box stays off | |

@@ -53,7 +53,7 @@ class Teleop:
         the leader. ``notice(code, sentence)``: what a student reads at once. ``changed()``: the card and the station's row say
         something else from now on."""
         self._link, self._rail, self._power, self._motions, self._action = link, rail, power, motions, action
-        self._server, self._activated, self._found, self._notice, self._changed = server, activated, found, notice, changed
+        self._activated, self._found, self._notice, self._changed = activated, found, notice, changed
         self._sync = SyncGlide(link, readings, rail, server, lambda: self.follows, found, closing)
         self._turn = threading.Lock()            # one start or check at a time
         self._starts = False                     # a start has it
@@ -149,15 +149,20 @@ class Teleop:
 
     def _why_not(self) -> str:
         """Why the leader does not get the arm now; empty: it may."""
-        if self._rail.claimed:
-            return texts_de.LEADER_NOT_NOW_DE
+        if why_de := self._whose_de():
+            return why_de
         if not self._activated():
             return texts_de.ACTIVATE_FIRST_DE
+        return texts_de.LOCK_THE_ARM_FIRST_DE if self._power.wanted() else ""
+
+    def _whose_de(self) -> str:
+        """Who has the arm now, for whoever wants it; empty: nobody. Only to read the leader the rail is claimed as well, and a claim
+        ends a cloud run."""
+        if self._rail.claimed:
+            return texts_de.LEADER_NOT_NOW_DE
         if self._motions.under_way():
             return texts_de.PROGRAM_HAS_THE_ARM_DE
-        if getattr(self._server(), "on_inference", False):
-            return texts_de.RUN_HAS_THE_ARM_DE
-        return texts_de.LOCK_THE_ARM_FIRST_DE if self._power.wanted() else ""
+        return texts_de.RUN_HAS_THE_ARM_DE if self._rail.has_a_run else ""
 
     # ── it ends ────────────────────────────────────────────────────────────
     def disable(self) -> Answer:
@@ -217,7 +222,9 @@ class Teleop:
         if self.follows:
             position = self._action.position
         else:
-            if self._rail.claimed or self._motions.under_way() or not self._turn.acquire(blocking=False):
+            if why_de := self._whose_de():
+                return Answer(False, "not_now", why_de)
+            if not self._turn.acquire(blocking=False):
                 return Answer(False, "not_now", texts_de.LEADER_NOT_NOW_DE)
             try:
                 found = self._prepares()

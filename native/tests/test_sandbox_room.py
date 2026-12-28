@@ -235,6 +235,27 @@ def test_a_print_without_end_keeps_nobody_busy_with_reading_it(rig):
 
 
 @pytest.mark.depsfree
+def test_a_program_that_prints_a_few_hundred_lines_at_once_waits_for_nobody(rig, monkeypatch):
+    """The breath is taken behind lines nobody is shown, and only there."""
+    monkeypatch.setattr(run, "DROP_PAUSE_S", 60.0)
+    program = rig.run(f"for n in range({run.L.STDOUT_BURST_LINES}):\n    print(n)\n").wait(20.0)
+    assert program.said == [str(n) for n in range(run.L.STDOUT_BURST_LINES)] and program.end == {"ev": "exited", "code": 0}
+
+
+@pytest.mark.depsfree
+def test_what_a_pupil_is_shown_of_a_print_without_end_is_whole_and_in_order(rig):
+    program = rig.start("n = 0\nwhile True:\n    print(n)\n    n += 1\n")
+    program.until(lambda: len(program.said) > run.L.STDOUT_BURST_LINES + 20)
+    rig.ask({"ev": "kill", "run_id": program.run_id})
+    shown, burst = program.wait().said, run.L.STDOUT_BURST_LINES
+    assert shown[:burst] == [str(n) for n in range(burst)], "nothing is missing before he is told"
+    later = [line for line in shown[burst:] if line != product.supervisor._STDOUT_DROP_NOTICE_DE]
+    assert len(later) in (len(shown) - burst - 1, len(shown) - burst), "told once"
+    numbers = [int(line) for line in later[:-1]]                # the last one may be cut by the „Stopp“
+    assert numbers == sorted(set(numbers)) and all(line.isdigit() for line in later[:-1]), "whole lines, none twice, none out of its place"
+
+
+@pytest.mark.depsfree
 def test_what_the_last_one_left_is_deleted_beside_the_next_one(rig, monkeypatch):
     """„Stopp“ and „Start“ in one breath: a folder that takes its time to go lies out of reach by then."""
     clearing = sandbox_rig.Clearing(monkeypatch)

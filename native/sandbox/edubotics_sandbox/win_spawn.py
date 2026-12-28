@@ -5,9 +5,10 @@
 """The wall around a student's program on Windows (spec C, C6-03): an AppContainer in a Job Object. The standard library only.
 
 **The AppContainer** is another security principal than the user: no network, no file, no other process, Low integrity,
-except where an access list names its package SID (the sandbox's own folder; ``code_transport``: the run's pipe). It gets no capability, whatever a program would like to do. Its name is ONE constant (``CONTAINER_NAME``) and the SID
-follows from the name alone, so one entry of the per-machine installer serves every account; its profile, with the one
-folder it may write, is each account's own.
+except where an access list names its package SID (the sandbox's own folder; ``code_transport``: the run's pipe). It gets
+no capability, whatever a program would like to do. Its name is ONE constant (``CONTAINER_NAME``) and the SID follows from
+the name alone, so one entry of the installer's serves every account; its profile, with the one folder it may write, is each
+account's own.
 
 **The Job Object** holds the program and all it starts: how much memory, how many processes, which share of the
 processors, nothing of the user interface outside it, no way out (no breakaway is allowed), and an end for all of them

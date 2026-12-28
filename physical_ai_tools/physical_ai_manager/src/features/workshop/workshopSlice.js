@@ -124,6 +124,8 @@ const initialState = {
   // never saved), whatever is selected. `saving`: a save was on its way, and
   // the page coming up waits for its answer (leftWorkSaved).
   leftWork: null,
+  // The page that is up holds something that is not saved (it says so itself).
+  unsavedOnPage: false,
   // One more with every student. A page is taken down AFTER the sign-out has
   // emptied this slice, and what it hands over then is the last student's.
   studentEpoch: 0,
@@ -408,6 +410,9 @@ const workshopSlice = createSlice({
       }
       state.selectedWorkflowId = next;
     },
+    setUnsavedOnPage: (state, action) => {
+      state.unsavedOnPage = action.payload;
+    },
     leaveWork: (state, action) => {
       const { epoch, work } = action.payload;
       if (epoch === state.studentEpoch) state.leftWork = work;
@@ -419,12 +424,16 @@ const workshopSlice = createSlice({
     // `workflowId` is the row it wrote (null: it failed), `same` whether what
     // was left is what it sent.
     leftWorkSaved: (state, action) => {
-      const { epoch, workflowId, savedAt, same } = action.payload;
+      const {
+        epoch, workflowId, savedAt, rowStamp, same,
+      } = action.payload;
       if (epoch !== state.studentEpoch || !state.leftWork) return;
       state.leftWork.saving = false;
       if (!workflowId) return;
       state.leftWork.workflowId = workflowId;
       state.leftWork.savedAt = savedAt;
+      state.leftWork.rowStamp = rowStamp;
+      state.leftWork.unchecked = false;
       state.leftWork.saved = same;
     },
     setUnsavedBlocklyJson: (state, action) => {
@@ -468,6 +477,7 @@ const workshopSlice = createSlice({
       state.selectedWorkflowId = null;
       state.unsavedBlocklyJson = null;
       state.leftWork = null;
+      state.unsavedOnPage = false;
       state.studentEpoch += 1;
       // A half-finished tutorial AND the toolbox restriction it imposes.
       // `setActiveTutorial({id:null})` alone does NOT clear restrictedBlocks,
@@ -534,6 +544,7 @@ export const {
   setDebuggerWarnings,
   setSelectedWorkflowId,
   openWorkflow,
+  setUnsavedOnPage,
   leaveWork,
   takeLeftWork,
   leftWorkSaved,
@@ -557,6 +568,12 @@ export const {
  */
 export const selectWorkflowRunning = (state) =>
   state.workshop.runState === 'running' || state.workshop.paused === true;
+
+/** Is there unsaved work in Roboter Studio, on the page or left there before another tab? */
+export const selectHasUnsavedWork = (state) => {
+  const { unsavedOnPage, leftWork } = state.workshop;
+  return unsavedOnPage || (!!leftWork && !leftWork.saved && (leftWork.unsaved || leftWork.saving));
+};
 
 /**
  * Is a calibration capture under way that leaving would throw away? True

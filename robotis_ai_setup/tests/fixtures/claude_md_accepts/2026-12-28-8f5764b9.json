@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-28",
+ "reason": "The code draft's hook loads the rule that governs it",
+ "changes": [
+  ".claude/rules/studio-editor-state.md: paths added ['physical_ai_tools/physical_ai_manager/src/components/Workshop/code/useCodeAutosave.js']"
+ ]
+}

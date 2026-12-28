@@ -90,7 +90,7 @@ function TemplatePicker({ onPicked, lockedReason = null, mayReplace = () => true
                 </div>
                 <button
                   type="button"
-                  onClick={() => onPicked && mayReplace() && onPicked(w)}
+                  onClick={() => onPicked && mayReplace(w.id) && onPicked(w)}
                   disabled={!!lockedReason}
                   title={lockedReason || undefined}
                   className="text-xs px-3 py-1.5 rounded-md bg-[var(--accent-wash)] text-[var(--accent-ink)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50 disabled:cursor-not-allowed"

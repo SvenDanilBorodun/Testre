@@ -193,8 +193,11 @@ test.each([
     + 'Kommt die Datei aus einer neueren Version, bitte EduBotics auf diesem PC aktualisieren.'],
   [deep('shadow'), '„programm.json“ wurde nicht geöffnet: Diese EduBotics-Version kennt den Block „math_from_2030“ nicht. '
     + 'Kommt die Datei aus einer neueren Version, bitte EduBotics auf diesem PC aktualisieren.'],
-  [{ name: 'paket' }, 'In „programm.json“ ist kein Programm. Importieren kannst du eine Datei, die mit „Exportieren“ gespeichert wurde.'],
-  ['Hallo Welt', 'In „programm.json“ ist kein Programm. Importieren kannst du eine Datei, die mit „Exportieren“ gespeichert wurde.'],
+  [{ name: 'paket' }, 'In „programm.json“ sind keine Blöcke. Importieren kannst du eine Datei mit Blöcken, die mit „Exportieren“ gespeichert wurde.'],
+  ['Hallo Welt', 'In „programm.json“ sind keine Blöcke. Importieren kannst du eine Datei mit Blöcken, die mit „Exportieren“ gespeichert wurde.'],
+  // What „Exportieren" writes of a canvas that holds a Ziel and no block.
+  [{ 'edubotics-destinations': { version: 1, entries: [] } }, 'In „programm.json“ sind keine Blöcke. Importieren kannst du eine Datei mit Blöcken, die mit „Exportieren“ gespeichert wurde.'],
+  [{ ...SAVED, variables: 'x' }, '„programm.json“ ist beschädigt und wurde nicht geöffnet.'],
   [DAMAGED, '„programm.json“ ist beschädigt und wurde nicht geöffnet.'],
 ])('the sentence names the file and what is wrong with it (%#)', async (content, sentence) => {
   await opened('wf-1');
@@ -258,6 +261,21 @@ describe('a file that is a program', () => {
     await settled();
     await imports(exported);
     expect(slimSavePayload(Blockly.serialization.workspaces.save(canvas()))).toEqual(slimSavePayload(exported));
+  });
+
+  test.each([['a word', 'x'], ['true', true], ['an object', {}]])('opens without a backpack that was broken by hand (%s)', async (_name, backpack) => {
+    await opened('wf-1');
+    await imports({ ...OTHER, backpack });
+    expect(types()).toEqual(types(OTHER));
+    expect([said.error.mock.calls, said.success.mock.calls.length]).toEqual([[], 1]);
+    expect(Blockly.serialization.workspaces.save(canvas())['edubotics-destinations'].entries).toEqual(OTHER['edubotics-destinations'].entries);
+  });
+
+  test('brings the backpack that is in it', async () => {
+    await opened('wf-1');
+    const backpack = ['{"kind":"edubotics_home"}'];
+    await imports({ ...OTHER, backpack });
+    expect(Blockly.serialization.workspaces.save(canvas()).backpack).toEqual(backpack);
   });
 
   test('is not opened while a program runs', async () => {
@@ -331,6 +349,17 @@ describe.each(WAYS)('another program through %s', (_way, goes, there) => {
     expect(window.confirm).not.toHaveBeenCalled();
     expect(types()).toEqual(there);
   });
+});
+
+test('„Öffnen" of the program that is open and changed: nothing to lose, no question, and nothing changes', async () => {
+  shelf.workflows = [ROWS['wf-1'], ROWS['wf-2']];
+  await opened('wf-1');
+  await adds('edubotics_open_gripper');
+  const before = types();
+  await click(screen.getByRole('button', { name: /^Öffnen/ }));
+  await click(rowButton('Eins'));
+  expect(window.confirm).not.toHaveBeenCalled();
+  expect([types(), status()]).toEqual([before, 'Nicht gespeichert']);
 });
 
 // Blockly's own load empties the canvas first and, when it throws, leaves the undo switched off for every canvas.

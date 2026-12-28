@@ -208,7 +208,8 @@ export const DE = {
   TOOLBAR_EXPORT: 'Exportieren',
   TOOLBAR_IMPORT: 'Importieren',
   // loadProgram.js: what is wrong with a chosen file (%1 its name, %2 the block type nobody here knows).
-  IMPORT_NO_PROGRAM: 'In „%1“ ist kein Programm. Importieren kannst du eine Datei, die mit „Exportieren“ gespeichert wurde.',
+  IMPORT_NO_BLOCKS:
+    'In „%1“ sind keine Blöcke. Importieren kannst du eine Datei mit Blöcken, die mit „Exportieren“ gespeichert wurde.',
   IMPORT_UNKNOWN_BLOCK:
     '„%1“ wurde nicht geöffnet: Diese EduBotics-Version kennt den Block „%2“ nicht. Kommt die Datei aus einer neueren '
     + 'Version, bitte EduBotics auf diesem PC aktualisieren.',
@@ -225,6 +226,17 @@ export const DE = {
     'Browser-Speicher voll. Bitte einige gespeicherte Workflows löschen oder Cache leeren.',
   AUTOSAVE_TOO_BIG:
     'Dieser Workflow ist zu groß zum Speichern (Limit 256 KB). Bitte einige Blöcke entfernen.',
+  // A draft came back whose program was deleted meanwhile (WorkshopPage).
+  DRAFT_ROW_GONE:
+    'Dein gespeichertes Programm gibt es nicht mehr. Deine Arbeit ist als neues Programm wieder da – bitte speichern.',
+  // A save whose program is gone or another student's, or was saved at another
+  // PC since this PC's draft (WorkshopPage::runSave): the work gets a row of its own.
+  SAVE_ROW_GONE:
+    'In dieses Programm kannst du nicht speichern: Es wurde gelöscht oder gehört jemand anderem. '
+    + 'Deine Arbeit ist jetzt als neues Programm gespeichert.',
+  SAVE_ROW_NEWER:
+    'Dieses Programm wurde inzwischen an einem anderen PC gespeichert. Beide Stände bleiben: '
+    + 'Deine Arbeit ist jetzt als neues Programm gespeichert.',
   AUTOSAVE_RESTORED: 'Letzte Sitzung wiederhergestellt.',
 
   // Themes

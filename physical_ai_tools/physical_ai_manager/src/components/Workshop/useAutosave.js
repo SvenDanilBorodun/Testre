@@ -124,14 +124,23 @@ export function autosaveSessionScope() {
  *   null — since the login gate, only a student on the „Ohne Anmeldung
  *   fortfahren" offline escape — the bucket is namespaced by
  *   `autosaveSessionScope()` instead, never shared.
- * @param {(json: object) => void} options.onRestore - called once on
- *   mount with the restored payload (caller can decide to apply it).
+ * @param {(json: object, facts: object) => void} options.onRestore - called
+ *   once on mount with the restored payload (caller can decide to apply it)
+ *   and what the draft remembers of it (`about`; {} in an older draft).
+ * @param {((workspace) => object|null) | null} options.about - what the draft
+ *   remembers beside the canvas: its row, whether it was saved, its simulator
+ *   table. Null: this canvas is not the open document any more, and nothing is
+ *   written.
+ * @param {*} options.changed - another value when that changed: the draft says
+ *   so at once, for the window may be closed right after a save.
  */
 export function useAutosave({
   workspace,
   enabled = true,
   scopeKey = null,
   onRestore = null,
+  about = null,
+  changed = null,
 } = {}) {
   const [hasRestored, setHasRestored] = useState(false);
   const restoreCalledRef = useRef(false);
@@ -151,6 +160,8 @@ export function useAutosave({
   const save = useCallback(async () => {
     if (!enabled || !workspace) return;
     if (loadingFlagRef.current) return;
+    const facts = about ? about(workspace) : {};
+    if (!facts) return;
     let state;
     try {
       state = Blockly.serialization.workspaces.save(workspace);
@@ -201,7 +212,7 @@ export function useAutosave({
       }
     }
     try {
-      await idbSet(storageKey, { state: payload, ts: nowMs() });
+      await idbSet(storageKey, { ...facts, state: payload, ts: nowMs() });
     } catch (e) {
       const msg = (e && e.name) || '';
       if (msg === 'QuotaExceededError') {
@@ -210,7 +221,7 @@ export function useAutosave({
         console.error('useAutosave: idb-set failed', e);
       }
     }
-  }, [enabled, workspace, storageKey]);
+  }, [enabled, workspace, storageKey, about]);
 
   // Restore on mount.
   useEffect(() => {
@@ -241,7 +252,8 @@ export function useAutosave({
         if (typeof onRestore === 'function') {
           // Defer to the parent so it can decide whether to clobber an
           // already-loaded server workflow with the autosaved version.
-          onRestore(cached.state);
+          const { state, ts: _ts, ...facts } = cached;
+          onRestore(state, facts);
         } else {
           // No parent handler — we apply directly.
           loadingFlagRef.current = true;
@@ -283,6 +295,13 @@ export function useAutosave({
       debouncedSave.cancel();
     };
   }, [enabled, workspace, save]);
+
+  // Not before the stored draft was read: this would overwrite it.
+  useEffect(() => {
+    if (hasRestored) save();
+  // Only when that changed; an edit of the canvas waits for its debounce.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changed]);
 
   const clearAutosave = useCallback(async () => {
     try {

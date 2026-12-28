@@ -70,7 +70,9 @@ export function readProgramFile(text, fileName) {
     json = null;
   }
   const blocks = json?.blocks?.blocks;
-  if (!Array.isArray(blocks) || blocks.length === 0) return { error: formatDe(DE.IMPORT_NO_PROGRAM, fileName) };
+  if (!Array.isArray(blocks) || blocks.length === 0) return { error: formatDe(DE.IMPORT_NO_BLOCKS, fileName) };
+  // Not part of the trial, and no list only when somebody broke it by hand: the canvas would throw at it.
+  if (!Array.isArray(json.backpack)) delete json.backpack;
   try {
     tryProgram(json);
   } catch (e) {

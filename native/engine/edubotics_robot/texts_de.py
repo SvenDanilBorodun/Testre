@@ -41,7 +41,7 @@ MOTION_STAYS_DE = ("Das letzte Programm lässt sich gerade nicht beenden, deshal
 
 # The leader (``teleop.py``, ``sync_glide.py``). Of the planner's refusals the first two have words of their own here: its own speak
 # of the way home.
-LEADER_LEADS_DE = "Der Leader-Arm führt gerade. Bitte schalte ihn zuerst im Roboter Studio ab („Leader abschalten“)."
+LEADER_LEADS_DE = "Der Leader-Arm führt gerade. Bitte schalte ihn zuerst ab („Leader abschalten“)."
 LEADER_BEGINS_DE = "Der Leader-Arm wird gerade verbunden. Bitte warte einen Moment."
 LEADER_IS_CHECKED_DE = "Der Leader-Arm wird gerade geprüft. Bitte versuche es gleich noch einmal."
 LEADER_HOLD_STILL_DE = "Bitte den Leader-Arm ruhig halten."

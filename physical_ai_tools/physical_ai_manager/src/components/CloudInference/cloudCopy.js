@@ -51,7 +51,7 @@ export const cloudCopy = {
     elapsed: 'Wartezeit',
   },
   leader: {
-    hint: 'Der Leader-Arm ist aktiv. Schalte mit dem Leader-Schalter in den Follower-Modus, bevor du in der Cloud startest.',
+    hint: 'Der Leader-Arm ist aktiv. Drücke hier auf „Leader abschalten“, bevor du in der Cloud startest.',
   },
   // D58: the reserved model and the robot name different scene cameras. A
   // warning only; Start stays possible. {then}/{now} come from sceneCameraNames

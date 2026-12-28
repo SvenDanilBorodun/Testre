@@ -92,6 +92,68 @@ def test_a_write_that_arrived_is_no_failure_where_only_the_clock_says_so():
     assert child.said == [f"the limit is {0.5 if sys.platform == 'win32' else None}"], "on Windows it is the product's"
 
 
+READS = product_path.CODE + serial_line.SETUP + """
+import sys, time
+from edubotics_armlink import transport
+line, stands_still_s, heard = transport.open_serial(sys.argv[1]), float(sys.argv[2]), b""
+while heard.count(b"\\n") < 300:
+    heard += line.read_chunk()[0]
+    if stands_still_s and heard.count(b"\\n") > 50:
+        time.sleep(stands_still_s)
+        stands_still_s = 0.0
+print(*[int(said) for said in heard.split(b"\\n")[1:-1]])
+"""
+
+
+class Counts:
+    """Says a number of 110 bytes every 10 ms, as a board its STATE. Whatever it could not say in time it says at once."""
+
+    def __init__(self, away_s=0.0):
+        self.began, self.said, self.away_s = time.monotonic(), 0, away_s
+
+    def write(self, data):
+        pass
+
+    def read(self, size):
+        if self.away_s and self.said > 250:
+            time.sleep(self.away_s)
+            self.away_s = 0.0
+        time.sleep(serial_line.IDLE_S)
+        first, self.said = self.said, min(int((time.monotonic() - self.began) / 0.01), self.said + size // 110)
+        return b"".join(b"%0109d\n" % number for number in range(first, self.said))
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("who, reader_s, device_s", [("the reader", 0.5, 0.0), ("the device", 0.0, 0.5)])
+def test_who_stands_still_for_half_a_second_loses_nothing(who, reader_s, device_s):
+    """A pseudo-terminal of macOS holds 1 KB, a tenth of a second of the board; the rest of its STATEs was thrown away, and an ordinary lesson on a
+    busy Mac read a follower that was silent. What nobody reads is lost all the same: who opens the port hears nothing of before."""
+    line = serial_line.Line(device := Counts(device_s))
+    try:
+        time.sleep(1.5)                                     # nobody reads
+        before = device.said
+        child = children.start_code(READS, line.port, reader_s)
+        assert child.wait(WITHIN_S) == 0, child.said
+        end = time.monotonic() + WITHIN_S
+        while not child.said and time.monotonic() < end:
+            time.sleep(0.005)
+    finally:
+        line.close()
+    numbers = [int(number) for number in child.said[0].split()]
+    assert {later - earlier for earlier, later in zip(numbers, numbers[1:])} == {1}, numbers
+    assert numbers[0] >= before
+
+
+@pytest.mark.stack
+def test_who_waits_for_the_servos_holds_no_question_up(monkeypatch):
+    """The line's two ways share the bus. The one that listened slept with the lock in its hand and took it again at once, so a question to the
+    leader had to be lucky: 4.5 ms until its answer in the middle, 1.7 since."""
+    bus = serial_line.FeetechBus(feetech_sim.leader_arm(clock=feetech_sim.RealClock()))
+    held = []
+    monkeypatch.setattr(time, "sleep", lambda _seconds: held.append(bus._bus.locked()))
+    assert bus.read(4096) == b"" and held == [False]
+
+
 class Station:
     """What the app has of the arm link: its process and the engine's client, whose heartbeats a thread sends."""
 

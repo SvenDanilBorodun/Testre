@@ -89,7 +89,7 @@ def leader_s_bus(servos, asked_at: list):
         def __init__(self) -> None:
             super().__init__(servos)
             self._faults: dict = {}
-            self._serial = Serial(servos, lambda number: self._faults.get(number, 0.0), timeout=serial_line.IDLE_S)
+            self._serial = Serial(servos, lambda number: self._faults.get(number, 0.0), timeout=0.0)
 
         def hands_over_late(self, *late) -> None:
             """The next questions' answers, each by so many seconds; ``None``: that one is lost."""

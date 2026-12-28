@@ -86,17 +86,24 @@ def machine_s_own() -> str:
 
 
 @pytest.mark.windows
-def test_the_reason_gets_lost_between_two_calls(line, record_property):
-    """Without a second thread never; with some it does, and pyserial as it is calls a write that is under way a failure. Should this
-    test find neither any more, CPython or pyserial has closed the gap and ``transport.keep_the_last_error`` may go."""
+def test_the_reason_gets_lost_between_two_calls(record_property):
+    """Without a second thread never; with some it does. Should this test find it no more, CPython has closed the gap and
+    ``transport.keep_the_last_error`` may go."""
     with asking("-", "gap", "bare", busy=0) as alone, asking("-", "gap", "bare") as beside:
         alone, beside = alone(), beside()
-    with asking(line.port, "write", "bare", seconds=120.0) as bare:
-        bare = bare()
-    for name, saw in (("alone", alone), ("beside others", beside), ("a write", bare)):
+    for name, saw in (("alone", alone), ("beside others", beside)):
         record_property(name, str(saw))
     assert alone["instead of 997"] == {} and beside["instead of 997"], (alone, beside)
-    assert "WriteFile failed" in bare.get("error", ""), bare
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("how, fails", [("bare between", True), ("kept between", False)])
+def test_a_reason_that_got_lost_is_a_failed_write_to_pyserial_and_none_to_the_arm_link(line, how, fails, record_property):
+    """Lost behind every write, and not when it happens to be: in 120 s of waiting for it, 16 014 writes, it once did not come."""
+    with asking(line.port, "write", how, busy=0, seconds=5.0) as saw:
+        saw = saw()
+    record_property(how, str(saw))
+    assert ("WriteFile failed" in saw.get("error", "")) is fails and (fails or "error" not in saw and saw["calls"] > 5), saw
 
 
 @pytest.mark.windows

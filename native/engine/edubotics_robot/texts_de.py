@@ -27,6 +27,8 @@ _THEN_ACTIVATE = "Zum Weitermachen bitte auf der Startseite „Roboter aktiviere
 SERVOS_ANSWER_AGAIN_DE = f"Die Servos des Arms antworten wieder. {_THEN_ACTIVATE}"
 ARM_LET_GO_DE = f"Die Bewegung ist beendet, weil der Arm losgelassen oder neu festgesetzt wurde. {_THEN_ACTIVATE}"
 PIECE_LOST_DE = "Die Bewegung ist beendet, weil ein Teil von ihr nicht beim Roboterarm angekommen ist."
+STOP_LOST_DE = "Der Roboterarm hat „Stopp“ noch nicht bestätigt. Er hält an, sobald er wieder antwortet."
+ENVIRONMENT_ENDS_DE = "Die Roboter-Umgebung wird gerade beendet."
 NO_POWER_DE = f"Die Bewegung ist beendet, weil der Arm keinen Strom hat. {_THEN_ACTIVATE}"
 ENDED_BY_THE_PRESS_DE = ("Die Bewegung ist beendet, weil „Roboter aktivieren“ gedrückt wurde. Du kannst neu starten, sobald der "
                          "Roboter wieder aktiv ist.")

@@ -2,8 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""t01, t02, t03, t05 and t06 against the real robot tier, held to the reference image's node (spec C, C4-06 acceptance 8,
-C4-11, C5-05, C5-06; Appendix 1 A7).
+"""t01 to t07 against the real robot tier, held to the reference image's node (spec C, C4-06 acceptance 8, C4-11, C5-01, C5-05,
+C5-06, C6-01; Appendix 1 A7).
 
 The robot tier boots as the station starts it (``transcripts.RobotTier``); every property of each case equals the
 recorded reference's (``fixtures/``), but a difference ``INTENTIONAL_CASES`` names for a whole case or
@@ -112,6 +112,15 @@ def test_the_tier_refuses_the_tower_kit_where_no_tower_was_stated(observed):
         "cancel": (True, "Kalibrierung abgebrochen.")}
     assert [(state["state"], state["code"], state["message_de"]) for state in t06["states"]] == [
         ("unknown", "unknown", ""), ("blocked", "profile_unknown", texts_de.PROFILE_UNKNOWN_DE)]
+
+
+@pytest.mark.stack
+def test_the_tier_refuses_every_manual_mode_without_an_arm(observed):
+    """C6-01: in German, with the reason where there is one. A V1 is whole without a leader; nobody teaches with one that is not there."""
+    t07 = transcripts.properties("t07_manual_refusals", observed["t07_manual_refusals"])["answers"]
+    assert set(t07) == {what for what, *_ in transcripts.BY_HAND}
+    assert all(answer["result"] is True and answer["success"] is False and answer["message"] for answer in t07.values()), t07
+    assert t07["a leader's take"]["message"] == transcripts.NO_LEADER_SENDS
 
 
 @pytest.mark.depsfree

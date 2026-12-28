@@ -129,6 +129,16 @@ class ClockMap:
         return t
 
 
+class LateClockMap(ClockMap):
+    """The clock of a camera whose recorder waits for late pictures (patience.py; spec C,
+    C5-01): the capture process's socket keeps a second of them, and each keeps its own
+    time. Half a second more than the wait, since a picture may be that old when it is
+    sent (native/capture, ``STALE_NS``); less than ``WINDOW_S``, which has to hold a
+    picture that came in time."""
+
+    MAX_LAG_S = 1.5
+
+
 class SourceHistory:
     """Ring of ``(seq, arrival, t, msg)`` for one source, with its own lock.
 
@@ -648,20 +658,37 @@ def _load_texts():
     return _TEXTS
 
 
+def _doubt_s(msg) -> float:
+    """How far a stamped leader's reading may lie from its stamp, which its row's
+    ``time_from_start`` says (native/engine, arm_bridge/leader_action.py); else 0."""
+    try:
+        at = msg.points[0].time_from_start
+        return at.sec + at.nanosec * 1e-9
+    except (AttributeError, IndexError, TypeError):
+        return 0.0
+
+
 class TakeIntegrity:
     """The facts of one take (spec §6.5; F3: warn only, never re-records).
 
     ``reset(start_mono)`` at every new take (``start_mono`` = the take's run
     entry on the monotonic clock; without it the take starts one period before
     its first frame), ``add(decision)`` per recorded frame, then ``warning_de(n)``,
-    ``as_log_dict()`` and the gap rule (``max_gap_s`` / ``gap_source()``)."""
+    ``as_log_dict()`` and the gap rule (``max_gap_s`` / ``gap_source()``).
+
+    ``leader_stamped`` (spec C, C5-01): the leader's readings carry their own time.
+    A hole between them is then a real one, whatever the follower's delivery did;
+    and a frame whose arm data or picture is as old as a hole counts as one, also when
+    the readings come later after all, since the frame keeps the old value."""
 
     def __init__(self, cameras: List[str], fps: float,
-                 gap_threshold_s: float = SOURCE_GAP_S) -> None:
+                 gap_threshold_s: float = SOURCE_GAP_S, *,
+                 leader_stamped: bool = False) -> None:
         self.cameras = list(cameras)
         self.fps = float(fps)
         self.T = 1.0 / self.fps
         self.gap_threshold_s = float(gap_threshold_s)
+        self.leader_stamped = bool(leader_stamped)
         self.reset()
 
     def reset(self, start_mono: Optional[float] = None) -> None:
@@ -686,8 +713,9 @@ class TakeIntegrity:
 
     # ── input ─────────────────────────────────────────────────────────────────
 
-    def _note_gap(self, key: str, a: float, b: float) -> None:
-        a = max(a, self.start)
+    def _note_gap(self, key: str, a: float, b: float, *, inside: bool = True) -> None:
+        if inside:
+            a = max(a, self.start)
         gap = b - a
         if gap <= 0:
             return
@@ -696,7 +724,9 @@ class TakeIntegrity:
             self._max_gap[key] = (gap, a, b)
         if gap >= self.gap_threshold_s / 2.0:
             lst = self._intervals.setdefault(key, [])
-            if len(lst) < 64:
+            if lst and lst[-1][0] == a:                  # the same hole, one frame later
+                lst[-1] = (a, max(b, lst[-1][1]))
+            else:
                 lst.append((a, b))
 
     def _note_last(self, key: str, t: float) -> None:
@@ -744,6 +774,16 @@ class TakeIntegrity:
             self._note_last('leader', lea[2])
         for key, (_gap, a, b) in (d.get('gaps') or {}).items():
             self._note_gap(key, a, b)
+        if self.leader_stamped:
+            pictures = [(f'camera:{c}', v['item']) for c, v in d['cams'].items()]
+            for key, item in (*pictures, ('follower', fol), ('leader', lea)):
+                if item is None:
+                    continue
+                # The earliest it can have been true (a leader's reading says how sure its
+                # time is), however much of it lies before the take: the frame holds the value.
+                since = item[2] - (_doubt_s(item[3]) if key == 'leader' else 0.0)
+                if r - since >= self.gap_threshold_s:
+                    self._note_gap(key, since, r, inside=False)
         self._last_ref = max(float(d['g']), r)
         self._last_decided = float(d.get('decided_at', self._last_ref))
 
@@ -809,13 +849,19 @@ class TakeIntegrity:
             out.append(og)
         return out
 
+    def holes(self) -> List[Tuple[Tuple[str, Optional[str]], float, float]]:
+        """Every hole of this take, the open ones at its end included: whose it is, as
+        ``gap_source`` names it, and from when to when."""
+        return [(('camera', key.partition(':')[2]) if key.startswith('camera:') else (key, None), a, b)
+                for key in self._source_keys() for a, b in self._intervals_with_open(key, self.gap_threshold_s)]
+
     def gap_source(self) -> Optional[Tuple[str, Optional[str]]]:
         """The source whose gap makes this take a re-record (O2/C6), or None.
 
-        ``('camera', name)``, ``('follower', None)`` or ``('leader', None)``. A
-        leader gap counts only when the follower's delivery shows no gap
-        overlapping it: a stall of the server process delays both, a real
-        leader dropout does not."""
+        ``('camera', name)``, ``('follower', None)`` or ``('leader', None)``. An
+        unstamped leader's gap counts only when the follower's delivery shows no
+        gap overlapping it: a stall of the server process delays both, a real
+        leader dropout does not. A stamped leader's gap always counts."""
         thr = self.gap_threshold_s
         gaps = self.max_gap_s
         for c in self.cameras:
@@ -823,7 +869,8 @@ class TakeIntegrity:
                 return ('camera', c)
         if gaps.get('follower', 0.0) >= thr:
             return ('follower', None)
-        stalls = self._intervals_with_open('follower_arrival', thr / 2.0)
+        stalls = ([] if self.leader_stamped else
+                  self._intervals_with_open('follower_arrival', thr / 2.0))
         for a, b in self._intervals_with_open('leader', thr):
             if not any(fa < b and a < fb for fa, fb in stalls):
                 return ('leader', None)
@@ -841,8 +888,7 @@ class TakeIntegrity:
             excess = self.excess_repeats(c)
             if (excess >= EXCESS_REPEAT_WARN_MIN
                     and excess > EXCESS_REPEAT_WARN_FRAC * self.frames):
-                pct = 100.0 * self.repeats[c] / max(1, self.frames)
-                return texts.take_excess_repeats_de(episode, c, pct)
+                return texts.take_missing_pictures_de(episode, c, round(excess))
         late = max(self.max_state_age, self.max_action_age)
         if late > ARM_DATA_LATE_WARN_S:
             return texts.take_arm_late_de(episode, late * 1000.0)

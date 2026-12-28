@@ -89,7 +89,7 @@ and B13 acceptance 3 and 4 follow the code. No owner decision changed beyond D1�
 the text: **N2** — B14 gains reviewer E's C1 (the handover bound follows TELEOP's `Acceleration` register: 0.30 rad at
 50 or with the tracker, 0.10 rad at 254 without it), C2 (PREPARE reports the leader's speed over 200 ms; the engine's
 stillness wait and at most two retries are spec C's C5-02) and C3 (a pluggable relay tick source, timer or
-STATE-clocked, `sys.setswitchinterval(0.0005)`, a `RealProcess` timing test; B17's X12 measures both, BC-4, OD-E4).
+STATE-clocked, `sys.setswitchinterval(0.001)`, a `RealProcess` timing test; B17's X12 measures both, BC-4, OD-E4).
 **OD-E6** — (revision 11, B14's verification MINOR-6: before any TELEOP cell moves to 254, also a board-side soft entry or a re-check of the first relayed setpoint against the newest STATE, because a leader still moving at `teleop_on` makes the first step exceed the bound by its travel meanwhile) no `Acceleration` cell moves to 254 before C1 is in force and the chunk-join fix is in (F2: the shared `chunked_publish` starts every chunk after the first at the previous goal, on `main` for both products — built on `fix/dpr-motion-joins`, `d334791c`, not merged when this was written; spec C's C6-01b then sends one message per move in the app);
 §5, §9 and appendix protocol §5.2 say so.
 **N7 (O10 decided; its scope answered by the owner as M5 = (a))** — B16's compiled scope becomes {TELEOP, PROGRAM},
@@ -1180,7 +1180,11 @@ budget (B14 acceptance 6) is.
   against the release key; the kit record names its build number, and every pilot must exceed it, or that kit refuses
   the pilot `downgrade`) — then SW1 is switched to the ESP32 position and glued, and the arm link's discovery must
   then report the board with a healthy probe. That procedure is `native/bench/KIT-ASSEMBLY.md` (English, run by EduBotics
-  per kit; no key needed). `--transport board` is only for a **servo swap on an assembled kit**.
+  per kit; **no private key is needed, but the owner's two PUBLIC keys must be committed first** (corrected 2026-12-25,
+  gate `OWNER-KEYS`): without them the `prod` build carries a scratch key whose private half nobody has, and such a kit
+  takes no update and opens for no servo swap until it is flashed again over USB. The page and the kit check refuse an
+  image whose `BUILD-MANIFEST.json` says another `key_kind` than `release`; the owner's own bench V1 may run a scratch-key
+  image). `--transport board` is only for a **servo swap on an assembled kit**.
   Extend `tools/feetech_provision.py` without changing the follower/adapter byte stream:
   `--transport adapter|board` (board = `BoardPassthroughBus`; `--authority-key PATH` per Q-B3 / D-B19: the path must
   resolve, symlinks followed, outside the git work tree, the run is refused when `CI` or `GITHUB_ACTIONS` is set, and
@@ -1230,7 +1234,8 @@ budget (B14 acceptance 6) is.
   its id 11–16 BEFORE assembly. New tests: `LeaderRole::test_leader_refused_on_a_12_volt_bus_before_any_write` (sim
   servos reading 12.0 V: refused, empty write log). There is no stand-in leader (owner: no second V1 for now): B11's
   bench session provisions the built O4 leader.
-- **dependsOn** [B02, B06, B10]. **externalGates** `OWNER-KEYS` (for `--transport board` only); one kit set up per
+- **dependsOn** [B02, B06, B10]. **externalGates** `OWNER-KEYS` (its public halves for every kit, the private
+  provisioning-authority key for `--transport board` only); one kit set up per
   `KIT-ASSEMBLY.md` (record: the probe after gluing is `ok`); the owner provisions the
   built O4 leader (`LEADER-DESIGN-O4.md`; no stand-in second V1, owner 2026-12-12) on its own plain adapter with its
   6 V supply at the bench and power-cycles it; the LEADER-LIMP record
@@ -1272,8 +1277,8 @@ budget (B14 acceptance 6) is.
      provisioning command, the esptool flash — of the current pilot release asset, the owner-signed `prod` binary of
      §8.11, once `PILOT-FW-1` has passed (a kit set up then runs exactly the released bytes), and until then of the
      reproducible `prod` build named by its `BUILD-MANIFEST.json` —, the gluing and the final discovery check).
-  8. Delivery note: a merge of this WP to `main` fires `docker-publish.yml` (its `paths` include `tools/**`, §12 P18):
-     the images rebuild and push `:latest` with unchanged content; the owner merges knowingly.
+  8. Delivery note (corrected 2026-12-25): a merge of this WP to `main` builds no image. `docker-publish.yml` had `tools/**`
+     among its `paths` when this was written (§12 P18); since spec C's C4-00 it has no `push` trigger at all.
 - **failing test** `LeaderRole::test_leader_is_provisioned_limp_with_ids_11_to_16` (input: 6 `feetech_sim` servos with
   ids 11–16, jigged, factory `Max_Torque_Limit` 1000; asserts the six `(16, 00 00)` writes, the read-back 0 and no
   `Torque_Enable` value but 0; fails today: no `--role`).
@@ -1352,8 +1357,8 @@ longer waits for it.
      HELLO_ACK whose `schema_hash` differs → `schema_mismatch`, no session (FX-A8).
   2. `test_native_armlink_board_acks.py`: a DFU_DATA ACKed after 900 ms is on time (1 s class); a CONFIG the soft board
      answers 150 ms late is re-sent once at 100 ms and accepted on that late ACK (an ACK matches its `cmd_id`, whichever
-     send it answers; the duplicate is re-ACKed, never re-applied); a CONFIG the soft board never answers is sent three
-     times 100 ms apart (the original and two re-sends) and then reported `busy`; after a forced re-HELLO the unacknowledged TRAJ is reported `busy` and the
+     send it answers; the duplicate is re-ACKed, never re-applied); a CONFIG the soft board never answers is sent four
+     times, at 0, 100, 300 and 700 ms, and reported `busy` after 1 s (since 2026-12-27; `test_native_armlink_patience.py`); after a forced re-HELLO the unacknowledged TRAJ is reported `busy` and the
      soft board's log shows it was never sent again (FX-A3, FX-C14).
   3. `test_native_armlink_board_session.py`: a soft-board reset with a fresh `boot_id` → the client delivers `boot`
      before the first sample of the new epoch; CONFIG `collision_scope_add('setpoint')` set once before the reset is in
@@ -1600,7 +1605,7 @@ longer waits for it.
     10 min each, slowest laptop minimised, STATE at 100 Hz, IPC traffic on) and `O8.json` names the one that
     passes reviewer E's bar — p99 period error ≤ 2 ms AND at most 0.1 % of board cycles that receive 0 or 2 new
     frames; both pass → the timer stays; neither passes → the variant with the lower count of such cycles ships and
-    the owner is told —; changing it is a one-line commit (OD-E4). `__main__` calls `sys.setswitchinterval(0.0005)` before it
+    the owner is told —; changing it is a one-line commit (OD-E4). `__main__` calls `sys.setswitchinterval(0.001)` and a clock of 1 ms on Windows (0.0005 until 2026-12-27: Windows waits for Python's lock in whole milliseconds, so half a one is none: every thread that wanted the lock asked again without a pause and filled a processor; tied to two of them such a program stood still up to 0.77 s, a hundred times in two minutes, C4-12b) before it
     starts any thread (CPython's 5 ms default lets the reader and IPC threads hold the GIL across a relay tick).
   Also written down (E's recommendations): a relay read in which any leader servo does not answer sends nothing — the
   board holds its last goal and the TELEOP stream watchdog (appendix protocol §5.5) latches `teleop_lost` after
@@ -1784,8 +1789,9 @@ longer waits for it.
      (the real process and pipe, the soft board's STATE at 100 Hz, the engine side not reading for 2 s at a time so the
      outbound sender stays busy, 60 s per tick source: the p50/p99 of the relay period are recorded, and the test
      fails only beyond 50 ms — FX-E3's loose rule; the tight bars are S11's and X12/BC-4's);
-     `Process::test_switch_interval_first` (AST: `sys.setswitchinterval(0.0005)` is executed in `__main__.main`
-     before the first `Thread.start`, and a child started through `__main__` reports 0.0005).
+     `Process::test_switch_interval_first` (AST: `sys.setswitchinterval(0.001)` is executed in `__main__.main`
+     before the first `Thread.start`, and a child started through `__main__` reports 0.001);
+     `Process::test_nobody_asks_for_a_turn_that_windows_cannot_wait_for`.
 - **failing test** `NoAutoResume::test_teleop_stays_off_after_link_returns` and `Ipc::test_silent_peer_does_not_block`.
   Fail today: no arm link.
 - **risk** high. **lenses** correctness, delivery, regression.
@@ -2303,6 +2309,11 @@ All radians are in follower joint order `joint1..joint5, RL_joint`. Every call r
 sentence_de)` unless noted; `code` is a stable snake_case name from `edubotics_boardproto.codes`; `sentence_de` comes
 from `texts_de.sentence(code, **params)`.
 
+**`stops` (2026-12-27, B11; appendix protocol §2):** `energise`, `traj`, `mode`, `clear_latch` and `teleop_on` take a keyword `stops`,
+the board's count of its own stops out of the `FollowerSample` the caller judged. Another number than the board's: nothing is done,
+`stopped_since`. Left out, it is the newest sample's, which is right for a program that judges and asks in one thread and for nobody
+else: the engine's interface (`link_iface.ArmLink`) has it as a required argument, and a test reads `native/engine` for the default.
+
 | Method | Semantics |
 |---|---|
 | `from_handle(n)` / `from_connection(conn)` | Build the client on the inherited pipe end (§8.2) |
@@ -2329,7 +2340,7 @@ Callbacks (on the client's reader thread; must not block — copy and queue): `o
 driver publishes nothing in such a tick — and is counted in `Health.partial_samples` and `client.stats()`, FX-E2)
 (`board_us`, `arrival_mono_ns`, `boot_id`, `cycle`, `kernel_state`, `mode`, `torque_mask`, `latch_mask` (u16), `flags`, `q_rad`,
 `dq_rad_s`, `load_frac` (signed, ±1.0 = ±100 % PWM, sign per joint convention as today's `JointState.effort`),
-`goal_tick`, `goal_rad`, `status_bits`, `missed_mask`, `last_cmd_id`, `queue_free`); `on_leader(LeaderSample)` ≈ 100 Hz
+`goal_tick`, `goal_rad`, `status_bits`, `missed_mask`, `last_cmd_id`, `queue_free`, `stops`); `on_leader(LeaderSample)` ≈ 100 Hz
 while teleop is PREPARED or ON (`request_mono_ns`, `arrival_mono_ns`, `seq`, `ok_mask`, `leader_tick`, `action_rad` =
 **the mapped leader reading before any clamp — the recorded action**, `status_bits`); `on_health(Health)` 10 Hz
 (incl. `partial_samples`, `ipc_dropped`);
@@ -2563,7 +2574,7 @@ heartbeat would stall exactly the group whose silence the board measures. Contra
   never restarts the process (the station does, R-11) and a new process needs a new `ArmLinkClient` on a new pipe pair
   (§8.2).
 - **Request methods** (`energise`, `traj`, `mode`, `stop`, …) do wait for their `I_REPLY`, bounded by
-  `REQUEST_TIMEOUT_S` = 2.0 s (the arm link's own ACK budget for a RAM command is 3 × 100 ms, appendix protocol §3.4);
+  `REQUEST_TIMEOUT_S` = 2.0 s (the arm link's own patience for a RAM command is 1 s, appendix protocol §3.4);
   on timeout `Result(ok=False, code='busy')`. They belong on C's ordinary groups, never on the heartbeat group.
   `firmware_update` is the one exception: streamed, with its own 120 s timeout (§8.3).
 - C's adapter may still count `False` returns; it needs no second drop layer (C's R-14 is met by the client).
@@ -3038,7 +3049,11 @@ with `WINDOW_S 2.0` / `MAX_LAG_S 0.5` and `SourceHistory` unchanged); `communica
 removed); `physical_ai_server.py` — four commits (record rule, lens step, shutdown race), none in what B reads.
 P49. The HAT (A): the Waveshare wiki page `Bus_Servo_Driver_HAT_(A)` (read 2026-12-02: ESP32-WROOM-32, two Type-C
 ports, onboard TTL and RS-485 servo interfaces, input 9–25 V "must match the servo voltage", XT60 and 5.5 × 2.5 mm DC
-jack, a Wi-Fi demo, the factory "servo transparent transmission" firmware; no switch, key or LED named) and its
+jack, a Wi-Fi demo, the factory "servo transparent transmission" firmware; the wiki names no switch, key or LED, but the
+board does: on the maker's photo, product page `bus-servo-driver-hat-a.htm`, "What's On Board", looked at 2026-12-25, the
+USB socket next to the yellow XT60 plug is printed "Bus Servo" (U1), the outer one "ESP32-USB" (U2), each word on its
+socket's side towards the plug; SW1 "ESP32" at one end and "USB" at the other; the keys "EN" and "BOOT"; the LEDs "TXD",
+"RXD", "PWR". The owner's own board is compared once, page 1 of the sittings) and its
 schematic `Bus_Servo_Driver_HAT_(A)_Sch.pdf` (Altium, 2024-04-27, sha256 `b204cd1f…8c3d`, rendered at 600 dpi and read
 net by net, its text layer cross-checked by `pdftotext`): M1 ESP-WROOM-32; U2 CH343P on `Type_C2` → `U0RX`/`U0TX`, its
 DTR/RTS → VT1/VT2 (S8050) → `#EN`/`IO0` with the classic table (RTS alone → EN low, DTR alone → IO0 low, both or

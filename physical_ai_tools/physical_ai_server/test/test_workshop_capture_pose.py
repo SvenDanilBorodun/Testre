@@ -18,10 +18,13 @@ from __future__ import annotations
 import ast
 import math
 import textwrap
+import types
 from pathlib import Path
 
 import pytest
 
+from physical_ai_server.workflow import trajectory_builder
+from physical_ai_server.workflow.v1_ik import V1IKSolver
 from physical_ai_server.workflow.workflow_manager import WorkflowManager
 
 _SERVER_PY = (
@@ -139,6 +142,9 @@ class _StubNode:
 
     def _get_current_gripper_xyz(self):
         return self._xyz
+
+    def _pose_to_save(self, reading):
+        return reading
 
     def _get_or_create_workflow_manager(self):
         return self._wfm
@@ -462,6 +468,60 @@ def test_old_interface_response_still_captures_with_fk_xyz():
     assert resp.world_z == pytest.approx(0.187)
     assert 'gespeichert' in resp.message
     assert not hasattr(resp, 'joint_positions')
+
+
+# --- the place of an arm that is held ----------------------------------------
+
+_HANGS = (0.0, 0.012, -0.031, -0.006, 0.0)               # a V1 at rest under its own weight, rad beside what it was told
+
+
+class _HeldArm:
+    def __init__(self):
+        self._pose_to_save = types.MethodType(_load_method('_pose_to_save'), self)
+
+    def _build_ik_solver(self):
+        return V1IKSolver()
+
+    def _profile_n(self):
+        return 5
+
+    def _trajectory_publisher(self, points):
+        raise AssertionError('saving a place moves nothing')
+
+
+@pytest.fixture
+def held(monkeypatch):
+    monkeypatch.setattr(trajectory_builder, '_takes_whole', {})
+    trajectory_builder.takes_whole_movements(_HeldArm._trajectory_publisher, lambda: None, lambda reading: list(told))
+    told = []
+
+    def made(goal):
+        told[:] = goal
+        return _HeldArm()
+    return made
+
+
+def test_the_place_of_a_held_arm_is_where_it_was_told_to_be_and_the_claw_as_it_stands(held):
+    told = [0.3, 0.9, 0.9, -0.2, 0.2, 0.0]
+    reading = [q + off for q, off in zip(told, _HANGS)] + [0.25]
+    assert held(told)._pose_to_save(reading) == [*told[:5], 0.25]
+
+
+def test_a_place_that_lies_under_the_table_the_arm_rests_on_is_where_the_arm_stands(held):
+    """A step by hand pressed the claw onto the table. Saved as told, a program would refuse the place: 10 mm is what it allows."""
+    told, ik = [0.0, 1.35, 1.0, 0.0, 0.0, 0.5], V1IKSolver()
+    low = ik.fk(told)[1][2]
+    for up_mm, keeps in ((8, True), (12, False)):
+        reading = list(told)
+        while (ik.fk(reading)[1][2] - low) * 1000 < up_mm:
+            reading[1] -= 0.0005
+        assert held(told)._pose_to_save(reading) == (told if keeps else reading), up_mm
+
+
+def test_without_a_rail_that_knows_the_goal_a_place_is_the_reading(monkeypatch):
+    monkeypatch.setattr(trajectory_builder, '_takes_whole', {})
+    reading = [0.3, 0.912, 0.869, -0.206, 0.2, 0.25]
+    assert _HeldArm()._pose_to_save(reading) is reading
 
 
 if __name__ == '__main__':

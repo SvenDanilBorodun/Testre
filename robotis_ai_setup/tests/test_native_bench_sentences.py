@@ -151,7 +151,7 @@ class WhatTheServosSay(native_bench_arms.ArmCase):
                                                              "Servo(s) 6 do not say whether they have torque", "Servo(s) 1, 2, 3, 4, 5, 6 do not say whether they have torque"])
 
     def left_standing(self):
-        """(table, HatArm): today's driver left the arm standing, SW1 came back to the board, whose own mask knows nothing of it."""
+        """(table, HatArm): today's driver left the arm standing, SW1 came back to the board, which has found it and holds it."""
         table = Table(self)
         table.flash("prod")
         table.sb.advance(2_000_000)
@@ -167,18 +167,16 @@ class WhatTheServosSay(native_bench_arms.ArmCase):
 
     def test_an_arm_the_board_never_switched_on(self):
         table, arm = self.left_standing()
-        self.assertEqual(arm.state()["torque_mask"], 0, "the board says limp")
+        self.assertEqual(arm.state()["torque_mask"], 0x3F, "the board says what it read")
         self.assertEqual(arm.seen(), bench_bus.Seen((1, 2, 3, 4, 5, 6), ()))
         asked = []
 
         def ask(question):
+            self.assertEqual([servo.reg[40] for servo in table.bus.servos], [1] * 6, "nobody lets it go before his word")
             asked.append(question)
-            for servo in table.bus.servos:
-                servo.reg[40] = 0
-            return "again"
+            return "limp"
         arm.limp(ask)
-        self.assertEqual(len(asked), 1)
-        self.assertIn("HAVE TORQUE", asked[0])
+        self.assertEqual(asked, [hat_arm.LIMP_AT_END])
         self.assertTrue(arm.seen().limp)
 
     def test_a_servo_that_says_nothing_after_the_torque_off(self):

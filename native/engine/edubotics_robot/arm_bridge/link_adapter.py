@@ -20,9 +20,10 @@ from edubotics_armlink import teleop as _teleop
 from edubotics_boardproto import _generated as _wire
 from edubotics_boardproto import codes, texts_de
 from edubotics_proc import board_finding, servo_torque
-from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
+from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE, Answer, Event, LeaderReading, LinkState, Sample, Teleop
 
 ALL_SERVOS = 0x3F
+WITHOUT_POWER = frozenset({"limp", "mixed_torque"})      # not all six hold, though the mask still tells of one not read as off yet
 LINK_OK = 1 << _wire.BITS["state_flags"]["link_ok"]
 CURRENT_A = 0.0065                  # one step of a servo's current reading (feetech_bus.REG_PRESENT_CURRENT)
 _KERNEL = {number: name for name, number in _wire.ENUMS["kernel_state"].items()}
@@ -53,11 +54,11 @@ class LinkAdapter:
 
     def __init__(self, make_client) -> None:
         """``make_client(**callbacks)``: the client on this process's end of the pipe."""
-        self.on_sample = self.on_event = self.on_link_state = None
+        self.on_sample = self.on_event = self.on_link_state = self.on_leader = self.on_teleop_state = None
         self._heard_at = float("-inf")
         self._servos = servo_torque.ServoTorque()
         self._client = make_client(on_follower=self._sample, on_event=self._event, on_link_state=self._link_state,
-                                   on_health=self._health)
+                                   on_health=self._health, on_leader=self._leader, on_teleop_state=self._teleop)
 
     @classmethod
     def from_handle(cls, number: int) -> "LinkAdapter":
@@ -76,12 +77,13 @@ class LinkAdapter:
     def _sample(self, given) -> None:
         self._heard_at = given.arrival_mono_ns / 1e9
         powered = self._servos.state(given.board_us / 1e6, given.boot_id, given.torque_mask)
+        state = _KERNEL.get(given.kernel_state, str(given.kernel_state))
         if self.on_sample is not None:
             self.on_sample(Sample(
-                given.arrival_mono_ns / 1e9, given.board_us / 1e6, given.boot_id,
-                _KERNEL.get(given.kernel_state, str(given.kernel_state)), given.torque_mask == ALL_SERVOS,
+                given.arrival_mono_ns / 1e9, given.board_us / 1e6, given.boot_id, state,
+                given.torque_mask == ALL_SERVOS and state not in WITHOUT_POWER,
                 powered, self._servos.whole, bool(given.flags & LINK_OK), _latches(given.latch_mask),
-                given.q_rad, given.dq_rad_s, given.load_frac))
+                given.q_rad, given.dq_rad_s, given.load_frac, given.stops, goal=given.goal_rad))
 
     def _event(self, given) -> None:
         if self.on_event is not None:
@@ -90,6 +92,15 @@ class LinkAdapter:
     def _link_state(self, follower: str, leader: str, code: str) -> None:
         if self.on_link_state is not None:
             self.on_link_state(LinkState(follower, leader, code, _client.sentence(code)))
+
+    def _leader(self, given) -> None:
+        if self.on_leader is not None:
+            self.on_leader(LeaderReading(given.request_mono_ns / 1e9, given.arrival_mono_ns / 1e9, given.ok_mask == ALL_SERVOS,
+                                         given.action_rad))
+
+    def _teleop(self, state: str, code: str) -> None:
+        if self.on_teleop_state is not None:
+            self.on_teleop_state(Teleop(state, code))
 
     # ── what never waits ───────────────────────────────────────────────────
     def heartbeat(self, sensor_age_s: float) -> bool:
@@ -101,6 +112,9 @@ class LinkAdapter:
     def latch_sentence(self, latch: str) -> str:
         code = next(code for code, key in _LATCH_OF.items() if key == latch)
         return _client.sentence(code) or _client.sentence("latched")
+
+    def stopped_sentence(self) -> str:
+        return _client.sentence(STOPPED_SINCE)
 
     def heard_at(self) -> float:
         return self._heard_at
@@ -117,14 +131,17 @@ class LinkAdapter:
     def connect(self, timeout_s: float) -> Answer:
         return self._answer(self._client.connect(timeout_s))
 
-    def trajectory(self, joint_names, points, purpose: str) -> Answer:
-        return self._answer(self._client.traj(joint_names, points, mode="replace", purpose=purpose))
+    def trajectory(self, joint_names, points, purpose: str, stops: int, unless=None) -> Answer:
+        return self._answer(self._client.traj(joint_names, points, mode="replace", purpose=purpose, stops=stops, unless=unless))
 
-    def mode(self, name: str) -> Answer:
-        return self._answer(self._client.mode(name))
+    def stop_on_path(self) -> Answer:
+        return self._answer(self._client.stop("path"))
 
-    def energise(self) -> Answer:
-        return self._answer(self._client.energise())
+    def mode(self, name: str, stops: Optional[int]) -> Answer:
+        return self._answer(self._client.mode(name, stops=stops))
+
+    def energise(self, stops: int, unless=None) -> Answer:
+        return self._answer(self._client.energise(stops=stops, unless=unless))
 
     def torque_off(self) -> Answer:
         answer = self._answer(self._client.torque_off())
@@ -132,8 +149,8 @@ class LinkAdapter:
             self._servos.let_go()
         return answer
 
-    def clear_latch(self, keys) -> Answer:
-        return self._answer(self._client.clear_latch(keys))
+    def clear_latch(self, keys, stops: int) -> Answer:
+        return self._answer(self._client.clear_latch(keys, stops=stops))
 
     def finding(self) -> Optional[board_finding.Finding]:
         try:

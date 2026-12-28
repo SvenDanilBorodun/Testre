@@ -49,7 +49,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 from leaves import nothing_is_left_behind  # noqa: E402,F401  (after every test file, for all of them)
 from whose_threads import (  # noqa: E402,F401  (hooks: pytest finds them by their names)
-    pytest_fixture_setup, pytest_runtest_protocol, pytest_runtest_teardown, pytest_sessionstart)
+    pytest_fixture_setup, pytest_runtest_makereport, pytest_runtest_protocol, pytest_runtest_teardown, pytest_sessionstart)
 
 # The dev venv's path file (``make_dev_venv.sh``) names every import root of the app, GitHub's interpreters none: a test that
 # needs one puts it there itself, or it is green here and red there. The staged base on Windows runs without ``site`` and

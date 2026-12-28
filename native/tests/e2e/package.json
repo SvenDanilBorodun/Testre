@@ -1,0 +1,10 @@
+{
+  "name": "edubotics-native-e2e",
+  "private": true,
+  "description": "The browser of native/tests/e2e/phase4.spec.mjs; nothing of it ships.",
+  "license": "SEE LICENSE IN ../../../LICENSE",
+  "type": "module",
+  "devDependencies": {
+    "@playwright/test": "1.62.1"
+  }
+}

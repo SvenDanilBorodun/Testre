@@ -1220,7 +1220,7 @@ class StaleCameraWarningTest(_FsmTestCase):
         end = _Clock.t + seconds
         while _Clock.t < end:
             _Clock.t += step
-            dm.convert_msgs_to_raw_datas({'scene': object()}, None, [])
+            dm.convert_msgs_to_raw_datas({'scene': types.SimpleNamespace(data=b'the same picture')}, None, [])
             st = dm.get_current_record_status()
             if st.error:
                 warnings.append((round(_Clock.t, 3), st.error))

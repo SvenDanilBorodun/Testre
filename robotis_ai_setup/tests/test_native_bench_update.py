@@ -12,6 +12,7 @@ import io
 import json
 import os
 import random
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -475,12 +476,51 @@ class P7(BenchCase):
         self.assertIsNone(summary["longest_flash_operation_us"])
         self.assertIn("no cycle of the board was late", " ".join(summary["not_run"].values()))
 
+    def test_the_cable_in_the_wrong_socket_is_no_failure_of_the_board(self):
+        """The HAT has two USB sockets side by side, and he plugs in 53 times. In the wrong one the board has current and its port is not there: said,
+        and asked once more; if it stays so, the session ends and nothing is held against the board (the third look's F-A)."""
+        for wrong, asked, cuts, left in ((1, 5, 4, []), (2, 2, 0, list(p7.CASES[:4])), (99, 2, 0, list(p7.CASES[:4]))):
+            with self.subTest(times_in_the_wrong_one=wrong):
+                rig, backs = Rig(self, variant=BENCH), []
+                back = rig.back
+
+                def beside_it(rig=rig, backs=backs, back=back, wrong=wrong):
+                    backs.append(True)
+                    back()
+                    rig.off = len(backs) <= wrong
+                rig.back = beside_it
+                verdict, summary = self.run_p7(rig, p7.CASES[:4])
+                self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+                self.assertEqual((len(backs), len(self.cuts(summary))), (asked, cuts))
+                self.assertEqual([case for case in p7.CASES[:4] if case in summary["not_run"]], left)
+                self.assertIn(hat_arm.AT_THE_HAT, " ".join(self.told))
+
     def test_a_board_that_stays_dark_fails(self):
+        """Its port is there, for the USB chip needs no firmware; nobody behind it says a word."""
         rig = Rig(self, variant=BENCH)
-        rig.back = lambda: None
+        back = rig.back
+
+        def dark():
+            back()
+            rig.sb.link_rx = lambda _data: None
+        rig.back = dark
         verdict, summary = self.run_p7(rig, p7.CASES[:4])
         self.assertEqual((verdict, list(summary["cases"])), ("fail", ["cut-01"]))
         self.assertIn("DOES NOT ANSWER", summary["failures"][0])
+
+    def test_a_port_that_opens_and_then_fails_is_no_cable_in_the_wrong_socket(self):
+        rig, broken = Rig(self, variant=BENCH), []
+        back, port = rig.back, rig.port
+
+        def opens():
+            ser = port()
+            if broken:
+                ser.read = mock.Mock(side_effect=OSError("read failed"))
+            return ser
+        rig.back, rig.port = (lambda: (back(), broken.append(True))), opens
+        verdict, summary = self.run_p7(rig, p7.CASES[:4])
+        self.assertEqual((verdict, list(summary["cases"])), ("fail", ["cut-01"]))
+        self.assertIn("the port opens, and then it fails: read failed", summary["failures"][0])
 
     def test_a_plug_nobody_pulled_is_no_failure_of_the_board(self):
         rig = Rig(self, variant=BENCH)
@@ -524,6 +564,9 @@ class P7(BenchCase):
         with mock.patch.object(p7.fwimage, "changed", lambda _data, build: rig.image(build)), mock.patch.object(p7, "COPIES", 3), \
                 mock.patch.object(p7, "FAILING", 2), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(p7.main(["--prepare", "--image", image, "--fail-image", failing, "--key", key, "--images", os.path.join(folder, "out")]), 0)
+            with self.assertRaisesRegex(SystemExit, "openssl"):
+                p7.prepare(image, failing, os.path.join(folder, "no key"), os.path.join(folder, "unsigned"))
+        self.assertEqual(os.listdir(os.path.join(folder, "unsigned")), [], "a copy without its signature is no update")
         images = p7.Images(os.path.join(folder, "out"))
         self.assertEqual(([p7.image_build(c) for c in images.copies], [p7.image_build(c) for c in images.failing]), ([4, 5, 6], [7, 8]))
         for copy in images.copies + images.failing:
@@ -593,8 +636,11 @@ class Items(BenchCase):
         told = {"nonce": bytes(range(32)), "mac": bytes(6), "counter": 7}
         raw = hat_update.signature(path, told)
         self.assertTrue(F.verify_raw(F.raw_public(key), bytes(range(32)) + bytes(6) + (7).to_bytes(4, "little") + hat_update.PROVISION, raw))
-        with self.assertRaises(hat_arm.NotDone):
+        with self.assertRaisesRegex(hat_arm.NotDone, "passphrase"):
             hat_update.signature(os.path.join(self.tmp(), "nothing"), told)
+        with mock.patch.object(subprocess, "run", side_effect=FileNotFoundError(2, "No such file or directory", "openssl")), \
+                self.assertRaisesRegex(hat_arm.NotDone, "PATH"):         # as on a Windows PC: neither a cable nor a port
+            hat_update.signature(path, told)
 
     def test_prov_nonces(self):
         summary = self.run_item("prov-nonces", Rig(self, variant=PROD))

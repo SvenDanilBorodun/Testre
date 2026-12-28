@@ -13,11 +13,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import SystemPage from '../SystemPage';
+import SystemPage, { MAINTENANCE_ONLY_DE } from '../SystemPage';
+import { resetPiAuthForTests, setPiAccessToken, startPiAuth } from '../../features/piAuth/piAuth';
 import { ENVIRONMENT_DE, STATION_DE } from '../../components/System/stationModel';
 import {
-  ARM_FALLS_CANCEL_DE, RESET_DE, STATION_ARM_DE, STATION_ARM_TITLE_DE,
+  ARM_FALLS_CANCEL_DE, STATION_ARM_DE, STATION_ARM_TITLE_DE, STATION_RESET_DE,
 } from '../../components/ArmFalls/armFallsCopy';
+import { STATION_STOP_UNKNOWN_DE } from '../../components/TowerHint/towerHintCopy';
 import ANSWERS from './stationAnswers.fixtures.json';
 import CALIBRATIONS from './stationCalibrations.fixtures.json';
 
@@ -498,6 +500,66 @@ describe('how it ended', () => {
   });
 });
 
+// ── the camera on the wrist (spec C, C5-01) ──────────────────────────────────
+
+describe('the switch of the wrist\'s camera', () => {
+  const wrist = () => screen.queryByRole('checkbox', { name: /Handgelenk-Kamera/ });
+  const off = () => statusOf('both arms');
+  const on = () => {
+    const status = { ...off(), wrist_camera: true };
+    status.robot_profiles[0].camera_roles = ['scene', 'gripper'];
+    return status;
+  };
+  const roles = () => within(screen.getAllByRole('combobox')[0]).getAllByRole('option').map((option) => option.textContent);
+
+  it('shows what the kit has, and the role comes and goes with it', async () => {
+    answers['GET /cameras/scan'] = 'cameras: scan';
+    answers['POST /wrist-camera'] = [200, { ok: true, wrist_camera: true, message: 'Handgelenk-Kamera eingeschaltet.' }];
+    const view = begin(off());
+    await press('Kameras suchen');
+    expect(wrist()).not.toBeChecked();
+    expect(roles()).toEqual(['— Rolle —', 'Szene']);
+    fireEvent.click(wrist());
+    await settled();
+    expect(sent('/wrist-camera')).toEqual([{ enabled: true }]);
+    expect(mockToast.success).toHaveBeenCalledWith('Handgelenk-Kamera eingeschaltet.');
+    become(view, on());
+    expect(wrist()).toBeChecked();
+    expect(roles()).toEqual(['— Rolle —', 'Greifer', 'Szene']);
+  });
+
+  it('a refusal stands in the card, and the switch shows what is stored', async () => {
+    const says = 'Bitte zuerst die Umgebung stoppen.';
+    answers['POST /wrist-camera'] = [409, { ok: false, message: says }];
+    begin(on());
+    fireEvent.click(wrist());
+    await settled();
+    expect(refusal()).toHaveTextContent(says);
+    expect(wrist()).toBeChecked();
+  });
+
+  it('is frozen for a student who signed in from another device, like the tower\'s', async () => {
+    const said = { ok: true, auth: 1, claimed: true, session: true, role: 'student', expires_in: 900, pi_id: 'q8V0f2Lr3nC1sZtA9xY7wB' };
+    setPiAccessToken('jwt-s');
+    startPiAuth({ fetch: vi.fn(async () => ({ ok: true, status: 200, json: async () => said })), cloudApiUrl: 'https://cloud.test' });
+    try {
+      mount({ ...on(), zone: 'lan' }, { piMode: true, stationMode: false });
+      await waitFor(() => expect(wrist()).toBeDisabled());
+      expect(wrist()).toBeChecked();
+      expect(wrist()).toHaveAttribute('title', MAINTENANCE_ONLY_DE);
+    } finally {
+      resetPiAuthForTests();
+    }
+  });
+
+  it('an older station does not name it, and then there is none', () => {
+    const { wrist_camera: _, ...older } = off();
+    mount(older);
+    expect(wrist()).toBeNull();
+    expect(screen.getByRole('checkbox', { name: /Turm-Kamera/ })).toBeInTheDocument();
+  });
+});
+
 // ── a station that does not answer ───────────────────────────────────────────
 
 describe('while the station is silent', () => {
@@ -723,18 +785,18 @@ describe('an arm that may be under power', () => {
   it('a reset stops the environment: said while the arm is, or may be, under power', async () => {
     const view = mount(at('up, no leader', true));
     await press('Daten zurücksetzen');
-    expect(screen.getByTestId('reset-arm-falls')).toHaveTextContent(RESET_DE);
+    expect(screen.getByTestId('reset-arm-falls')).toHaveTextContent(STATION_RESET_DE);
     become(view, at('up, no leader', null));
     expect(screen.getByTestId('reset-arm-falls')).toBeInTheDocument();
     become(view, at('up, no leader', false));
     expect(screen.queryByTestId('reset-arm-falls')).toBeNull();
   });
 
-  it('„Stoppen“ under the tower asks as today, but not over an arm that lies limp', async () => {
+  it('„Stoppen“ under the tower asks in the station\'s words, but not over an arm that lies limp', async () => {
     const tower = { scene_camera_profile: 'tower_v1' };
     const view = mount(at('up, no leader', true, tower));
     await press('Stoppen');
-    expect(screen.getByRole('alertdialog')).toHaveTextContent(/Kameraturm/);
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(STATION_STOP_UNKNOWN_DE);
     await press(ARM_FALLS_CANCEL_DE);
     expect(sent('/environment/stop')).toEqual([]);
     become(view, at('up, no leader', false, tower));
@@ -965,11 +1027,61 @@ describe('the cameras', () => {
   });
 });
 
+// ── the earlier product (C7-05) ──────────────────────────────────────────────
+
+describe('the earlier EduBotics on this PC', () => {
+  const there = () => statusOf('the earlier product');
+  const notice = () => (screen.queryByRole('heading', { name: STATION_DE.earlierTitle }) ? card(STATION_DE.earlierTitle) : null);
+
+  it('is told of above everything else, in the station\'s words, until „Verstanden“', async () => {
+    const view = begin(there());
+    const lines = there().legacy_product.message.split('\n');
+    expect(lines).toHaveLength(3);
+    for (const line of lines) expect(within(notice()).getByText(line)).toBeInTheDocument();
+    expect(notice().compareDocumentPosition(card('Modus')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    answers['POST /legacy-product/ack'] = 'earlier product: read';
+    mockPi.refreshAgentStatus.mockImplementation(async () => {
+      become(view, { ...there(), legacy_product: { ...there().legacy_product, acknowledged: true } });
+      return mockPi.agentStatus;
+    });
+    await press('Verstanden');
+    expect(sent('/legacy-product/ack')).toEqual([{}]);
+    expect(notice()).toBeNull();
+  });
+
+  it('a word the station could not keep: the card stays and says why, and the button takes another press', async () => {
+    answers['POST /legacy-product/ack'] = [500, { ok: false, message: 'Eine Datei lässt sich gerade nicht schreiben.' }];
+    begin(there());
+    await press('Verstanden');
+    expect(within(notice()).getByRole('alert')).toHaveTextContent('Eine Datei lässt sich gerade nicht schreiben.');
+    expect(button('Verstanden')).toBeEnabled();
+    global.fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await press('Verstanden');
+    expect(within(notice()).getByRole('alert')).toHaveTextContent(STATION_DE.unreachable);
+  });
+
+  it.each([
+    ['none on this PC', { legacy_product: { state: 'absent', acknowledged: false, message: '' } }],
+    ['already read', { legacy_product: { state: 'present', acknowledged: true, message: 'Ein Satz.' } }],
+    ['a station that does not know the key', { legacy_product: undefined }],
+    ['a page of another device, which is not this PC\'s account', { zone: 'lan' }],
+  ])('no card: %s', (_, more) => {
+    mount({ ...there(), ...more });
+    expect(notice()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Verstanden' })).toBeNull();
+  });
+
+  it('nobody knows: the station\'s words are shown all the same', () => {
+    mount({ ...there(), legacy_product: { state: 'unknown', acknowledged: false, message: 'Falls auf diesem PC …' } });
+    expect(notice()).toHaveTextContent('Falls auf diesem PC …');
+  });
+});
+
 // ── whatever it says ─────────────────────────────────────────────────────────
 
 describe('a status of an older, a newer or a broken station', () => {
   const KEYS = ['last_end', 'last_reset', 'scene_camera_hint', 'arm', 'kit', 'capture', 'sandbox', 'firmware', 'wrist_camera', 'lan_mode', 'environment', 'proxy_notes', 'zone',
-    'update_mode', 'images', 'arms_identified', 'agent_version', 'robot_profiles', 'container_status', 'phone_supported', 'cameras'];
+    'legacy_product', 'update_mode', 'images', 'arms_identified', 'agent_version', 'robot_profiles', 'container_status', 'phone_supported', 'cameras'];
   const JUNK = [undefined, null, true, false, 0, NaN, -7, '', 'was?', [], [null], [{}], {}, { ok: false }, { ok: 'ja', message: { a: 1 } },
     { follower: null, leader: 7 }, { follower: { code: {}, message: [], state: 1 }, leader: 'x', torqued: {} },
     { code: {}, message: 'Ein Satz.', age_s: 'x', ok: {} }, { code: 'cancelled', message: { a: 1 }, age_s: NaN },

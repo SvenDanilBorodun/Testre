@@ -175,6 +175,33 @@ def test_the_heartbeats_end_with_the_stop_although_the_node_hangs(arm):
     assert arm.tier.process.wait(60) == 0
 
 
+@pytest.mark.parametrize("what", ["a playback", "the way home"])
+def test_the_end_of_the_environment_in_a_movement_stops_the_arm_and_leaves_no_latch(arm, what):
+    """A stop, and no lost connection: that is what the next start would tell the student of a board that had to stop by itself."""
+    from goals import Goals, sweep
+
+    arm().activated()
+    goals = Goals(arm.board.arm, arm.board.port.lock)
+    since = goals.now()
+    if what == "a playback":
+        assert arm.tier.call("/workshop/replay", name="", speed=1.0, points_json=json.dumps(sweep(20)))["success"]
+    else:
+        assert arm.tier.call("/workshop/jog", mode="joint", index=0, delta=1.2, duration_s=2.0)["success"]
+        since = goals.now()
+        assert arm.tier.call("/edubotics/activate")["success"]
+    arm.tier.until(lambda: goals.moves(since))
+    time.sleep(0.5)
+    since, asked = goals.now(), arm.board.arm.clock.now_us / 1e6
+    arm.tier.parent.send("shutdown")
+    end = time.monotonic() + 3.0
+    while time.monotonic() < end:
+        arm.kernel()
+        time.sleep(0.01)
+    assert arm.tier.process.wait(60) == 0
+    assert (arm.kernel()["state_name"], arm.kernel()["latch"]) == ("hold", 0)
+    assert all(moved - asked < 0.5 for moved in goals.moves(since))
+
+
 def test_a_board_that_restarts_under_the_real_tier_is_said_and_activated_again(arm):
     arm().activated()
     arm.board.restart()

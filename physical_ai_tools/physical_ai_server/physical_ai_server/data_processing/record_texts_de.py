@@ -61,14 +61,41 @@ _SOURCE_STOP_REMEDY_DE = {
 def source_stop_de(kind: str, name=None, take_dropped: bool = True) -> str:
     """„Aufnahme beendet: …“ for a required source silent for 2 s.
 
-    ``take_dropped`` is False in warm-up/reset (no take was running)."""
+    ``take_dropped`` is False in warm-up/reset (no take was running). ``kind`` 'pc':
+    the PC stood still for so long that the arm stopped following (spec C, C5-01)."""
+    if kind == 'pc':
+        return (f'{SOURCE_STOP_PREFIX_DE}Der Rechner hatte kurz zu viel zu tun, und der Arm hat '
+                f'angehalten. {_KEPT_SAVED_DE}{_TAKE_DROPPED_DE if take_dropped else ""}.{_PC_REMEDY_DE}')
     what = 'sendet keine Bilder mehr' if kind == 'camera' else 'sendet keine Daten mehr'
     dropped = _TAKE_DROPPED_DE if take_dropped else ''
     return (f'{SOURCE_STOP_PREFIX_DE}{source_subject_de(kind, name)} {what}. '
             f'{_KEPT_SAVED_DE}{dropped}. {_SOURCE_STOP_REMEDY_DE[kind]}')
 
 
+# ── a leader is needed (spec C, C5-01) ────────────────────────────────────────
+
+# START on a robot whose arm bridge says whether the arm follows a leader. The first in
+# the words of the page (components/Record/model/recordCopy.js::leaderOff).
+TELEOP_OFF_START_DE = ('Zum Aufnehmen muss der Leader-Arm den Roboterarm führen, und er ist gerade '
+                       'ausgeschaltet. Schalte ihn im Roboter Studio ein, dann kannst du aufnehmen.')
+LEADER_MISSING_START_DE = ('Zum Aufnehmen brauchst du einen Leader-Arm. An diesem Roboter ist '
+                           'keiner angeschlossen.')
+
+
 # ── short gaps (O2 + C6) ──────────────────────────────────────────────────────
+
+# A hole the PC made, by the recorder's own clock (communication/patience.py, kind
+# 'pc'): then neither a camera nor a cable is blamed.
+_GAP_CLAUSE_DE = '{source} hat in Episode {n} kurz keine Daten geliefert.'
+_PC_CLAUSE_DE = 'Der Rechner hatte kurz zu viel zu tun, deshalb fehlen in Episode {n} Daten.'
+_PC_REMEDY_DE = ' Schließe Programme, die du gerade nicht brauchst.'
+
+
+def _gap_de(template: str, kind: str, name, episode: int) -> str:
+    if kind == 'pc':
+        return template.replace(_GAP_CLAUSE_DE, _PC_CLAUSE_DE).format(n=int(episode)) + _PC_REMEDY_DE
+    return template.format(source=source_subject_de(kind, name), n=int(episode))
+
 
 SOURCE_GAP_DE = (SOURCE_GAP_PREFIX_DE + '{source} hat in Episode {n} kurz keine Daten '
                  'geliefert. Die Episode wird neu aufgenommen.')
@@ -83,11 +110,11 @@ GAP_KEPT_DE = (SOURCE_GAP_PREFIX_DE + '{source} hat in Episode {n} kurz keine Da
 
 
 def source_gap_de(kind: str, name, episode: int) -> str:
-    return SOURCE_GAP_DE.format(source=source_subject_de(kind, name), n=int(episode))
+    return _gap_de(SOURCE_GAP_DE, kind, name, episode)
 
 
 def source_gap_kept_de(kind: str, name, episode: int) -> str:
-    return GAP_KEPT_DE.format(source=source_subject_de(kind, name), n=int(episode))
+    return _gap_de(GAP_KEPT_DE, kind, name, episode)
 
 
 # ── frame loss in the encoder (O6 + C7) ───────────────────────────────────────
@@ -121,7 +148,7 @@ FRAME_LOSS_FINISH_DE = ('Episode {n}: Kamera-Bilder gingen beim Speichern verlor
 
 
 def source_gap_finish_de(kind: str, name, episode: int) -> str:
-    return SOURCE_GAP_FINISH_DE.format(source=source_subject_de(kind, name), n=int(episode))
+    return _gap_de(SOURCE_GAP_FINISH_DE, kind, name, episode)
 
 
 def frame_loss_finish_de(episode: int) -> str:
@@ -605,8 +632,9 @@ TAKE_LOST_SLOTS_DE = ('Episode {n}: Der Rechner kam nicht hinterher, {x} von {y}
                       '({s} s). Die Episode wurde gespeichert; nimm sie neu auf, wenn sie '
                       'wichtig ist.')
 
-TAKE_EXCESS_REPEATS_DE = ('Episode {n}: Die {camera} hat zu wenige Bilder geliefert, {p} % der '
-                          'Bilder sind Wiederholungen. Mehr Licht hilft oft.')
+# Not „mehr Licht hilft“: the dark slows a camera down evenly, and that is taken off before.
+TAKE_MISSING_PICTURES_DE = ('Episode {n}: Von der {camera} fehlen {x} Bilder. Die Episode ist '
+                            'gespeichert. Passiert das oft, prüfe das Kabel der Kamera.')
 
 TAKE_ARM_LATE_DE = ('Episode {n}: Die Armdaten kamen zeitweise verspätet an (bis {ms} ms). Die '
                     'Episode wurde gespeichert; nimm sie neu auf, wenn sie wichtig ist.')
@@ -624,9 +652,8 @@ def take_lost_slots_de(episode: int, lost: int, planned: int, seconds: float) ->
                                      s=format_seconds_de(seconds))
 
 
-def take_excess_repeats_de(episode: int, camera, percent: float) -> str:
-    return TAKE_EXCESS_REPEATS_DE.format(n=int(episode), camera=camera_name_de(camera),
-                                         p=int(round(percent)))
+def take_missing_pictures_de(episode: int, camera, missing: int) -> str:
+    return TAKE_MISSING_PICTURES_DE.format(n=int(episode), camera=camera_name_de(camera), x=int(missing))
 
 
 def take_arm_late_de(episode: int, milliseconds: float) -> str:

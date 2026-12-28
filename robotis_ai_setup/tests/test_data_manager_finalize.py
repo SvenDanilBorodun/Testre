@@ -189,8 +189,7 @@ class _RecordingFinalizeTest(unittest.TestCase):
         dm._start_time_s = 1.0  # non-zero so record() doesn't reset the clock
         dm._proceed_time = 0
         dm._last_warning_message = ''
-        dm._last_image_hashes = {}
-        dm._last_image_change_time = {}
+        dm._camera_pictures = self.mod.camera_pictures.CameraPictures()
         # _upload_dataset / unrelated helpers replaced with recorders/no-ops so
         # the test isolates the finalize<->upload ordering contract.
         dm._upload_dataset = lambda tags, private: events.append('upload')

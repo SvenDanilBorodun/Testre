@@ -231,7 +231,8 @@ class LeaderLimp(_Bench):
             self.run_bench(sim, operator)
         doc = self.record()
         self.assertEqual(sorted(doc["summary"]["servos"]), ["11", "12"])
-        self.assertEqual((doc["summary"]["complete"], doc["verdict_by_script"]), (False, "fail"))
+        # his own end is no failure of the leader, and no proof that it is limp: the sitting asks for the check again
+        self.assertEqual((doc["summary"]["complete"], doc["summary"]["ended_by"], doc["verdict_by_script"]), (False, "Ctrl+C", "no_bar"))
 
     def test_ctrl_c_on_the_first_servo_keeps_its_readings(self):
         # A loose sample is the only servo of its run.
@@ -249,7 +250,7 @@ class LeaderLimp(_Bench):
             self.run_bench(sim, operator, ids=(11,))
         doc = self.record()
         self.assertEqual((doc["summary"]["servos"], doc["summary"]["complete"], doc["verdict_by_script"]),
-                         ({}, False, "fail"))
+                         ({}, False, "no_bar"))
         (samples,) = Path(self.folder).rglob("samples.csv.gz")
         with gzip.open(samples, "rt", encoding="utf-8") as fh:
             phases = {line.split(",")[1] for line in fh.readlines()[1:]}

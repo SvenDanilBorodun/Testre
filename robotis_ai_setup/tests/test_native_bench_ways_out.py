@@ -27,10 +27,13 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from native_bench_arms import ArmCase, patient  # noqa: E402
+from native_bench_hat import BenchCase, CablePort, G, S, SimClock, moves_unasked  # noqa: E402
 from native_bench_play import Table  # noqa: E402
 
+import hil_checklist  # noqa: E402
 import sitting  # noqa: E402
 from lib import announce, bench_arm, hat_arm, keyboard, record, records  # noqa: E402
+from lib.hat_arm import convert  # noqa: E402
 
 WORDS = ["--bench", "--port", "COM5", "--arm-serial", "V1-TEST"]
 VR11 = ["vr11_joint4.py", *WORDS]
@@ -370,6 +373,87 @@ class WaysOut(ArmCase):
         with mock.patch.object(record.Keeper, "save", save):
             self.assertEqual(self.start(table), 0)
         self.assertEqual(self.doc()["verdict_by_script"], "pass")
+
+
+class AfterThePortWasGone(BenchCase):
+    """His hand was at the cable, and where it ends is at the foot of the arm."""
+
+    def back_again(self):
+        """(the board, an arm at HOME whose port has been gone and is back, the board's clock when it went)."""
+        sb, cable = self.board(), {"out": False, "pull_at": 1 << 62}
+        arm = hat_arm.HatArm(lambda: CablePort(sb, cable), clock=SimClock(sb), say=lambda _text: None)
+        self.addCleanup(arm.disconnect)
+        arm.connect()
+        arm.ready()
+        arm.must("MODE", mode=G.MODE_SETPOINT, reserved=0)
+        arm.rows = hat_arm.stream_rows(8.0, arm.clock.now())
+        cable["pull_at"] = sb.now_us + 500_000
+        with self.assertRaises(OSError):
+            arm.run(2.0)
+        sb.advance(2_000_000)                            # no hand and no Windows is faster; the board has stopped the arm by itself
+        cable.update(out=False, pull_at=1 << 62)
+        return sb, arm, cable["out_at"]
+
+    def test_nothing_moves_the_arm_before_a_typed_word(self):
+        sb, arm, out_at = self.back_again()
+        arm.run(0.5)                                     # not what was left of the stream either
+        arm.connect()
+        row = convert.traj_frames([(0, arm.state()["goal"])])[0]
+        for name, fields in (("ENERGISE", {}), ("TRAJ", row), *(("MODE", {"mode": m, "reserved": 0}) for m in (G.MODE_SETPOINT, G.MODE_TELEOP))):
+            with self.subTest(command=name), self.assertRaisesRegex(hat_arm.PortGone, "nobody has typed a word"):
+                arm.do(name, **fields)
+        self.assertEqual(moves_unasked(sb, out_at, []), [])
+        for name, fields in (("CLEAR_LATCH", {"mask": 0x7FF}), ("STOP", {"kind": G.STOP_KIND_HOLD_COMMANDED, "reserved": 0}), ("MODE", {"mode": G.MODE_HOLD, "reserved": 0})):
+            with self.subTest(command=name):
+                self.assertEqual(arm.do(name, **fields), "ok", "what stops it goes out at any time")
+        words = ["", "y", "home"]
+        arm.typed(lambda _question: words.pop(0), hat_arm.AFTER_THE_CABLE)
+        self.assertEqual((words, arm.do("TRAJ", **row)), ([], "ok"))
+
+    def test_a_port_that_is_missing_when_it_is_opened_was_gone_and_a_busy_one_was_not(self):
+        """B4 gives its port away to a host that it kills. That one still has it for a moment, and nobody was at the cable; or the cable is out just then."""
+        for refusal, moves in ((hat_arm.transport.PortBusy("COM5 is opened by another program"), True), (OSError("no such port"), False)):
+            with self.subTest(refusal=str(refusal)):
+                sb, refuses = self.board(), []
+
+                def port(sb=sb, refuses=refuses, refusal=refusal):
+                    if refuses:
+                        refuses.pop()
+                        raise refusal
+                    return S.SoftBoardSerial(sb)
+                arm = hat_arm.HatArm(port, clock=SimClock(sb), say=lambda _text: None)
+                self.addCleanup(arm.disconnect)
+                arm.connect()
+                arm.ready()
+                arm.disconnect()
+                refuses += [True, True]
+                arm.connect()
+                self.assertEqual(refuses, [])
+                if moves:
+                    arm.glide_home()
+                else:
+                    self.assertRaisesRegex(hat_arm.PortGone, "nobody has typed a word", arm.glide_home)
+
+    def test_what_he_had_seen_before_the_port_went_counts(self):
+        sb = self.board()
+        arm = hat_arm.HatArm(lambda: S.SoftBoardSerial(sb), clock=SimClock(sb), say=lambda _text: None)
+        self.addCleanup(arm.disconnect)
+        arm.connect()
+
+        def one(_case):
+            arm.sure("another joint moved")
+            raise hat_arm.PortGone("the port does not open: no such port")
+        summary, _rows = hat_arm.run_cases(arm, ["first", "second"], one, lambda: self.fail("the session is over"))
+        self.assertEqual(summary["failures"], ["first: another joint moved"])
+        self.assertEqual(summary["not_run"], {"first": "the port does not open: no such port", "second": "the session ended before it"})
+
+    def test_the_checklist_asks_before_it_glides_home(self):
+        _sb, arm, _out_at = self.back_again()
+        arm.connect()
+        asked = []
+        hil_checklist.Items(arm, patient(lambda question: asked.append(question) or ""), None).standing()
+        self.assertEqual(len(asked), 1)
+        self.assertIn("THE ARM MOVES. It glides back to HOME", asked[0])
 
 
 if __name__ == "__main__":

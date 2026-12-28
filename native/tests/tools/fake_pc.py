@@ -30,14 +30,17 @@ WRIST_KIND = ("0c45", "6367", "Innomaker-U20CAM-720P")
 
 
 @functools.lru_cache(maxsize=64)
-def picture(text: str, width: int = 640, height: int = 480, quality: int = 90, luma: int = 130, sampling: int = 0x211111) -> bytes:
-    """A camera's JPEG with ``text`` in it, 4:2:2 as a webcam's."""
+def picture(text: str, width: int = 640, height: int = 480, quality: int = 90, luma: int = 130, sampling: int = 0x211111,
+            grain: int = 0) -> bytes:
+    """A camera's JPEG with ``text`` in it, 4:2:2 as a webcam's. ``grain``: as much detail as it can hold, 200 kB at 20."""
     import cv2
     import numpy as np
 
     image = np.full((height, width, 3), luma, np.uint8)
     image[:, ::16] = min(255, luma + 40)
     cv2.putText(image, text, (width // 20, height // 2), cv2.FONT_HERSHEY_SIMPLEX, height / 200, (0, 0, luma), max(1, height // 200))
+    if grain:
+        image = np.clip(image + np.random.default_rng(1).normal(0, grain, image.shape), 0, 255).astype(np.uint8)
     ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, quality, cv2.IMWRITE_JPEG_SAMPLING_FACTOR, sampling])
     assert ok
     return data.tobytes()
@@ -47,9 +50,10 @@ class Camera:
     """One camera. ``fps``; ``first_s``: until the first picture of each open; ``open_s``; ``silent``: a read waits ``read_s`` and
     fails, as Media Foundation's does; ``hangs``: a call never comes back, until ``let_go``; ``refuses``: Windows' answer to
     an open; ``frames``: what a read gives, in turn, instead of the camera's own picture; ``cuts``: every picture arrives
-    without its end; ``shows``: a JPEG file, instead of its name; ``keeps``: so many pictures the driver takes while nobody reads, the
-    first ones of that time (what is given ``OLD_S`` after it was taken is ``OLD_LUMA`` dark); ``from_before``: until it is plugged in
-    anew, its time of arrival is from before Windows' start."""
+    without its end; ``shows``: a JPEG file, instead of its name; ``eye``: makes its pictures, ``(width, height) -> JPEG``
+    (``kit_camera.Eye``); ``keeps``: so many pictures the driver takes while nobody reads, the first ones of that time (what is given
+    ``OLD_S`` after it was taken is ``OLD_LUMA`` dark); ``from_before``: until it is plugged in anew, its time of arrival is from before
+    Windows' start."""
 
     def __init__(self, name: str, kind=TOWER_KIND, serial: str = "", **how) -> None:
         self.name, self.kind, self.serial = name, kind, serial
@@ -60,6 +64,7 @@ class Camera:
         self.keeps = 0
         self.shows = None
         self.size = None                         # what it delivers, whatever it was asked for
+        self.eye = None
         self.__dict__.update(how)
         self.socket = None
         self.is_numbered = bool(serial)
@@ -185,8 +190,11 @@ class Source:
         if camera.frames is not None:
             given = camera.frames[min(self.reads, len(camera.frames)) - 1]
             return given if isinstance(given, tuple) else (True, given, None)
-        jpeg = Path(camera.shows).read_bytes() if camera.shows else picture(
-            camera.name, self.mode.width, self.mode.height, luma=luma)
+        if camera.eye:
+            jpeg = camera.eye(self.mode.width, self.mode.height)
+        else:
+            jpeg = Path(camera.shows).read_bytes() if camera.shows else picture(
+                camera.name, self.mode.width, self.mode.height, luma=luma)
         if self.mode.passthrough:
             return True, jpeg[:-500] if camera.cuts else jpeg, None
         import cv2

@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "C5-01: the guard of the variables runs on any computer",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

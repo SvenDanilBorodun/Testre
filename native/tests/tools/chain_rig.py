@@ -142,7 +142,7 @@ class Chain:
         link.meets().until(lambda: link.links[-1][:2] == ("ok", "ok"), "both arms")
         for _ in range(PRESSES):
             before = self.board.count()["frames"]
-            if (answer := link.client.energise()).ok or not self.board.late(before):
+            if (answer := link.energise()).ok or not self.board.late(before):
                 break
             time.sleep(PAUSE_S)
         assert answer.ok, answer

@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-27",
+ "reason": "C4-13: CLAUDE.md says which product its sentences are about; stale counts, a foreign folder and an image main no longer builds went out for it",
+ "changes": [
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 17 line(s) removed or changed, 17 added or changed (see git diff)"
+ ]
+}

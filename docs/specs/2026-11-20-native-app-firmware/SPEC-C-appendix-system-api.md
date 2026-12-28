@@ -113,7 +113,7 @@ port 8095; `main()` takes no argument (CONFIRMED). There is no launch file in th
 - start: when the robot tier starts, before the node's `main()` runs and independent of it (the
   link-token secret file is created by whichever of the two comes first,
   `link_tokens.load_or_create_secret`, unchanged), as a low-priority child
-  (`edubotics_proc.spawn_child(…, low_priority=True)`; C5-05's `spawn_low_priority` takes over the
+  (`edubotics_proc.spawn_child(…, priority=spawn.BELOW_NORMAL)`; C5-05's `spawn_low_priority` takes over the
   priority part on Windows) with the two NEW arguments `--host 127.0.0.1 --port 0` of
   `http_server.main()`;
 - the sidecar binds its own socket exclusively (B2), prints ONE line `READY <port>` on stdout and takes
@@ -392,7 +392,7 @@ when none is fresh (10 s); while the robot tier runs, the tier's `on_link_state`
 | new `POST /host/close` `[{force}]` | — | the close guard's call (C4-12): the ends of B1.4, then the station sends `close` and the host exits | **local** |
 | new `POST /firmware/update` `{"consent": true, "arm_laid_down": true}`, `GET /firmware/update/status/<id>` | — | C7-02: streams ONLY the one embedded image whose sha256 is in the allowlist generated from spec B's `SIGNED-MANIFEST.json`; refused while anything runs, without both confirmations, or when the board's build number is not lower; the station calls `torque_off()` first and starts the update only with torque mask 0 (spec B's final rule: a held arm, an idle HOLD included, is refused `dfu_state`); progress by job id like `/update` | **local** |
 | new `GET /lan/qr.svg`, `POST /lan/pairing/rotate` | — | C7-03: the QR code of the pairing URL; a new pairing secret (revokes every lan session) | **local** |
-| new key `legacy_product` in `GET /status`; new `POST /legacy-product/ack` | — | the upload-first notice (C7-05): `{"state": "present" \| "absent" \| "unknown", "acknowledged": bool}`, from a read-only look at two registry keys and one file; the route stores the acknowledgement. **There is no import route** (owner Q-C3: no data is copied from the WSL product) | **local** (revision 7: the notice belongs to the PC's account; an iPad session must not dismiss it; RC-6 shows the card only when `zone === 'local'`) |
+| new key `legacy_product` in `GET /status`; new `POST /legacy-product/ack` | — | the upload-first notice (C7-05): `{"state": "present" \| "absent" \| "unknown", "acknowledged": bool, "message": the card's sentences}`, from a read-only look at two registry keys and one file; the route stores the acknowledgement. **There is no import route** (owner Q-C3: no data is copied from the WSL product) | **local** (revision 7: the notice belongs to the PC's account; an iPad session must not dismiss it; RC-6 shows the card only when `zone === 'local'`) |
 
 ## B5. Named React changes (owner rule, PLAN §2.5: "small changes are allowed when a spec names each one")
 

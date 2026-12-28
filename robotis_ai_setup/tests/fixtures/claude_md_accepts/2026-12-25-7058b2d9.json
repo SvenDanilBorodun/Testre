@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "B17: a case this computer held up has no verdict and is run again, instead of excuses (native-firmware.md)",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

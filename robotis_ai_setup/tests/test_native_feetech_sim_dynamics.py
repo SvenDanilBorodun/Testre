@@ -259,6 +259,38 @@ class Load(unittest.TestCase):
         self.assertEqual(sim.load(1), 0, "a limp servo gives no output")
 
 
+class Weight(unittest.TestCase):
+    """``hangs``: what a loop without an integral does under an arm's weight."""
+
+    @staticmethod
+    def _off(clock, sim, ms=2000):
+        _trace(clock, sim, 1, ms)
+        return [s.reading() - tick for s, tick in zip(sim.servos, HOME)]
+
+    def test_the_arm_hangs_beside_its_goal_comes_to_rest_and_comes_back_there(self):
+        for planner in fs.PLANNERS:
+            with self.subTest(planner=planner):
+                clock, sim = _arm(planner, hangs=20.0)
+                hung = self._off(clock, sim)
+                self.assertAlmostEqual(hung[2], -20.0, delta=1.5)            # the elbow, and a dead band of one tick
+                self.assertAlmostEqual(hung[1], 20.0 * 0.934 / 2.211, delta=1.5)
+                self.assertEqual([hung[0], hung[4], hung[5]], [0.0, 0.0, 0.0])
+                self.assertTrue(all(s.at_rest() for s in sim.servos))
+                sim.move_by(3, -60)
+                self.assertAlmostEqual(self._off(clock, sim)[2], hung[2], delta=2.5)         # the other side of the dead band
+
+    def test_a_goal_set_where_it_hangs_lets_it_sink_by_as_much_again(self):
+        """The fault of 27 December in one line: a torque-on sets each goal to the reading."""
+        clock, sim = _arm(hangs=20.0)
+        for number in range(1, 5):
+            self.assertAlmostEqual(self._off(clock, sim)[2], -19.5 * number, delta=2.0 * number)
+            _goal(sim, 3, sim.present(3), acc=50, speed=2840)
+
+    def test_without_it_an_arm_rests_at_its_goal_and_a_limp_one_hangs_nowhere(self):
+        self.assertEqual(self._off(*_arm()), [0.0] * 6)
+        self.assertEqual(self._off(*_arm(torque=False, hangs=20.0)), [0.0] * 6)
+
+
 class Overload(unittest.TestCase):
     def test_overload_bit_after_two_seconds_above_overload_torque(self):
         clock, sim = _arm(torque=True)

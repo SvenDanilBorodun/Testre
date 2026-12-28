@@ -4,10 +4,9 @@
 # Licence Agreement; see LICENSE at the repository root.
 """The node's own motions, seen and ended from outside (spec C, C4-09; ``D-20261225-an-interrupted-motion-is-over``).
 
-A program, a playback, a jog and the node's own way home send the arm pieces of a second, each planned from the END of the one
-before (``chunked_publish``; a program goes on from ``last_full_joints`` in its next block too, not from a new reading). So when
-one of them did not come to its end, the motion has nothing left to go on from, and a program that is between two motions
-neither.
+A program, a playback, a jog and the node's own way home send the arm movements, each planned from the END of the one before
+(``chunked_publish``; a program goes on from ``last_full_joints`` in its next block, not from a new reading). So when one of them did
+not come to its end, a program has nothing left to go on from, and one that is between two movements neither.
 
 Each is ended by what the node has for it: ``_manual_stop_event``, which every motion by hand looks at twenty times a second and
 clears when it begins; ``_manual_exit_gen``, which „Beenden“ counts up and which turns away one that was asked for and has not
@@ -28,9 +27,9 @@ class Motions:
         self._server = server
 
     def under_way(self) -> bool:
-        """The arm is a program's, though it may stand still just now, or a jog's, a playback's or the node's way home. From any
-        thread, and it waits for nobody."""
-        return self.a_program() or self.by_hand()
+        """The arm is a program's, though it may stand still just now, or a jog's, a playback's or the node's way home. What was told to
+        stop is none any more: it sends nothing more, so nothing can interrupt it. From any thread, and it waits for nobody."""
+        return self.a_program() or self.by_hand() and not self._server()._manual_stop_event.is_set()
 
     def by_hand(self) -> bool:
         server = self._server()

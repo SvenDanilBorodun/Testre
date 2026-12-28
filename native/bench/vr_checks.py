@@ -27,11 +27,16 @@ On the pilot V1 on its plain adapter, the arm LIMP throughout (nothing here swit
 - ``--manual LEADER-SAMPLES``: the turning force of the loose leader samples (appendix proofs §2), entered as the
   values and recorded the same way.
 
+``--kit`` is another program under the same roof: the last step of ``KIT-ASSEMBLY.md``, before the glue and once more after it. The
+arm link's own discovery must find the board of this kit, with the image „prod“ of ``images/`` on it and every servo as the tool left it, and
+nothing may answer in the servo socket any more. The record KIT-ASSEMBLY is written once all of that is so, and only then.
+
 Proposed bars: VR1 the design layout; VR3 every sign +1; VR9 within ±1.0 mm of 50.2 mm; VR11 no contact;
 VR16 the ratio within ±0.03 of 18/19. VR4 and the manual gates have none (the record is the evidence).
 
     python native/bench/vr_checks.py --bench --port COM7 --gate VR1 --gate VR3 --arm-serial V1-0001
     python native/bench/vr_checks.py --manual VR6 --arm-serial V1-0001
+    python native/bench/vr_checks.py --bench --kit --arm-serial V1-0002
 """
 
 from __future__ import annotations
@@ -45,8 +50,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import flash_image  # noqa: E402
 import hil_checklist  # noqa: E402
-from lib import announce, bench_bus, driver_ast, hat_bars, keyboard, record  # noqa: E402
+from lib import announce, before, bench_bus, driver_ast, hat_bars, hat_link, keyboard, record  # noqa: E402
+
+from edubotics_armlink import discovery  # noqa: E402 - lib puts it on the path
+from edubotics_boardproto import codes  # noqa: E402
 
 BENCH_GATES = ("VR1", "VR3", "VR4", "VR9", "VR11", "VR16")
 LEADER_SAMPLES = "LEADER-SAMPLES"
@@ -70,6 +79,20 @@ BAR_BASE_MM = 1.0
 CLAW_RATIO = 18 / 19
 BAR_CLAW_RATIO = 0.03
 PROVISION_TIMEOUT_S = 0.2            # the provisioning tool's own reply timeout (its main())
+KIT, KIT_IMAGE = "KIT-ASSEMBLY", "prod"
+# The discovery's verdicts, each with what to do about it.
+KIT_WORDS = {
+    "no_board": f"no HAT is on this computer: is a USB cable in its {before.ESP32_SOCKET}?",
+    "port_silent": f"a cable is in, and nothing answers there. That is no dead board: does it stick in the {before.ESP32_SOCKET}? Was the board flashed?",
+    "port_busy": "another program has the port: close the app and every other bench window",
+    "unconverted_follower": "SW1 is still pushed to USB: the 12 V off, push it to ESP32, the 12 V on",
+    "board_bus_silent": "the board answers, and not one servo answers the board: is the 12 V on, the arm's servo cable in, SW1 pushed to ESP32 all the way?",
+    "multiple_followers": "two arms answer: only this kit's cables into this computer",
+    "leader_on_follower_bus": "a leader's servos hang on this board: they belong on their own adapter with their own supply",
+    "bench_firmware": "the board runs an image of the bench: flash „prod“",
+    "schema_mismatch": "the board runs a firmware of another state of the repository: flash „prod“",
+    "arm_spec_missing": "the board runs a firmware of another state of the repository: flash „prod“",
+}
 
 
 def design_models(fb):
@@ -342,6 +365,60 @@ def write(gate, args, started_at, summary, failures, bar, tables, script):
     return verdict
 
 
+def kit_problem(found, about):
+    """What still keeps this kit from being whole, as one sentence; None: nothing. ``found``: the arm link's discovery."""
+    if found.follower_code != "ok":
+        return KIT_WORDS.get(found.follower_code, f"the arm link says {found.follower_code} to this board: flash „prod“ again")
+    ack, others = found.follower.hello_ack, [p.kind for p in found.ports if p.device != found.follower.device]
+    if ack["probe_code"] != codes.PROBE_OK:
+        name = hat_link.CODE_NAMES.get(ack["probe_code"], ack["probe_code"])
+        wrong = [f"servo {sid}, register {s['fp_register']}: {s['fp_read']} instead of {s['fp_expected']}" for sid, s in enumerate(ack["servos"], 1)
+                 if s["fp_code"] != codes.PROBE_OK]
+        return f"the board does not take the arm: {name} ({'; '.join(wrong) or 'no single servo'}). Provision it again"
+    if (other := flash_image.other_build(ack, about)):
+        return f"{other}: flash „prod“"
+    if not others:
+        return f"the servo socket was not looked at: a second USB cable from this computer into the {before.SERVO_SOCKET}"
+    if others != ["silent"]:
+        return "something else answers on this computer: only this kit's two USB cables belong here, no other arm, no leader, and SW1 to ESP32 all the way"
+    return None
+
+
+def looks(restart=False):
+    """The arm link's discovery, its ports free again. ``restart``: the board starts anew after it. A board knows its servos from its start
+    alone: one that runs on says „ok“ of an arm whose 12 V went off since."""
+    found = discovery.discover()
+    if restart and found.follower:
+        found.follower.client.command("REBOOT")
+    for link in (found.follower and found.follower.client, found.leader and found.leader.bus):
+        if link:
+            link.close()
+    return found
+
+
+def kit(args, started_at, script=__file__):
+    """The kit's last check. Raises ``flash_image.Stop`` with what is left to do; else its record is written."""
+    about = flash_image.manifest(KIT_IMAGE, args.images)
+    why = flash_image.not_for_a_kit(about)
+    if why:
+        raise flash_image.Stop(why)
+    print("Looking at every port of this computer: a few seconds.", flush=True)
+    looks(restart=True)
+    found = looks()
+    problem = kit_problem(found, about)
+    if problem:
+        raise flash_image.Stop(f"{problem}. Then run this once more")
+    ack = found.follower.hello_ack
+    folder = record.write_record(
+        KIT, script, started_at=started_at, rig=hat_link.rig_from(args, ack), firmware=hat_link.firmware_of(ack, about["app_sha256"]),
+        parameters=dict(hat_link.image_words(ack), key=about["key"]),
+        summary={"probe": "ok", "servo_socket": "silent", "board_port": found.follower.device},
+        proposed_bar={"probe": "ok", "servo_socket": "silent", "fw_version": about["fw_version"]}, verdict="pass", raw_tables={}, notes=args.notes,
+        records_dir=args.records_dir)
+    print(f"{args.arm_serial} is whole: {ack['fw_version']} runs, the board takes its six servos, the servo socket is silent.\nrecord: {folder}", flush=True)
+    return {KIT: "pass"}
+
+
 def announcement(_args):
     return announce.Announcement("Nothing moves by itself: this program switches nothing on, your hands move the arm.", None, announce.LIMP)
 
@@ -363,10 +440,12 @@ def parse_args(argv=None):
     ap.add_argument("--bench", action="store_true", help="I am at the bench (required for the --gate checks)")
     ap.add_argument("--gate", action="append", choices=BENCH_GATES, default=[])
     ap.add_argument("--manual", choices=MANUAL_GATES)
+    ap.add_argument("--kit", action="store_true", help="the last check of a kit (KIT-ASSEMBLY.md); it finds the ports itself")
+    ap.add_argument("--images", default=flash_image.IMAGES, help="with --kit: the folder images/")
     record.add_rig_arguments(ap)
     args = ap.parse_args(argv)
-    if bool(args.gate) == bool(args.manual):
-        ap.error("either --gate … (bench) or --manual VRn")
+    if bool(args.gate) + bool(args.manual) + args.kit != 1:
+        ap.error("either --gate … (bench) or --manual VRn or --kit")
     if args.gate and not args.port:
         ap.error("--port is required for the bench gates")
     return args
@@ -378,6 +457,13 @@ def main(argv=None):
     started_at = record.utc_now()
     if args.manual:
         verdicts = run(None, args, started_at)
+    elif args.kit:
+        bench_bus.require_bench(args)
+        try:
+            verdicts = kit(args, started_at)
+        except flash_image.Stop as exc:
+            print(f"NOT YET: {exc}.", flush=True)
+            return 2
     else:
         bench_bus.require_bench(args)
         bus = bench_bus.open_servos(args.port, ARM_IDS, hands=True, timeout_s=PROVISION_TIMEOUT_S if "VR4" in args.gate

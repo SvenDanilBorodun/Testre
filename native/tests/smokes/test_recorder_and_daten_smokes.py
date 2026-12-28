@@ -275,11 +275,15 @@ def test_the_recorder_smoke_passes_on_the_native_runtime(student, record_propert
     written = _written(student.datasets)
     assert len(written) >= 12, sorted(written)       # every scenario that keeps an episode, each in its own dataset
     trained = _columns(json.loads((FENCE_DATASET / "meta" / "info.json").read_text(encoding="utf-8")))
+    # The smoke records as an OMX: without the V1's timing column, and with its cameras the other way round (C5-01;
+    # ``test_v1_dataset_fixture.py`` holds the fence's own columns to the product's).
+    trained = sorted((column for column in trained if column[0] != "edubotics.timing"), key=lambda column: column[0])
     for name, (version, cameras, videos, columns, root) in written.items():
         assert root.name.startswith("gen-") == bool(layout), f"{name} is stored in {root}"
         assert version == "v3.0" and cameras == [RECORDER_PROFILE] * 2, (name, version, cameras)
         assert videos and all(v == _x264_options().PSNR_VERYFAST_CRF21 for v in videos), (name, videos)
-        assert columns == trained, f"{name}: the fence trains other columns than the recorder writes"
+        assert sorted(columns, key=lambda column: column[0]) == trained, (
+            f"{name}: the fence trains other columns than the recorder writes")
     gate, _ = _run(spawn.python_argv("-c", GATE, SERVER_PARENT, *(str(root) for *_, root in written.values())),
                    student.datasets, student.environment, DATEN_BOUND_S)
     assert gate.returncode == 0, _tails(gate.stdout, gate.stderr, student.datasets)

@@ -19,10 +19,25 @@ import product_path  # noqa: E402
 sys.path.append(str(product_path.REPO / "native" / "devboard"))
 
 
-class Board:
-    """``connection``: the client's end. ``with board.held() as softboard``: the board does nothing meanwhile."""
+def state_says_limp(monkeypatch) -> None:
+    """STATE tells every client of no servo under power, whatever they do; HEALTH goes on with what each of them says. The board has
+    not done so since it reads them itself (B11), and what the app goes by must not hang on that."""
+    from edubotics_armlink.client import ArmLinkClient
 
-    def __init__(self, pose=(0.0, 0.9, 0.9, 0.0, 0.0, 0.3), *, torque: bool = False) -> None:
+    makes = ArmLinkClient.from_connection.__func__
+
+    def lies(cls, connection, **given):
+        hears = given["on_follower"]
+        return makes(cls, connection, **dict(given, on_follower=lambda sample: hears(sample._replace(torque_mask=0))))
+    monkeypatch.setattr(ArmLinkClient, "from_connection", classmethod(lies))
+
+
+class Board:
+    """``connection``: the client's end. ``with board.held() as softboard``: the board does nothing meanwhile. ``hangs``: the arm has
+    weight (``feetech_sim``)."""
+
+    def __init__(self, pose=(0.0, 0.9, 0.9, 0.0, 0.0, 0.3), *, torque: bool = False, leader: bool = False,
+                 hangs: float = 0.0) -> None:
         from edubotics_armlink import __main__ as process
         from edubotics_armlink import clock, link
         from edubotics_armlink.transport import Transport
@@ -30,7 +45,7 @@ class Board:
         from edubotics_devboard import armlink_child, feetech_sim, softboard
 
         ticks = [convert.rad_to_tick(q, sign) for q, sign in zip(pose, convert.JOINT_SIGNS)]
-        self.arm = feetech_sim.v1_arm(present=ticks, torque=torque, clock=armlink_child.PacedClock())
+        self.arm = feetech_sim.v1_arm(present=ticks, torque=torque, clock=armlink_child.PacedClock(), hangs=hangs)
         self.softboard = softboard.SoftBoard(self.arm)
         self.port = armlink_child.WallPort(self.softboard)
         self.connection, self._theirs = multiprocessing.Pipe(duplex=True)
@@ -39,7 +54,14 @@ class Board:
         result = client.connect()
         assert result.code == "ok", result
         self.link.attach_follower("the soft board", client)
-        self.link.attach_leader(None)
+        self.leader = None                   # its simulated servos, where the arm stands
+        if leader:
+            from edubotics_armlink import leader_bus
+            from edubotics_armlink.discovery import LeaderLink
+
+            self.leader = feetech_sim.leader_arm(state="provisioned", present=ticks, clock=feetech_sim.RealClock())
+            line = Transport(self.leader.serial(timeout=0.01))
+        self.link.attach_leader(LeaderLink("the simulated leader", leader_bus.LeaderBus(line)) if leader else None)
         self.ended = None
 
         def run() -> None:
@@ -54,6 +76,11 @@ class Board:
         """The board does the next one of these, and every answer to it gets lost on the way."""
         with self.held():
             self.softboard.answer_late({"trajectory": "TRAJ"}.get(what, what.upper()), None)
+
+    def holds_back(self, what: str, seconds: float) -> None:
+        """The board does the next one of these, and every answer to it comes that much later."""
+        with self.held():
+            self.softboard.answer_late({"trajectory": "TRAJ"}.get(what, what.upper()), seconds * 1e6)
 
     def restart(self) -> None:
         with self.held():

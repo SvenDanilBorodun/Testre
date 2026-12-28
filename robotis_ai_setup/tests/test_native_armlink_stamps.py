@@ -216,19 +216,19 @@ class Codec(unittest.TestCase):
     def test_traj_carries_every_position(self):
         names = ["joint1", "RL_joint"]
         points = [(0.1, [0.1, 0.2, 0.3, float("nan")]), (-0.5, [])]
-        flags, purpose, got_names, got = ipc.decode_traj(ipc.encode_traj(names, points, 0, 1))
-        self.assertEqual((flags, purpose, got_names), (0, 1, names))
+        stops, flags, purpose, got_names, got = ipc.decode_traj(ipc.encode_traj(names, points, 0xFEDCBA98, 0, 1))
+        self.assertEqual((stops, flags, purpose, got_names), (0xFEDCBA98, 0, 1, names))
         self.assertEqual(got[0][1][:3], [0.1, 0.2, 0.3])
         self.assertNotEqual(got[0][1][3], got[0][1][3], "a NaN beyond the names travels: the arm link refuses it")
         self.assertEqual(got[1], (-0.5, []))
 
     def test_a_name_that_cannot_be_a_joint_travels_as_no_joint(self):
-        _f, _p, names, _pts = ipc.decode_traj(ipc.encode_traj(["Gelenk_ä", "x" * 40, "joint2"], [(0.0, [1, 2, 3])]))
+        _s, _f, _p, names, _pts = ipc.decode_traj(ipc.encode_traj(["Gelenk_ä", "x" * 40, "joint2"], [(0.0, [1, 2, 3])], 1))
         self.assertEqual(names, ["", "", "joint2"])
 
     def test_the_payload_size_matches_the_rails_bound(self):
         names, points = ["joint1", "joint2"], [(0.01 * k, [0.1] * 6) for k in range(50)]
-        body = ipc.encode("I_REQUEST", {"req": 7, "op": ipc.OPS["traj"], "op_payload": ipc.encode_traj(names, points)})
+        body = ipc.encode("I_REQUEST", {"req": 7, "op": ipc.OPS["traj"], "op_payload": ipc.encode_traj(names, points, 1)})
         self.assertEqual(len(body) - 12, TR.K.R.ipc_payload_size(names, points))
 
 

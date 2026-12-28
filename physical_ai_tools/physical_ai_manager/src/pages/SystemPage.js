@@ -31,7 +31,7 @@ import { TowerStopDialog } from '../components/TowerHint/TowerHint';
 import ArmFallsDialog, { armMayFall } from '../components/ArmFalls/ArmFallsDialog';
 import {
   CONNECT_ANYWAY_DE, RESET_DE, SCAN_ANYWAY_DE, SCAN_DE, SCAN_TITLE_DE, START_ANYWAY_DE, START_DE, START_TITLE_DE,
-  STATION_ARM_DE, STATION_ARM_TITLE_DE, UPDATE_ANYWAY_DE, UPDATE_DE, UPDATE_TITLE_DE,
+  STATION_ARM_DE, STATION_ARM_TITLE_DE, STATION_RESET_DE, UPDATE_ANYWAY_DE, UPDATE_DE, UPDATE_TITLE_DE,
 } from '../components/ArmFalls/armFallsCopy';
 import { armsWordsDe, isSaidByStation, readStation, STATION_DE } from '../components/System/stationModel';
 import useTowerState, {
@@ -198,6 +198,8 @@ export default function SystemPage() {
   // robot type; the agent's /status stays the authority.
   const [savingSceneProfile, setSavingSceneProfile] = useState(false);
   const [pendingSceneProfile, setPendingSceneProfile] = useState(null);
+  const [pendingWristCamera, setPendingWristCamera] = useState(null);
+  const [savingNotice, setSavingNotice] = useState(false);
 
   const [startingEnv, setStartingEnv] = useState(false);
   const [stoppingEnv, setStoppingEnv] = useState(false);
@@ -313,6 +315,10 @@ export default function SystemPage() {
     typeof agentStatus?.scene_camera_hint === 'string' && agentStatus.scene_camera_hint !== ''
       ? agentStatus.scene_camera_hint
       : null;
+
+  // „Handgelenk-Kamera": a setting of a station's kit (spec C, C5-01, RC-6). Only a
+  // station names it; while it is off, the camera's role is not offered above.
+  const wristCamera = typeof agentStatus?.wrist_camera === 'boolean' ? agentStatus.wrist_camera : null;
 
   // „Stoppen" on the V1 under the camera tower (spec 40 WP-HINT, 52 §5.3 (c),
   // §6): stopping takes the torque off the arm, so the page asks first unless
@@ -438,6 +444,44 @@ export default function SystemPage() {
     },
     [refreshAgentStatus, refuse, saidBy, unreachableDe]
   );
+
+  const handleWristCameraChange = useCallback(
+    async (enabled) => {
+      setPendingWristCamera(enabled);
+      setRefusal(null);
+      try {
+        const { ok, data } = await sysFetch('/wrist-camera', { method: 'POST', body: { enabled } });
+        if (ok) toast.success(saidBy(data, 'Handgelenk-Kamera gespeichert.'));
+        else refuse('cameras', data.message || 'Die Einstellung zur Handgelenk-Kamera konnte nicht gespeichert werden.');
+      } catch {
+        refuse('cameras', unreachableDe);
+      } finally {
+        try {
+          await refreshAgentStatus();
+        } catch {
+          /* the 5 s poll retries — the station stays the authority */
+        }
+        setPendingWristCamera(null);
+      }
+    },
+    [refreshAgentStatus, refuse, saidBy, unreachableDe]
+  );
+
+  // „Verstanden“ on what the station tells of the earlier product (C7-05): the
+  // station keeps it for this Windows account, and the next /status takes the card away.
+  const handleNoticeRead = useCallback(async () => {
+    setSavingNotice(true);
+    setRefusal(null);
+    try {
+      const { ok, data } = await sysFetch('/legacy-product/ack', { method: 'POST', body: {} });
+      if (ok) await refreshAgentStatus();
+      else refuse('earlier', saidBy(data, STATION_DE.unreachable));
+    } catch {
+      refuse('earlier', STATION_DE.unreachable);
+    } finally {
+      setSavingNotice(false);
+    }
+  }, [refreshAgentStatus, refuse, saidBy]);
 
   // ── Schritt A/B — Arme scannen ─────────────────────────────────────────────
   const handleScanArms = useCallback(
@@ -824,6 +868,17 @@ export default function SystemPage() {
               </p>
             )}
           </div>
+        )}
+
+        {/* Above every card: whoever uninstalls the earlier product first loses the way to what was recorded there. */}
+        {station?.earlier && (
+          <Card title={STATION_DE.earlierTitle} titleStyle="serif" className="su-sys-card mb-5">
+            <div className="mb-4 max-w-prose space-y-2 text-sm text-[var(--ink)]">
+              {station.earlier.split('\n').map((line, i) => <p key={i}>{line}</p>)}
+            </div>
+            <Btn variant="secondary" onClick={handleNoticeRead} disabled={savingNotice}>{STATION_DE.earlierRead}</Btn>
+            {refusedAt('earlier')}
+          </Card>
         )}
 
         <div className="su-sys-grid">
@@ -1232,6 +1287,27 @@ export default function SystemPage() {
                 </div>
               )}
 
+              {wristCamera !== null && (
+                <div className="mt-4">
+                  <label className="flex items-start gap-4 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pendingWristCamera ?? wristCamera}
+                      disabled={maintenanceLocked || pendingWristCamera !== null}
+                      title={maintenanceLocked ? MAINTENANCE_ONLY_DE : undefined}
+                      onChange={(e) => handleWristCameraChange(e.target.checked)}
+                      className="su-switch"
+                    />
+                    <span className="text-sm text-[var(--ink-2)]">
+                      <span className="font-medium text-[var(--ink)]">Handgelenk-Kamera</span>
+                      <br />
+                      Am Greifer des Roboterarms sitzt eine zweite Kamera. Schalte das nur ein, wenn es so ist, und
+                      gib ihr danach oben die Rolle „Greifer“. Gilt ab dem nächsten „Umgebung starten“.
+                    </span>
+                  </label>
+                </div>
+              )}
+
               {sceneCameraHint !== null && (
                 <div
                   role="status"
@@ -1299,6 +1375,8 @@ export default function SystemPage() {
           <TowerStopDialog
             open={towerStopOpen}
             profile={TOWER_ARM_PROFILE}
+            towerState={towerState}
+            station={onWindows}
             onCancel={cancelTowerStop}
             onConfirm={confirmTowerStop}
           />
@@ -1494,7 +1572,7 @@ export default function SystemPage() {
               </p>
               {armRunning && (
                 <p className="text-sm font-semibold text-[color:var(--danger)] mb-2" data-testid="reset-arm-falls">
-                  {RESET_DE}
+                  {onWindows ? STATION_RESET_DE : RESET_DE}
                 </p>
               )}
               <div className="flex items-center gap-2">

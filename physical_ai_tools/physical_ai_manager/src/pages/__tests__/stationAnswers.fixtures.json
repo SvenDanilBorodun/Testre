@@ -26,7 +26,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -62,6 +62,11 @@
    "proxy_notes": [],
    "last_end": null,
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -133,7 +138,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -169,6 +174,11 @@
    "proxy_notes": [],
    "last_end": null,
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -235,7 +245,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -271,6 +281,11 @@
    "proxy_notes": [],
    "last_end": null,
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -334,7 +349,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -370,6 +385,11 @@
    "proxy_notes": [],
    "last_end": null,
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -450,7 +470,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -486,6 +506,11 @@
    "proxy_notes": [],
    "last_end": null,
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -549,7 +574,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -585,6 +610,11 @@
    "proxy_notes": [],
    "last_end": null,
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -641,7 +671,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -677,6 +707,11 @@
    "proxy_notes": [],
    "last_end": null,
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -733,7 +768,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -772,6 +807,11 @@
    ],
    "last_end": null,
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -828,7 +868,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -867,6 +907,11 @@
    ],
    "last_end": null,
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -999,7 +1044,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -1035,6 +1080,11 @@
    "proxy_notes": [],
    "last_end": null,
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -1108,7 +1158,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -1144,6 +1194,11 @@
    "proxy_notes": [],
    "last_end": null,
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -1224,7 +1279,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -1264,6 +1319,11 @@
     "age_s": 725
    },
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -1327,7 +1387,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -1363,6 +1423,11 @@
    "proxy_notes": [],
    "last_end": null,
    "last_reset": null,
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -1441,7 +1506,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -1491,6 +1556,11 @@
     "message": "Nicht alles konnte gelöscht werden, weil ein anderes Programm Dateien geöffnet hat. Bitte andere Programme schließen und noch einmal zurücksetzen.",
     "age_s": 0
    },
+   "legacy_product": {
+    "state": "absent",
+    "acknowledged": false,
+    "message": ""
+   },
    "lan_mode": {
     "enabled": false,
     "url": null,
@@ -1518,6 +1588,109 @@
     "ok": false,
     "message": ""
    }
+  }
+ },
+ "status: the earlier product": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "exited"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": "COM7",
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": false,
+    "partial_samples": 0,
+    "warning": ""
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "last_end": null,
+   "last_reset": null,
+   "legacy_product": {
+    "state": "present",
+    "acknowledged": false,
+    "message": "Auf diesem PC ist noch die frühere EduBotics-Version eingerichtet. Die neue App übernimmt von dort keine Datensätze und keine Kalibrierung.\nLade deine Datensätze in der früheren Version im Tab „Daten“ zu Hugging Face hoch, bevor sie deinstalliert wird. Das gilt für alle, die an diesem PC aufgenommen haben, und für jedes Windows-Konto. Den Arm-Check machst du in der neuen App einmal neu.\nFür einen OMX-Roboterarm brauchst du weiterhin die frühere Version: Die neue App arbeitet nur mit dem V1."
+   },
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": ""
+   }
+  }
+ },
+ "earlier product: read": {
+  "status": 200,
+  "body": {
+   "ok": true
   }
  }
 }

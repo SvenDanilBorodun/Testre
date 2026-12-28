@@ -21,18 +21,27 @@ timers, the error a pulled cable gives, a byte lost on the wire. That is bench w
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import sys
 import tempfile
 import threading
+import time
+import traceback
 
+# pyserial's POSIX port sends everything and looks at its write timeout afterwards: a process that stood still in between reads „Write
+# timeout“, a port that failed, with every byte sent. Its Windows port, the product's, leaves the time to the driver, so nothing is lost here.
+_NO_WRITE_LIMIT = "import serial.serialutil as u; u.SerialBase.write_timeout = property(lambda port: None, lambda port, limit: None)\n"
 # What a process runs before it opens a line's ``port``.
 SETUP = {
     "win32": "import serial; serial.protocol_handler_packages.append('edubotics_devboard')",
-    "darwin": "import serial.serialposix as p; p.PlatformSpecific._set_special_baudrate = lambda self, baudrate: None",
+    "linux": _NO_WRITE_LIMIT,
+    "darwin": _NO_WRITE_LIMIT + "import serial.serialposix as p; p.PlatformSpecific._set_special_baudrate = lambda self, baudrate: None",
 }.get(sys.platform, "")
 IDLE_S = 0.001                 # between two looks at a line on which nothing happens: a USB frame
+AWAY_S = 0.1                   # the arm link waits 0.12 s for a leader's answer (``leader_bus.py``): a device away for so long is silent to it
+KEEPS_S = 1.0                  # who stands still for less loses nothing, as with the pipe of Windows; after that nobody reads
 
 
 class _Terminal:
@@ -63,12 +72,13 @@ class _Terminal:
         except BlockingIOError:
             return b""
 
-    def write(self, data: bytes) -> None:
-        while data:
-            try:
-                data = data[os.write(self._ends[0], data):]
-            except BlockingIOError:         # nobody reads: a serial line loses it
-                return
+    def write(self, data: bytes) -> int:
+        """How much of it found room: 1 KB on macOS, a tenth of a second of a board; on Linux more than a second."""
+        took = 0
+        with contextlib.suppress(BlockingIOError):
+            while took < len(data):
+                took += os.write(self._ends[0], data[took:])
+        return took
 
     def close(self):
         if self._ends is not None:
@@ -76,8 +86,16 @@ class _Terminal:
         shutil.rmtree(self._folder, True)
 
 
+def none_broke(lines) -> None:
+    """Each carried the lesson to its end. One that did not says why, and where."""
+    broken = ["".join(traceback.format_exception(line.failed)) for line in lines if line.failed is not None]
+    assert not broken, "\n".join(broken)
+
+
 class Line:
-    """``device`` at the far end of a line; ``port`` is what ``transport.open_serial`` takes."""
+    """``device`` at the far end of a line; ``port`` is what ``transport.open_serial`` takes. It is written to and read from on a
+    thread each, as a line has two wires: a simulated board that makes up lost time answers nothing for a while, and what is sent
+    to it meanwhile has to come at its moment (``WallPort``)."""
 
     def __init__(self, device):
         if sys.platform == "win32":
@@ -92,25 +110,50 @@ class Line:
         self.held = False                   # True: what is sent to the device waits on the way, and comes all at once
         self._running = True
         self.failed = None                  # what ended the far end's thread, if it was not ``close``
-        self._thread = threading.Thread(target=self._run, name="serial-line", daemon=True)
-        self._thread.start()
+        self._kept, self._taken = b"", 0.0  # what found no room yet, and when something last did
+        self._threads = [threading.Thread(target=self._run, args=(way,), name=f"serial-line-{name}", daemon=True)
+                         for name, way in (("there", self._there), ("back", self._back))]
+        for thread in self._threads:
+            thread.start()
 
-    def _run(self):
+    def _run(self, way):
         try:
-            while self._running:
-                with self._lock:
-                    if self._plugged and not self.held:
-                        heard = self._end.read()
-                        if heard:
-                            self._device.write(heard)
-                # A device goes on without a cable; what it says then is lost.
-                said = self._device.read(4096)
-                if said:
-                    with self._lock:
-                        if self._plugged:
-                            self._end.write(said)
+            while self._running and self.failed is None:
+                since = time.monotonic()
+                waited = way()
+                if (away := time.monotonic() - since - waited) > AWAY_S:
+                    print(f"{threading.current_thread().name}: the simulated {type(self._device).__name__} was away for {away:.3f} s",
+                          file=sys.stderr, flush=True)
         except Exception as exc:  # noqa: BLE001 - a test asks for it
             self.failed = exc
+
+    def _there(self):
+        """This way once; how long it waited for the other one, which may wait for a reader."""
+        since = time.monotonic()
+        with self._lock:
+            waited = time.monotonic() - since
+            heard = self._end.read() if self._plugged and not self.held else b""
+            if heard:
+                self._device.write(heard)
+        if not heard:
+            time.sleep(IDLE_S)
+        return waited
+
+    def _back(self):
+        """The other way once; how long it waited for a reader (``FarEnd.write``)."""
+        self._kept += self._device.read(4096)   # a device goes on without a cable; what it says then is lost
+        if not self._kept:
+            return 0.0
+        since = time.monotonic()
+        with self._lock:
+            took = self._end.write(self._kept) if self._plugged else len(self._kept)
+        now = time.monotonic()
+        self._kept = self._kept[took:]
+        if took:
+            self._taken = now
+        elif now - self._taken > KEEPS_S:
+            self._kept = b""                    # nobody reads: a serial line loses it
+        return now - since
 
     def pull(self):
         """The cable is out: the port is gone, and whoever has it open finds out."""
@@ -125,7 +168,8 @@ class Line:
 
     def close(self):
         self._running = False
-        self._thread.join(10)
+        for thread in self._threads:
+            thread.join(10)
         self._end.close()
 
 
@@ -135,8 +179,9 @@ class FeetechBus:
     timeout = IDLE_S
 
     def __init__(self, bus):
-        self._serial = bus.serial(timeout=IDLE_S)
+        self._serial = bus.serial(timeout=0.0)
         self._heard = bytearray()
+        self._bus = threading.Lock()        # one wire for both ways
 
     def write(self, data):
         self._heard += data
@@ -147,8 +192,13 @@ class FeetechBus:
             size = self._heard[3] + 4
             if len(self._heard) < size:
                 return
-            self._serial.write(bytes(self._heard[:size]))
+            with self._bus:
+                self._serial.write(bytes(self._heard[:size]))
             del self._heard[:size]
 
     def read(self, size):
-        return self._serial.read(size)
+        with self._bus:
+            said = self._serial.read(size)
+        if not said:
+            time.sleep(self.timeout)        # not with the wire in its hand: a question comes at once
+        return said

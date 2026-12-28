@@ -60,6 +60,7 @@ from physical_ai_server.workflow.interpreter import (
     InterpreterError,
     event_name_of,
 )
+from physical_ai_server.workflow.trajectory_builder import begins_at
 
 
 # Reference pose used to seed the IK pre-check at workflow start. Matches
@@ -1153,7 +1154,7 @@ class WorkflowManager:
                             # Treat it as "no seed" so the safe HOME default is used
                             # and the first real motion re-seeds cleanly.
                             if all(math.isfinite(v) for v in vals):
-                                seeded_joints = vals
+                                seeded_joints = begins_at(self._publisher, vals)
                     except Exception:  # noqa: BLE001 — best-effort seed
                         seeded_joints = None
 
@@ -1384,7 +1385,7 @@ class WorkflowManager:
                         vals = [float(v) for v in joints[:width]]
                         if (all(math.isfinite(v) for v in vals)
                                 and any(abs(v) > 1e-6 for v in vals)):
-                            ctx.last_full_joints = start_pose(ctx, vals)
+                            ctx.last_full_joints = start_pose(ctx, begins_at(self._publisher, vals))
                             return
                 except Exception:  # noqa: BLE001 — best-effort seed
                     pass

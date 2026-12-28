@@ -41,7 +41,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import announce, bench_bus, driver_ast, keyboard, record  # noqa: E402
+from lib import announce, bench_bus, driver_ast, hat_arm, keyboard, record  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 
 GATE = "LEADER-LIMP"
@@ -216,19 +216,25 @@ def run(bus, args, started_at, ask=keyboard.ask, sleep=None, clock=None, script=
     ask(POWER_CYCLE)
     facts = check_before_any_write(bus, args.ids)
     driver = driver_ast.load_driver(bus.fb)
-    rows, servos, complete = [], {}, False
+    rows, servos, complete, ended = [], {}, False, None
     try:
         for sid in args.ids:
             servos[str(sid)] = one_servo(bus, driver, sid, facts[sid], args.seconds, ask, sleep, clock, rows)
             print(f"servo {sid}: {'; '.join(servos[str(sid)]['failures']) or 'limp'}", flush=True)
         complete = True
+    except (KeyboardInterrupt, EOFError) as exc:
+        ended = hat_arm.ended_by(exc)
+        raise
+    except BaseException as exc:
+        ended = f"it broke off: {exc}"
+        raise
     finally:
         if servos or rows:                  # what was measured is kept, however the run ends
-            passed = complete and not any(row["failures"] for row in servos.values())
-            verdict = "pass" if passed else "fail"
+            failed = any(row["failures"] for row in servos.values())
+            verdict = "fail" if failed else "pass" if complete else "no_bar" if ended in ("Ctrl+C", "a closed console") else "fail"
             folder = record.write_record(
                 GATE, script, started_at=started_at, rig=rig, firmware=None, parameters=parameters,
-                summary={"servos": servos, "complete": complete},
+                summary={"servos": servos, "complete": complete, "ended_by": ended},
                 proposed_bar={"torque_limit_ram": 0, "torque_on_readings": 0, "torque_off_readings": 0,
                               "min_travel_of_window": MIN_TRAVEL, "max_load_above_floor_permille": LOAD_ABOVE_FLOOR,
                               "resisted": False},

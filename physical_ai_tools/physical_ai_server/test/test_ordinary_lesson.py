@@ -599,11 +599,36 @@ def test_the_single_steps_name_the_cube_and_the_tower(lesson):
     assert phase == 'error' and TOWER_DE in why and lesson.closes == []
 
 
+@pytest.mark.parametrize('lesson', ['v1'], indirect=True)
+def test_a_cube_so_near_that_the_arm_cannot_even_stand_above_it_is_left_too(lesson):
+    """Above it the arm would stand too near. It does not stand there, so this is the cube's place and not the arm's."""
+    lesson.cubes = [Cube(20, *at(lesson, 0.11, -60.0), 0.8), Cube(21, *at(lesson, 0.20, 10.0), 1.0)]
+    phase, why, log = lesson.play(ziel_a(lesson), while_visible(GRASP, drop('A')), HOME)
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.closes == [(21, [])] and len([line for line in log if TOWER_DE in line]) == 1
+
+
 def test_a_way_the_guard_cannot_judge_skips_nothing():
     """That is no cube's fault: the program ends with the guard's own sentence."""
-    unjudged = motion.tower_refusal(fixture_guard.Verdict(True, 'unjudgeable', fixture_guard.TOWER_UNJUDGEABLE_DE))
-    assert type(unjudged) is motion.WorkflowError and str(unjudged) == fixture_guard.TOWER_UNJUDGEABLE_DE
-    assert type(motion.tower_refusal(fixture_guard.Verdict(True, 'too_close', 'x'))) is motion.TooNearTheTower
+    said = fixture_guard.TOWER_UNJUDGEABLE_DE
+    guard = fixture_guard.RefusingGuard('a test')
+    unjudged = motion.tower_refusal(fixture_guard.Verdict(True, 'unjudgeable', said), guard, [0.0] * 6, 5)
+    assert type(unjudged) is motion.WorkflowError and str(unjudged) == said
+
+
+@pytest.mark.parametrize('place', [lambda lesson: at(lesson, 0.20, {'v1': 40.0, 'omx': -40.0}[lesson.kind]), lambda lesson: (lambda c: (c.x, c.y))(beside_the_tower(lesson, 20))],
+                         ids=['a cube in reach', 'a cube beside the tower'])
+@pytest.mark.parametrize('blocks', [[GRASP], FIND_AND_TAKE, [while_visible(GRASP, drop('A'))]],
+                         ids=['greife', 'single steps', 'solange sichtbar'])
+def test_an_arm_left_at_the_tower_is_no_cubes_fault(lesson, blocks, place):
+    """A hand has turned it to the mast. Every way from there is refused, and another place for the cube would not help."""
+    turn = {'v1': 0.8, 'omx': -0.8}[lesson.kind]
+    lesson.joints = [lesson.observe[0] + turn, lesson.observe[1] + 0.3, *lesson.observe[2:], lesson.open]
+    lesson.cubes = [Cube(20, *place(lesson), 0.3)]
+    phase, why, log = lesson.play(ziel_a(lesson), *blocks)
+    assert (phase, why) == ('error', motion.TOWER_ARM_STANDS_DE), log
+    assert lesson.path == [] and not any('Turm hinlegen' in line for line in log)
+
 
 
 # ── the same number twice ────────────────────────────────────────────────────

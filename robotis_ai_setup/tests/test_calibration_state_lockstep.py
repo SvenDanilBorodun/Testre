@@ -176,6 +176,7 @@ class TheCodesAndTheirSentences(unittest.TestCase):
         self.assertIn("{mm}", js["tower_displaced"])
         self.assertIn("{k}", js["too_few_poses"])
         self.assertIn("{n}", js["too_few_poses"])
+        self.assertIn("{k} von {n}", js["pictures_late"])
         self.assertIn("{i}", js["arm_check_running"])
         self.assertIn("{k}", js["handheld_running"])
         self.assertIn("{n}", js["handheld_running"])

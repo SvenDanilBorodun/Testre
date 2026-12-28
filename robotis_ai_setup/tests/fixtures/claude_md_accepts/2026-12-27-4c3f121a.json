@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-27",
+ "reason": "an off wins over a torque-on asked for before anybody heard of it: the engine orders the two in the pipe, the board does not count an off",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: mentions added ['native/firmware/core/kernel.c']",
+  ".claude/rules/native-arm-bridge.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

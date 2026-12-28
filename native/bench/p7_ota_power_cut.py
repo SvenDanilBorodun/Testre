@@ -42,9 +42,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import flash_image  # noqa: E402
-from lib import announce, bench_bus, hat_arm, hat_link, hat_update, keyboard  # noqa: E402
-from lib.hat_arm import G, BenchStop, NotDone, code_name  # noqa: E402
-from lib.hat_update import RESTART_S, Sender, fwimage, image_build  # noqa: E402
+from lib import announce, before, bench_bus, hat_arm, hat_link, hat_update, keyboard  # noqa: E402
+from lib.hat_arm import G, BenchStop, NotDone, PortGone, code_name  # noqa: E402
+from lib.hat_update import RESTART_S, Sender, fwimage, image_build, sig_der_to_raw  # noqa: E402
 
 GATE = "P7"
 IMAGE = "p7"                         # what a record calls the board's image: its version counts up with every update that gets through
@@ -103,11 +103,9 @@ def by_itself(arm, where):
     before = arm.hello["boot_id"]
     try:
         ack = arm.connect(within_s=RESTART_S)
+    except PortGone:
+        return None                                 # the USB cable is out
     except BenchStop as exc:
-        try:
-            arm.opener().close()
-        except OSError:
-            return None                             # the USB cable is out
         return f"THE BOARD DOES NOT ANSWER any more {where}, and nobody pulled a plug: {exc}"
     if ack["boot_id"] == before:
         return f"no answer {where}, and the board had not restarted"
@@ -125,8 +123,7 @@ def answering(arm):
 def fed_on(arm, power):
     """The board never was off: what the case is called, once nothing else feeds it."""
     arm.disconnect()
-    power.alone()
-    arm.connect(within_s=BACK_S)
+    arm.plugged_in_again(power.alone, power.back, within_s=BACK_S)
     return NotDone(ALIVE)
 
 
@@ -195,8 +192,7 @@ def unasked(arm, power, where, exc):
     if wrong:
         raise Fault(wrong) from exc
     arm.disconnect()
-    power.back()
-    arm.connect(within_s=BACK_S)
+    arm.plugged_in_again(power.back, power.back, within_s=BACK_S)
 
 
 def next_image(arm, power, images):
@@ -273,9 +269,10 @@ def one_cut(arm, power, images, rng, moment=None):
                 raise fed_on(arm, power)
     boot = arm.hello["boot_id"]
     arm.disconnect()
-    power.back()
     try:
-        ack = arm.connect(within_s=BACK_S)
+        ack = arm.plugged_in_again(power.back, power.back, within_s=BACK_S)
+    except PortGone:
+        raise
     except BenchStop as exc:
         return told, failures + [f"THE BOARD DOES NOT ANSWER after a cut in the {moment}: {exc}"]
     told.update(runs=ack["build_number"], state=ack["ota_state"], reset=ack["reset_reason"], **sender.times())
@@ -421,7 +418,8 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, power=None):
     if power is None:
         power = Power(arm, ask, args.off, args.on)
         if not args.off and cuts_of(args.cases):
-            keyboard.go(ask, "The 12 V is off, one USB cable is in, the one in the ESP32 socket, and your hand can reach it? Type cut and Enter ")
+            keyboard.go(ask, f"The 12 V is off, one USB cable is in, and your hand can reach it? It goes back into the HAT's {before.ESP32_SOCKET} every time, and into the same "
+                             "socket of the computer. Type cut and Enter ")
     if cuts_of(args.cases):
         if answering(arm):                          # servos speak only under the 12 V
             if args.off:
@@ -445,7 +443,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, power=None):
             else:
                 numbers, failures = one_cut(arm, power, images, rng)
                 rows = [numbers]
-        except (NotDone, Fault):
+        except (NotDone, Fault, PortGone):
             raise
         except (OSError, BenchStop) as exc:
             unasked(arm, power, "in this case", exc)
@@ -477,15 +475,13 @@ def prepare(image, failing, key, out):
     updates = [(f"b{first + n:05d}.bin", own, first + n) for n in range(COPIES)]
     updates += [(f"failing-{n + 1}.bin", bad, first + COPIES + n) for n in range(FAILING)]
     for name, source, build in updates:
-        copy = os.path.join(out, name)
-        with open(copy, "wb") as fh:
-            fh.write(fwimage.changed(source, build=build))
-        done = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, copy], capture_output=True)  # noqa: S603, S607
-        if done.returncode:
-            os.unlink(copy)
-            raise SystemExit("openssl could not sign with the bench key")
-        with open(copy, "ab") as fh:
-            fh.write(bytes(4) + hat_update.sig_der_to_raw.der_to_raw(done.stdout))
+        copy = fwimage.changed(source, build=build)
+        try:
+            der = sig_der_to_raw.signed_by_openssl(key, copy)
+        except sig_der_to_raw.NotSigned as exc:
+            raise SystemExit(str(exc)) from None
+        with open(os.path.join(out, name), "wb") as fh:
+            fh.write(copy + bytes(4) + sig_der_to_raw.der_to_raw(der))
     print(f"{len(updates)} signed updates in {out}")
 
 

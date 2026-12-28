@@ -17,23 +17,26 @@
 //     no new service: the arbiter, its 30 s idle re-torque, the driver's
 //     `Goal = Present` seeding, its edge refusal and its post-energise abort
 //     are all the existing ones.
-//   * TowerStopDialog — „Stoppen" asks first where the limp arm would fall back
-//     toward the tower.
+//   * TowerStopDialog — „Stoppen" asks first unless the limp arm would fall
+//     forward. It speaks of the tower only while the robot says `back`.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 
 import ArmFallsDialog from '../ArmFalls/ArmFallsDialog';
+import { STATION_ARM_TITLE_DE } from '../ArmFalls/armFallsCopy';
 import { Btn } from '../EbUI';
 import { towerHintPicture } from '../icons/robotAssets';
 import { Screen, useReducedMotion } from '../sucher';
 import { useRosServiceCaller } from '../../hooks/useRosServiceCaller';
+import { FALL_BACK, FALL_FORWARD, GLIDE_REFUSED, GLIDE_UNJUDGEABLE } from '../../hooks/useTowerState';
 import { stripSeverityPrefix } from '../../utils/homeHealth';
 import {
-  TOWER_CANCEL_DE, TOWER_FREE_DE, TOWER_FREE_FAILED_DE, TOWER_FREEING_DE,
+  STATION_STOP_BACK_DE, STATION_STOP_FORWARD_DE, STATION_STOP_UNKNOWN_DE, TOWER_CANCEL_DE, TOWER_FREE_DE, TOWER_FREE_FAILED_DE, TOWER_FREEING_DE,
   TOWER_HINT_ACTIVATE_DE, TOWER_HINT_HOLD_DE, TOWER_HINT_LIMP_DE, TOWER_HINT_STOP_DE,
   TOWER_HINT_STOP_TITLE_DE, TOWER_HOLDING_DE, TOWER_LOCK_DE, TOWER_LOCK_FAILED_DE,
-  TOWER_LOCKING_DE, TOWER_STOP_ANYWAY_DE, TOWER_UNREACHABLE_DE,
+  TOWER_HINT_UNJUDGED_DE, TOWER_LOCKING_DE, TOWER_STOP_ANYWAY_DE, TOWER_STOP_FORWARD_DE,
+  TOWER_STOP_UNKNOWN_DE, TOWER_UNREACHABLE_DE,
 } from './towerHintCopy';
 import './towerHint.css';
 
@@ -210,12 +213,18 @@ function useTowerFreeing({ handGuide, disabled, onActiveChange }) {
   return { phase, message, ask, cancel, release, lock };
 }
 
+const WHY_HELD = { [GLIDE_REFUSED]: TOWER_HINT_ACTIVATE_DE, [GLIDE_UNJUDGEABLE]: TOWER_HINT_UNJUDGED_DE };
+
+/** Why „Roboter aktivieren" is held back, from the robot's verdict (/edubotics/tower_state); '' when it is not. */
+export const towerHoldReason = (towerState) => WHY_HELD[towerState?.glide] ?? '';
+
 /**
  * The Startseite's panel while the driver would refuse the activation glide
  * (52 §5.3 (a), §5.4). Mounted by ActivationCard only then, or while the arm
- * this panel freed is still limp.
+ * this panel freed is still limp: in the student's hands `why` it was held back
+ * is over.
  */
-export function TowerActivationHint({ profile, blockedReason = null, onActiveChange }) {
+export function TowerActivationHint({ profile, why, blockedReason = null, onActiveChange }) {
   const { handGuide } = useRosServiceCaller();
   const {
     phase, message, ask, cancel, release, lock,
@@ -227,7 +236,7 @@ export function TowerActivationHint({ profile, blockedReason = null, onActiveCha
       <Screen bezel="thin" className="tower-hint-panel__screen">
         <TowerHint profile={profile} scene="forward" light />
       </Screen>
-      <p className="m-0 text-[13px] leading-snug text-[var(--ink)]">{TOWER_HINT_ACTIVATE_DE}</p>
+      {why && !limp && <p className="m-0 text-[13px] leading-snug text-[var(--ink)]">{why}</p>}
       {asking && <p className="m-0 text-[13px] font-semibold leading-snug text-[var(--ink)]">{TOWER_HINT_HOLD_DE}</p>}
       {limp && <p className="m-0 text-[13px] font-semibold leading-snug text-[var(--ink)]">{TOWER_HINT_LIMP_DE}</p>}
       {message && <p className="m-0 text-[13px] leading-snug text-[color:var(--danger)]">{message}</p>}
@@ -255,20 +264,29 @@ export function TowerActivationHint({ profile, blockedReason = null, onActiveCha
   );
 }
 
+// Where the limp arm falls, as the robot says it at this moment; no word is „unknown".
+const STOP_TEXTS = {
+  arm: { [FALL_BACK]: TOWER_HINT_STOP_DE, [FALL_FORWARD]: TOWER_STOP_FORWARD_DE, unknown: TOWER_STOP_UNKNOWN_DE },
+  station: { [FALL_BACK]: STATION_STOP_BACK_DE, [FALL_FORWARD]: STATION_STOP_FORWARD_DE, unknown: STATION_STOP_UNKNOWN_DE },
+};
+
 /**
- * „Stoppen" while the limp arm would fall back toward the tower (52 §5.3 (c)):
- * the limp-fall animation and two choices — ArmFallsDialog with the tower's
- * picture and sentence.
+ * „Stoppen" unless the limp arm falls forward (52 §5.3 (c), §6.3):
+ * ArmFallsDialog with two choices, and while the robot says `back` with the
+ * limp-fall animation. `towerState` is the live verdict, so what the question
+ * says changes with it. `station`: in the native app the press leaves the
+ * arm's power as it is.
  */
-export function TowerStopDialog({ open, profile, onCancel, onConfirm }) {
+export function TowerStopDialog({ open, profile, towerState, station = false, onCancel, onConfirm }) {
+  const texts = station ? STOP_TEXTS.station : STOP_TEXTS.arm;
   return (
     <ArmFallsDialog
       open={open}
       idPrefix="tower-stop"
-      title={TOWER_HINT_STOP_TITLE_DE}
-      text={TOWER_HINT_STOP_DE}
+      title={station ? STATION_ARM_TITLE_DE : TOWER_HINT_STOP_TITLE_DE}
+      text={texts[towerState?.fall] ?? texts.unknown}
       confirmLabel={TOWER_STOP_ANYWAY_DE}
-      picture={<TowerHint profile={profile} scene="fall" />}
+      picture={towerState?.fall === FALL_BACK ? <TowerHint profile={profile} scene="fall" /> : null}
       onCancel={onCancel}
       onConfirm={onConfirm}
     />

@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "Once a port was gone, nothing on the bench moves before a typed word (B10, fourth look)",
+ "changes": [
+  ".claude/rules/native-firmware.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

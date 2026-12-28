@@ -40,6 +40,7 @@ for _p in (_BENCH, os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO
         sys.path.insert(0, _p)
 
 from native_bench_hat import Typed, patient  # noqa: E402
+from native_bench_watch import READS_S  # noqa: E402
 
 import b2_power  # noqa: E402
 import b7_goal_write_autotorque as b7  # noqa: E402
@@ -2492,7 +2493,7 @@ class OneReaderOfTheKeyboard(_Session):
                         self.fail(f"no prompt {prompt!r}; output: {bytes(out[-800:])!r}; "
                                   f"stderr: {child.stderr.read()[-800:]!r}")
                     time.sleep(0.01)
-                time.sleep(keyboard.READ_S + 0.1)        # he reads it first
+                time.sleep(READS_S)                      # he reads it first
                 child.stdin.write(answer.encode() + b"\n")
                 child.stdin.flush()
             code = child.wait(PROMPT_TIMEOUT_S)

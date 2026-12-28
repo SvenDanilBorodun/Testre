@@ -183,6 +183,21 @@ describe('CloudInferencePanel', () => {
     expect(startButton()).toBeDisabled();
   });
 
+  it('no leader leads a robot nobody activated: then the button alone is named (C5-02)', async () => {
+    mockHost.current = { piMode: false, stationMode: true };
+    mockActivation.current = { state: 'idle' };
+    mockBridge.current = { available: true, followerOnly: false, leaderOn: true, probed: true };
+    const { rerender } = render(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+    await chooseModel();
+    expect(screen.queryByText(cloudCopy.leader.hint)).toBeNull();
+    expect(screen.getByTestId('cloud-start-hint')).toHaveTextContent(cloudCopy.press.notActivated);
+    mockActivation.current = { state: 'active' };
+    rerender(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+    await chooseModel();
+    expect(screen.getByText(cloudCopy.leader.hint)).toBeInTheDocument();
+    expect(startButton()).toBeDisabled();
+  });
+
   it('a camera the model needs and the robot lacks blocks Start', async () => {
     mockState = state({ topics: ['/gripper/image_raw'] });
     render(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);

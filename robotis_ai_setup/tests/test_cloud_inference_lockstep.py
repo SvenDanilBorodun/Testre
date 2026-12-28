@@ -254,6 +254,12 @@ class TheRobotContract(unittest.TestCase):
         self.assertEqual(table, {"notActivated": native.NOT_ACTIVATED_DE, "activating": native.NOT_WHILE_ACTIVATING_DE})
         self.assertIn("„Roboter aktivieren“", table["notActivated"])
 
+    def test_a_leader_that_leads(self):
+        """The same: one sentence, whether the page shuts Start or the robot refuses it."""
+        native = _load("_cloud_lockstep_native_leader", REPO_ROOT / "native" / "engine" / "edubotics_robot" / "texts_de.py")
+        table = dict(re.findall(r"(\w+): '([^']*)',", re.search(r"\n  leader: \{(.*?)\n  \},", _text(COPY_JS), re.S).group(1)))
+        self.assertEqual(table, {"hint": native.LEADER_LEADS_DE})
+
     def test_the_capability_key(self):
         self.assertIn("'cloud_inference': caps.inferable,", _text(PROFILES_PY))
         self.assertIn("capabilities.cloud_inference === true", _text(GATING_JS))

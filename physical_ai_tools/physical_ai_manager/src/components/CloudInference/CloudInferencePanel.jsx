@@ -209,7 +209,7 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
 
       <div className="flex flex-col gap-2">
         <div className="su-cip__leader su-plate su-plate--well"><LeaderToggle isActive={isActive} /></div>
-        {leaderOn && (
+        {leaderOn && press === null && (
           <div role="status" className="flex items-start gap-2 text-sm text-[color:var(--amber)]">
             <Icon name="warning" size={16} className="mt-0.5" />
             <span>{cloudCopy.leader.hint}</span>

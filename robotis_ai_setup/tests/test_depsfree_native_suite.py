@@ -76,7 +76,7 @@ class TheDepsfreeNativeTestsPassHere(unittest.TestCase):
         self.assertGreater(declared, 0, "native/tests declares no depsfree test")
         result = subprocess.run(
             [sys.executable, "-m", "pytest", "native/tests", "-m", "depsfree", "-q", "-rfEs", "-p", "no:cacheprovider"],
-            cwd=REPO, capture_output=True, text=True, timeout=600)
+            cwd=REPO, capture_output=True, text=True, timeout=1800)      # 566 s at a load of 30 (2026-12-28), and three times that
         self.assertEqual(result.returncode, 0, _what_is_red(result))
         summary = _summary(result)
         passed = re.search(r"(\d+) passed", summary)

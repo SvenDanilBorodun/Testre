@@ -50,8 +50,9 @@ export const cloudCopy = {
     modelLong: 'Gerade dauert es länger als sonst. Klappt es nicht, beendet der Roboter den Lauf von selbst und sagt dir, warum.',
     elapsed: 'Wartezeit',
   },
+  // In the words of the native app's robot (edubotics_robot/texts_de.py), which refuses the same start.
   leader: {
-    hint: 'Der Leader-Arm ist aktiv. Drücke hier auf „Leader abschalten“, bevor du in der Cloud startest.',
+    hint: 'Der Leader-Arm führt gerade. Bitte schalte ihn zuerst ab („Leader abschalten“).',
   },
   // D58: the reserved model and the robot name different scene cameras. A
   // warning only; Start stays possible. {then}/{now} come from sceneCameraNames

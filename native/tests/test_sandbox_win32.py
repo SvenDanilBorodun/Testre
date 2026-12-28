@@ -351,15 +351,31 @@ def test_a_pc_that_gives_no_container_is_an_error(monkeypatch, raises_its_number
         win_spawn.open_container()
 
 
-@pytest.mark.parametrize("code, said", [(0, b""), (5, b"Zugriff verweigert\r\n")])
-def test_the_installer_has_windows_write_the_containers_one_entry(monkeypatch, capsys, tmp_path, code, said):
-    asked = []
-    monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
-    monkeypatch.setattr(win_acl.spawn, "spawn_child", lambda argv: asked.append(argv) or types.SimpleNamespace(
-        returncode=code, communicate=lambda: (b"", said)))
-    assert win_acl.main(["--grant-runtime", str(tmp_path)]) == (1 if code else 0)
-    [(tool, folder, *rest)] = asked
-    assert tool.startswith("C:\\Windows") and tool.endswith("icacls.exe") and folder == str(tmp_path)
-    assert rest == ["/grant:r", f"*{win_spawn.package_sid()}:(OI)(CI)RX", "/Q"], "read and execute, handed down to all in it"
-    assert ("Zugriff verweigert" in capsys.readouterr().err) is bool(code)
+ICACLS = """#!/bin/sh
+echo "$@" > "$0.asked"
+[ -d "$1" ] || { echo "Das System kann die angegebene Datei nicht finden." >&2; exit 2; }
+"""
+
+
+def test_the_installer_has_windows_write_the_containers_one_entry(monkeypatch, capsys, tmp_path):
+    """Read and execute, handed down to all in it: by Windows' own tool, on Windows the real one."""
+    folder = tmp_path / "Jörg Müller" / "sandbox"
+    folder.mkdir(parents=True)
+    (folder / "x.txt").write_text("x", encoding="utf-8")
+    entry = f"*{win_spawn.package_sid()}:(OI)(CI)RX"
+    if sys.platform != "win32":
+        tool = tmp_path / "System32" / "icacls.exe"
+        tool.parent.mkdir()
+        tool.write_text(ICACLS, encoding="utf-8")
+        tool.chmod(0o700)
+        monkeypatch.setenv("SYSTEMROOT", str(tmp_path))
+    assert win_acl.main(["--grant-runtime", str(folder)]) == 0
+    if sys.platform != "win32":
+        assert Path(f"{tool}.asked").read_text(encoding="utf-8").strip() == f"{folder} /grant:r {entry} /Q"
+    else:
+        import subprocess
+        said = subprocess.run(["icacls", str(folder / "x.txt")], capture_output=True, text=True, errors="replace", check=True, timeout=60).stdout
+        assert any(name in said for name in (win_spawn.package_sid(), win_spawn.CONTAINER_NAME)), said
+    assert win_acl.main(["--grant-runtime", str(folder / "nirgends")]) == 1
+    assert "could not be shared" in capsys.readouterr().err
     assert win_acl.main(["--grant-runtime"]) == 2

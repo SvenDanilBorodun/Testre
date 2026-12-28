@@ -233,6 +233,15 @@ def test_a_first_installation_that_was_cut_off_and_then_does_not_work_leaves_not
     assert pc.value("DisplayName") is None and not Path(os.environ["USERPROFILE"], "Desktop", f"{texts_de.APP_DE}.lnk").exists()
 
 
+def test_a_version_whose_launcher_a_scanner_took_is_not_deleted_by_one_that_does_not_work(pc):
+    pc.install("4.0.0")
+    (pc.place / "EduBotics.exe").unlink()
+    pc.install("broken", ends_with=10)
+    assert (pc.current(), pc.versions(), pc.value("DisplayVersion")) == ("4.0.0", ["app-4.0.0"], "4.0.0")
+    pc.install("4.0.1")
+    assert pc.starts() == "app-4.0.1"
+
+
 def test_the_same_version_once_more_repairs_it_beside_the_one_that_starts(pc):
     pc.install("4.0.0")
     (pc.place / "app-4.0.0" / "app" / "edubotics_host" / "__main__.py").unlink()

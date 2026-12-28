@@ -321,7 +321,7 @@ begin
     end;
     Sleep(100);
   end;
-  WasHere := FileExists(ExpandConstant('{app}\EduBotics.exe'));         { which comes only behind a self-test that was passed }
+  WasHere := (Old <> '') or FileExists(ExpandConstant('{app}\EduBotics.exe'));          { both come only behind a self-test that was passed }
   Name := '{#APP_VERSION}';
   if Old = Name then
     Name := Name + 'b';
@@ -468,7 +468,7 @@ begin
     WizardForm.FinishedHeadingLabel.Caption := '{#APP_NAME} {#NOT_INSTALLED_DE}';
     WizardForm.FinishedLabel.Height := ScaleY(220);
     WizardForm.FinishedLabel.Caption := Reason;
-    if Old <> '' then
+    if (Old <> '') and FileExists(ExpandConstant('{app}\EduBotics.exe')) then
       WizardForm.FinishedLabel.Caption := Reason + #13#10#13#10 + '{#OLD_ONE_STAYS_DE}';
   end;
 end;

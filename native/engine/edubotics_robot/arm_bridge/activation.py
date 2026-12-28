@@ -210,24 +210,22 @@ class Activation:
 
     def _bring_home(self, number: int, since: int, over_de: str) -> Optional[int]:
         """The number of the way home, once the arm is there (``_warning``: not quite). ``None``: it is not, and the card says why."""
-        warning, refused_de = None, texts_de.MOTION_STAYS_DE
+        arrival, refused_de = None, texts_de.MOTION_STAYS_DE
         if self._home.clear_the_way(since, over_de):
             glide = self._home.glide(since, self._clear)
             refused_de = glide.refused_de
-            if glide.generation is not None:
-                warning = self._home.arrived(glide.generation)
-                if warning == agent.MSG_NO_JOINTS:
-                    refused_de = warning
-                elif warning is not None and not self._motions.over(texts_de.NOT_WHILE_ACTIVATING_DE, ENDED_WITHIN_S):
+            if glide.generation is not None and (arrival := self._home.arrived(glide.generation)) is not None:
+                refused_de = arrival.refused_de
+                if not refused_de and not self._motions.over(texts_de.NOT_WHILE_ACTIVATING_DE, ENDED_WITHIN_S):
                     refused_de = texts_de.MOTION_STAYS_DE
         if refused_de:
             self._refused(refused_de, number)
             return None
-        if warning is None:
+        if arrival is None:
             self._overtaken(number)
             return None
-        self._warning = warning
-        return glide.generation
+        self._warning = arrival.warning_de
+        return arrival.generation
 
     def _follow(self, number: int, home: int) -> Optional[int]:
         """The leader's part, if one is there and switched on, and the rail is open. The arm is home, so the robot is active whatever

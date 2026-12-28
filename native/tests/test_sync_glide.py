@@ -113,6 +113,36 @@ def test_a_leader_in_its_holder_is_followed_at_once(rig, link):
     assert calls["teleop_on"] - calls["teleop_prepare"] < 0.5, "nobody waits for a glide that goes nowhere"
 
 
+def held_up(link) -> None:
+    """A hand or a box is in the arm's way home: the first try ends beside it, and the second goes through."""
+    moves, begun = link._move, []
+
+    def held(now) -> None:
+        if link.state == "moving" and link._begun not in begun:
+            begun.append(link._begun)
+        moves(now)
+        if len(begun) == 1:
+            link.position[0] = 0.6
+    link._move = held
+
+
+def test_a_way_home_that_needs_a_second_try_goes_on_to_the_leader(rig, link):
+    held_up(link)
+    card = ends(rig)
+    assert (card["state"], card["message"], card["has_leader"]) == ("active", agent.MSG_ACTIVE_TELEOP, True)
+    assert asked(rig) == ["home", "home", "prepare", "glide", "prepare", "on"] and rig.bridge.rail.shut_de == ""
+
+
+def test_a_stop_during_the_second_try_wins(rig, link):
+    held_up(link)
+    assert rig.activate().success
+    rig.until(lambda: asked(rig) == ["home", "home"])
+    link.latch("stop_key")
+    assert rig.state("failed")["message"] == sentence("stop_key")
+    time.sleep(0.5)
+    assert asked(rig) == ["home", "home"] and rig.states[-1]["state"] == "failed" and rig.bridge.rail.shut_de
+
+
 HANGS = (0.0, 0.029, -0.066, -0.014, 0.0, 0.0)   # beside its goals at HOME: the most weight the tower guard counts on, on the simulated arm
 
 

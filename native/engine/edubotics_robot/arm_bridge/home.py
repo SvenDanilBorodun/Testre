@@ -66,6 +66,15 @@ class _Reader:
         return None if sample is None else list(sample.position)
 
 
+class Arrival(NamedTuple):
+    """The arm has come home, or nearly (``warning_de``), under this number: a second try has one of its own. ``refused_de``: there is no
+    robot to activate, for nobody sees the arm or the board does not take the second try."""
+
+    generation: int
+    warning_de: str = ""
+    refused_de: str = ""
+
+
 class Home:
     def __init__(self, link, readings, rail, power, motions, closing: threading.Event) -> None:
         self._link, self._readings, self._rail, self._power = link, readings, rail, power
@@ -142,9 +151,8 @@ class Home:
         generation, refusal = self._rail.glide(points, since, stops)
         return Glide(generation, "" if refusal is None else refusal.sentence_de)
 
-    def arrived(self, generation: int) -> Optional[str]:
-        """Once the glide is over: ``""``, the arm is there, or a German warning. ``None``: it was somebody else's meanwhile,
-        or the board stopped it, which says so itself."""
+    def arrived(self, generation: int) -> Optional[Arrival]:
+        """Once the glide is over. ``None``: the arm was somebody else's meanwhile, or the board stopped it, which says so itself."""
         target, sends = list(driver.node.HOME_JOINTS_RAD), driver.node.BOOT_HOME_VERIFY_MAX_SENDS
         for attempt in range(sends + 1):
             end = time.monotonic() + CHECKED_AFTER_S
@@ -158,16 +166,16 @@ class Home:
                 None if reading is None else reading.position, target, driver.node.BOOT_HOME_VERIFY_TOL_RAD, attempt, sends)
             _LOGGER.info(f"the way home, try {attempt + 1}: {verdict}, joints {off} are off")
             if verdict == "arrived":
-                return ""
+                return Arrival(generation)
             if verdict == "nodata":
-                return driver.agent.MSG_NO_JOINTS
+                return Arrival(generation, refused_de=driver.agent.MSG_NO_JOINTS)
             if verdict == "resend" and self._power.has_power(reading):
                 if (refused := driver.node.boot_home_resend_refusal(reading.position, off)) is not None:
-                    return refused
+                    return Arrival(generation, refused)
                 again = self._send(reading, generation, reading.stops)
                 if again.generation is None:
-                    return again.refused_de or None
+                    return Arrival(generation, refused_de=again.refused_de) if again.refused_de else None
                 generation = again.generation
                 continue
-            return driver.agent.MSG_HOME_INCOMPLETE
+            return Arrival(generation, driver.agent.MSG_HOME_INCOMPLETE)
         return None

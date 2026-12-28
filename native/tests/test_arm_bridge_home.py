@@ -197,7 +197,7 @@ def test_the_second_try_is_judged_like_the_first(tower):
                                       setattr(rig.link, "state", "hold") if now - rig.link._begun > 1 else None)
         rig.link.position = list(START)
         assert rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation, rig.bridge.readings.stops)[0]
-        said = rig.bridge.home.arrived(rig.bridge.rail.generation)
+        said = rig.bridge.home.arrived(rig.bridge.rail.generation).warning_de
         assert said.startswith("[WARNUNG] Grundstellung nicht erreicht") and "Tischplatte" in said
         assert len([what for what, _ in rig.asked() if what == "trajectory"]) == 1
 
@@ -224,7 +224,8 @@ def test_a_second_try_the_board_does_not_take_ends_the_check(monkeypatch, second
         generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.2, START)], rig.bridge.rail.generation, rig.bridge.readings.stops)
         assert refusal is None
         rig.link.answer("trajectory", second)
-        assert rig.bridge.home.arrived(generation) == (said and fake_link.sentence(second))
+        ended = rig.bridge.home.arrived(generation)
+        assert ended is None if said is None else (ended.refused_de, ended.warning_de) == (fake_link.sentence(second), "")
         assert sum(what == "trajectory" for what, _ in rig.asked()) == 2
 
 

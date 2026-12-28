@@ -251,6 +251,19 @@ def _trained_fps(meta):
     return fps
 
 
+def _start_pose(meta) -> dict | None:
+    """Where the model's recordings began (`model_start.py`'s `dataset_start`), for a robot that drives there before a run:
+    `{joint: radians}` of the joints that have one start. None: nobody knows, or it does not read as a pose. The robot looks
+    itself whether its arm has these joints and can go there."""
+    start = meta.get("dataset_start") if isinstance(meta, dict) else None
+    if not isinstance(start, dict) or not all(
+            isinstance(joint, str) and 0 < len(joint) <= 64
+            and (value is None or type(value) in (int, float) and math.isfinite(value)) for joint, value in start.items()):
+        return None
+    pose = {joint: value for joint, value in start.items() if value is not None}
+    return pose if 0 < len(pose) <= MAX_DIM else None
+
+
 def summary_from_config(config, meta) -> dict:
     """The `ready.policy` dict (spec §2.2) of a model's config.json.
 
@@ -386,11 +399,11 @@ def _fetch_model(repo: str) -> dict:
         else:
             meta = _json_or_none(body)
     summary = summary_from_config(config, meta)
-    return {**summary, "model_repo": repo, "model_revision": sha}
+    return {**summary, "model_repo": repo, "model_revision": sha, "start_pose": _start_pose(meta)}
 
 
 def resolve_model(repo) -> dict:
-    """The model's summary + {model_repo, model_revision} at main's head.
+    """The model's summary + {model_repo, model_revision, start_pose} at main's head.
 
     Cached per repo for MODEL_CACHE_TTL_S (one uvicorn worker); a failure is not
     cached. Raises ModelResolveError('unreachable' | 'not_found' | 'invalid' |

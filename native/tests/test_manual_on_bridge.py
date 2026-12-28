@@ -25,13 +25,13 @@ import family  # noqa: E402
 import kit_tier  # noqa: E402,F401  (the app's roots)
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402
-from physical_ai_server.workflow import home_planner  # noqa: E402
+from physical_ai_server.workflow.handlers import motion  # noqa: E402
 from studio_lesson import A_CYCLE_RAD, GO_HOME, HOME, Lesson, pin, repeat, replay, to  # noqa: E402
 
 pytestmark = pytest.mark.stack
 A, B = [0.4, 0.9, 0.9, 0.0, 0.3, 0.9], [-0.4, 1.1, 0.8, 0.1, -0.3, 0.3]
 TAUGHT = [0.3, 1.2, 1.1, -0.6, 0.1, 0.8]
-BESIDE_THE_TOWER = [0.9, 0.3, 0.3, 0.0, 0.0, 0.5]                 # upright, and home leads past the mast
+BESIDE_THE_TOWER = [0.9, 0.3, 0.3, 0.0, 0.0, 0.5]                 # upright at the mast
 STOPP_DE = "Fahrt in die Grundstellung gestoppt — der Arm hält seine aktuelle Position."
 
 
@@ -316,7 +316,7 @@ def test_the_way_home_past_the_tower_is_refused_and_the_page_knows_it_before(les
     assert lesson.guides(False)["success"] and is_said("refused")
     since = lesson.goals.now()
     said = lesson.jogs(mode="home")
-    assert (said["success"], said["message"]) == (False, home_planner.TOWER_HOME_REFUSED_DE)
+    assert (said["success"], said["message"]) == (False, motion.TOWER_ARM_STANDS_DE), "and no way begins there"
     assert lesson.goals.moves(since) == [] and lesson.told() == pytest.approx(BESIDE_THE_TOWER, abs=0.005)
     assert lesson.guides(True)["success"]
     lesson.by_hand([0.3, *HOME[1:]])

@@ -112,7 +112,7 @@ NOT_SHIPPED = {
         *(f"{INTERFACES}/{name}" for name in ("CHANGELOG.rst", "CMakeLists.txt", "package.xml"))),
     "the arm container's own": tuple(f"{ARM_CONTAINER}/{name}" for name in (
         "Dockerfile", "calibrate_collision_currents.py", "entrypoint_omx.sh", "identify_arm.py", "overlays", "scene_camera_node.py")),
-    "the WSL product's window": tuple(f"{GUI_APP}/{name}" for name in (
+    "the earlier product's window": tuple(f"{GUI_APP}/{name}" for name in (
         "config_generator.py", "device_manager.py", "docker_manager.py", "gui_app.py", "health_checker.py", "phone_camera.py", "phone_cert.py",
         "roboter_studio_control.py", "scripts", "theme.py", "tower_stop_dialog.py", "update_checker.py", "usbipd_resolver.py",
         "webview_window.py", "wsl_bridge.py")),

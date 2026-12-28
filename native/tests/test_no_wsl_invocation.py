@@ -21,12 +21,13 @@ pytestmark = pytest.mark.depsfree
 REPO = Path(__file__).resolve().parents[2]
 TREES = ("engine", "host", "capture", "sandbox", "packaging")
 SCRIPTS = {".ps1": "#", ".psm1": "#", ".sh": "#", ".iss": ";", ".c": "//", ".h": "//", ".cmd": "rem ", ".bat": "rem "}
+LEFT_OUT = "native/engine/edubotics_sources.py"          # names every file the app does not have
 DETECTOR, POLICY = "native/engine/edubotics_station/legacy_product.py", "native/engine/edubotics_station/policy.py"
 # ``%LOCALAPPDATA%\EduBotics`` and the like: the name as a whole part of a path. The school's policy key has it too.
 FOLDER = re.compile(r"(?<!Policies)(^|[\\/])EduBotics(?=$|[\\/\"'])")
 # Where the bare name is no folder.
 NAMES = {"native/engine/edubotics_station/netcheck.py": "the User-Agent", "native/engine/edubotics_station/school_proxy.py": "the User-Agent",
-         "native/host/edubotics_host/texts_de.py": "the app's name in its window", DETECTOR: "the WSL distribution",
+         DETECTOR: "the WSL distribution",
          POLICY: "OTHER_PRODUCT, below which no data may lie"}
 
 
@@ -61,7 +62,7 @@ def test_nothing_in_the_app_speaks_to_wsl():
     found = sources()
     assert len(found) > 150 and {Path(name).parts[1] for name in found} == set(TREES)
     speakers = {name: said for name, text in found.items() if (said := speaks_to_wsl(said_in_code(name, text)))}
-    assert speakers == {DETECTOR: [r"Software\Microsoft\Windows\CurrentVersion\Lxss"]}, "it reads that key and nothing else"
+    assert speakers == {DETECTOR: [r"Software\Microsoft\Windows\CurrentVersion\Lxss"], LEFT_OUT: ["wsl_bridge.py"]}, "it reads that key and nothing else"
 
 
 def test_nobody_else_names_the_earlier_product_s_folder():

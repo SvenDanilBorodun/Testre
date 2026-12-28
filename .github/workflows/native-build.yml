@@ -224,7 +224,7 @@ jobs:
           $code = $LASTEXITCODE
           Copy-Item C:\Users\Public\setup-again.log $env:LOGS -ErrorAction SilentlyContinue
           python -X utf8 -I native\ci\read_setup_log.py C:\Users\Public\setup-again.log
-          Get-ChildItem C:\Users\ebpupil\AppData\Local\Programs\*\app-* | ForEach-Object { "{0}: {1} MB" -f $_.Name, [math]::Round((Get-ChildItem -Recurse -File -Force $_.FullName | Measure-Object -Property Length -Sum).Sum / 1e6) }
+          Get-ChildItem C:\Users\*\AppData\Local\Programs\*\app-* | ForEach-Object { "{0}: {1} MB" -f $_.Name, [math]::Round((Get-ChildItem -Recurse -File -Force $_.FullName | Measure-Object -Property Length -Sum).Sum / 1e6) }
           exit $code
 
       - name: The installed app, as that pupil

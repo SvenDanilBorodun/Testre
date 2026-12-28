@@ -40,6 +40,7 @@ SETUP = {
     "darwin": _NO_WRITE_LIMIT + "import serial.serialposix as p; p.PlatformSpecific._set_special_baudrate = lambda self, baudrate: None",
 }.get(sys.platform, "")
 IDLE_S = 0.001                 # between two looks at a line on which nothing happens: a USB frame
+AWAY_S = 0.1                   # the arm link waits 0.12 s for a leader's answer (``leader_bus.py``): a device away for so long is silent to it
 KEEPS_S = 1.0                  # who stands still for less loses nothing, as with the pipe of Windows; after that nobody reads
 
 
@@ -118,28 +119,41 @@ class Line:
     def _run(self, way):
         try:
             while self._running and self.failed is None:
-                way()
+                since = time.monotonic()
+                waited = way()
+                if (away := time.monotonic() - since - waited) > AWAY_S:
+                    print(f"{threading.current_thread().name}: the simulated {type(self._device).__name__} was away for {away:.3f} s",
+                          file=sys.stderr, flush=True)
         except Exception as exc:  # noqa: BLE001 - a test asks for it
             self.failed = exc
 
     def _there(self):
+        """This way once; how long it waited for the other one, which may wait for a reader."""
+        since = time.monotonic()
         with self._lock:
+            waited = time.monotonic() - since
             heard = self._end.read() if self._plugged and not self.held else b""
             if heard:
                 self._device.write(heard)
         if not heard:
             time.sleep(IDLE_S)
+        return waited
 
     def _back(self):
+        """The other way once; how long it waited for a reader (``FarEnd.write``)."""
         self._kept += self._device.read(4096)   # a device goes on without a cable; what it says then is lost
-        if self._kept:
-            with self._lock:
-                took = self._end.write(self._kept) if self._plugged else len(self._kept)
-            self._kept = self._kept[took:]
-            if took:
-                self._taken = time.monotonic()
-            elif time.monotonic() - self._taken > KEEPS_S:
-                self._kept = b""                # nobody reads: a serial line loses it
+        if not self._kept:
+            return 0.0
+        since = time.monotonic()
+        with self._lock:
+            took = self._end.write(self._kept) if self._plugged else len(self._kept)
+        now = time.monotonic()
+        self._kept = self._kept[took:]
+        if took:
+            self._taken = now
+        elif now - self._taken > KEEPS_S:
+            self._kept = b""                    # nobody reads: a serial line loses it
+        return now - since
 
     def pull(self):
         """The cable is out: the port is gone, and whoever has it open finds out."""

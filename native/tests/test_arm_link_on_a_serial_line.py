@@ -14,6 +14,7 @@ from __future__ import annotations
 import multiprocessing
 import os
 from pathlib import Path
+import re
 import sys
 import threading
 import time
@@ -142,6 +143,21 @@ def test_who_stands_still_for_half_a_second_loses_nothing(who, reader_s, device_
     numbers = [int(number) for number in child.said[0].split()]
     assert {later - earlier for earlier, later in zip(numbers, numbers[1:])} == {1}, numbers
     assert numbers[0] >= before
+
+
+@pytest.mark.stack
+def test_a_device_that_was_away_says_so_and_who_waits_for_a_reader_was_not(capfd):
+    """On Windows a line that nobody reads waits a second for its reader, and the other way waits for that one: no device was away then."""
+    line = serial_line.Line(Counts(1.0))
+    try:
+        write, line._end.write = line._end.write, lambda data: (time.sleep(3.0), len(data))[1]
+        time.sleep(1.0)
+        line._end.write = write
+        time.sleep(6.0)
+    finally:
+        line.close()
+    away = [float(seconds) for seconds in re.findall(r"serial-line-back: the simulated Counts was away for ([\d.]+) s", capfd.readouterr().err)]
+    assert any(seconds >= 1.0 for seconds in away) and not any(seconds >= 2.5 for seconds in away), away
 
 
 @pytest.mark.stack

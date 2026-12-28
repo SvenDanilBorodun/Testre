@@ -69,7 +69,7 @@ const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
 /** Supabase and our API as Anna's page meets them, answered in the browser: the page's policy lets it speak to `https:` alone, and it
  *  stays as it ships. What nobody foresaw is in `unknown`, and is an empty list, as for a new account. */
 export async function aCloud(context) {
-  const cloud = { asked: [], unknown: [], datasets: [], token: null };
+  const cloud = { asked: [], unknown: [], datasets: [], programs: [], token: null };
   const user = { id: 'anna', aud: 'authenticated', role: 'authenticated', email: 'anna@edubotics.local' };
   const account = () => (cloud.token ? {
     stored: true, usable: true, hf_username: 'lena-schmidt', hint: `hf_…${cloud.token.slice(-4)}`, role: 'write', validated_at: new Date().toISOString(),
@@ -95,8 +95,17 @@ export async function aCloud(context) {
     'POST /datasets': (request) => { cloud.datasets.push({ id: cloud.datasets.length + 1, ...request.postDataJSON() }); return cloud.datasets.at(-1); },
     'GET /trainings/list': () => [],
     'GET /trainings/quota': () => ({}),
-    'GET /workflows': () => [],
+    'GET /workflows': () => cloud.programs,
+    'POST /workflows': (request) => { cloud.programs.push({ id: `wf-${cloud.programs.length + 1}`, is_template: false, created_at: now(), ...request.postDataJSON(), updated_at: now() }); return cloud.programs.at(-1); },
   };
+  const now = () => new Date().toISOString();
+  for (const n of [1, 2, 3]) {                                        // the programs she has saved so far
+    const row = () => cloud.programs[n - 1];
+    answers[`GET /workflows/wf-${n}`] = row;
+    answers[`PATCH /workflows/wf-${n}`] = (request) => Object.assign(row(), request.postDataJSON(), { updated_at: now() });
+    answers[`GET /workflows/wf-${n}/versions`] = () => [];
+    answers[`GET /workflows/wf-${n}/trajectories`] = () => [];
+  }
   await context.route(/^https:\/\//, async (route) => {
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });

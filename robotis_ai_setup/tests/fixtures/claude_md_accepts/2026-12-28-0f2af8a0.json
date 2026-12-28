@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-28",
+ "reason": "a class that writes code has a cube on its mat: the whole lesson in Python and Java (C4-12b)",
+ "changes": [
+  ".claude/rules/native-phase4-lessons.md: paths added ['native/tests/tools/lesson_code.py']",
+  ".claude/rules/native-phase4-lessons.md: mentions added ['native/tests/tools/studio_lesson.py', 'native/tests/tools/text_programs.py']",
+  ".claude/rules/native-phase4-lessons.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

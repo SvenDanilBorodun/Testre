@@ -5,6 +5,7 @@ paths:
   - "native/tests/test_full_pc_judges.py"
   - "native/tests/tools/full_pc.py"
   - "native/tests/tools/kit_camera.py"
+  - "native/tests/tools/lesson_code.py"
   - "native/tests/tools/lesson_rig.py"
   - "native/tests/tools/lesson_takes.py"
   - "native/tests/tools/pc_looks.py"
@@ -22,6 +23,8 @@ mentions:
   - "native/tests/tools/capture_rig.py"
   - "native/tests/tools/calibrations.py"
   - "physical_ai_tools/physical_ai_server/test/loopback_hub.py"
+  - "native/tests/tools/studio_lesson.py"
+  - "native/tests/tools/text_programs.py"
 ---
 
 # native-phase4-lessons
@@ -40,6 +43,7 @@ _Spec C, C4-12b: whole lessons through the real page, station, robot tier, arm l
 ## The doubles
 
 - Spec B's soft board with its simulated servos, the capture process' camera, the Hub on this PC: the ones other suites use. New are two. `kit_camera.py` is the camera over the kit: the calibration's own fixture seen through its own lens, with the target at the arm's hand where the servos have it, and a camera's noise, or the recorder says rightly that the picture stands. **The leader is a real one as far as a simulated one goes** (`robot_stand.py::Leader`): its servos are on a line of their own and lie in their holder until somebody takes them (`lesson_rig.py::does_lead`), the arm link reads them, and what makes the arm follow is what a student presses: „Roboter aktivieren“, and the leader's switch in Roboter Studio. Whether it follows is asked of the servos.
+- **A class that writes code has a cube on its mat** (`lesson_code.py`, the rig's `--code`): the claw's servo stops at it (`studio_lesson.Mat`), and the claw is where this kit has it, so a cube is taken because the product knows its kit. Asked is what the claw did, and which line was lit then. On Windows the programs run in the product's sandbox, laid out for the test as the installer does it; elsewhere the tier serves them itself (`text_programs.py`), without the wall. What the wall keeps a program from is `native-sandbox.md`'s, not a lesson's.
 - The rig reaches into the station's children only through `station_rig.STATION`'s values, before their boot. Nothing of the page, the station, the bridge, the recorder or the calibration is replaced.
 
 - **`full_pc.py` gives the PC other things to do** (`test_phase4_full_pc.py`): `ordinary` (a video in a browser, an update), beside which every lesson has to come through. A model: no school's PC has been measured. A harder load is no bar (owner, 2026-12-27). **The made-up camera costs next to nothing, as a real one does** (`kit_camera.py`: finished pictures, drawn anew only where the arm stands): it took more than a processor once, and the lessons told that as the product's. The test's own share stands beside each number: the robot has a process of its own above the load (`robot_stand.Apart`), at the end of a serial line (`serial_line.Line`: pyserial's own port of the system, a named pipe on Windows), never of a network's, and says how long it was blind; a bare small program tells what gap nobody could have avoided. The load and the list of processes have one too (`full_pc.Beside`): in the process that played the robot they made the board deaf for half a second, and a piece of a motion counted as lost. **Nothing of a test runs in the robot tier while a gap is measured**: `faulthandler.dump_traceback_later` waits for its own thread with Python's one lock in its hand, and the run that had it there showed gaps of 12 to 26 s which say nothing of the product. By hand on a PC others work at: `EDUBOTICS_E2E_LIGHTLY`, or their tests turn red.

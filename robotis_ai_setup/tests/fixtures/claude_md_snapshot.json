@@ -2229,6 +2229,7 @@
     "native/tests/test_full_pc_judges.py",
     "native/tests/tools/full_pc.py",
     "native/tests/tools/kit_camera.py",
+    "native/tests/tools/lesson_code.py",
     "native/tests/tools/lesson_rig.py",
     "native/tests/tools/lesson_takes.py",
     "native/tests/tools/pc_looks.py",
@@ -2245,7 +2246,9 @@
     "native/devboard/edubotics_devboard/serial_line.py",
     "native/tests/tools/capture_rig.py",
     "native/tests/tools/calibrations.py",
-    "physical_ai_tools/physical_ai_server/test/loopback_hub.py"
+    "physical_ai_tools/physical_ai_server/test/loopback_hub.py",
+    "native/tests/tools/studio_lesson.py",
+    "native/tests/tools/text_programs.py"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -2265,6 +2268,7 @@
     "a49aa3c88163afbf",
     "e3b0c44298fc1c14",
     "21da803102727dcc",
+    "dfe87f382f8966cc",
     "e201da9bf09b1fc7",
     "e3b0c44298fc1c14",
     "7188afc9be93075f",

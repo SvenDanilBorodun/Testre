@@ -6,7 +6,7 @@
 cable (``robot_stand``), the tower's camera before a simulated kit (``kit_camera``) and the real student build. The spec has the browser;
 this has everything else, and the truth of it.
 
-    python lesson_rig.py <folder> [--web <the build>] [--window <parts>] [--measured] [--fallen-back] [--leader]
+    python lesson_rig.py <folder> [--web <the build>] [--window <parts>] [--measured] [--fallen-back] [--leader] [--code]
 
 Its first line is ``{"ready": {"origin": …, "key": …}}``, with the app's own window ``{"origin": …, "tools": …}``. Then a line
 ``{"id": n, "do": "arm"}`` is answered by ``{"id": n, "said": …}``, what ``does_arm`` returns. The end of its input ends all of it, and its
@@ -46,6 +46,7 @@ LOOK_S = 3.0                             # at who has the processors
 LINES = 80                               # of each log, for whoever reads a red lesson
 GOES_S = 10.0                            # a process that was told to end while the station did, the browser's among them
 TAKES_S = 300.0                          # 3 s for two takes on a workstation
+CUBES = {20: (0.20, 0.05)}               # one, where the arm reaches it: its tag, and where it lies on the mat
 FALLEN_BACK = (0.5836, 0.0, 1.4155, 0.5674, 0.0, 0.0)     # toward the tower: one of ``v1_limp_starts_b.json``'s refused starts
 STANDS_S = 60.0                          # an arm that was told to stop
 CLIPS_S = 1.0                            # the mat check looks at pictures of the last moment, and saw the target 0.2 s after it was gone
@@ -204,7 +205,7 @@ def who_stays(started: list, within_s=None) -> list:
 
 
 class Lesson:
-    def __init__(self, folder: Path, web: Path, python: Path, *, parts=None, measured=False, fallen_back=False, leader=False) -> None:
+    def __init__(self, folder: Path, web: Path, python: Path, *, parts=None, measured=False, fallen_back=False, leader=False, code=False) -> None:
         self.folder = folder
         self.target = False                      # is the clip-on target on the arm
         self.pictures: dict = {}                 # when each was made, by the clock on the wall, which the page has as well
@@ -212,7 +213,7 @@ class Lesson:
         self.held_still: list = []               # from when to when we kept the robot tier from doing anything
         self.let_go = None                       # when the app was told to let go of the arm
         self.beside = full_pc.Beside(folder)
-        self.robot = robot_stand.Apart(*[FALLEN_BACK] if fallen_back else [], leader=leader)
+        self.robot = robot_stand.Apart(*[FALLEN_BACK] if fallen_back else [], leader=leader, cubes=CUBES if code else None)
         self.truth = kit_camera.Truth(self._tells)
         self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port}])
         # The account's folder. On Windows as short as a real one: below a longer one no recording would fit, and the station says so.
@@ -228,6 +229,14 @@ class Lesson:
             self.hub = self._hub.__enter__()
             # The station hands no such name on, or a school's variable would get the students' tokens.
             values["TIER"] = f"import os; os.environ.update(HF_ENDPOINT={self.hub.endpoint!r}, HF_HUB_DISABLE_XET='1')"
+        if code:
+            import sandbox_rig
+
+            if sys.platform == "win32":
+                sandbox_rig.granted_window_station()
+                values["SANDBOX_FOLDER"] = str(sandbox_rig.windows_runtime())
+            else:
+                values["TIER"] = f"import lesson_code; lesson_code.serves({str(folder / 'programs')!r}, {sandbox_rig.java_home()!r})"
         self.app = Window(folder / "anna", self.home, values, python, web, parts) if parts else Station(folder / "anna", values, python=python, web=web)
 
     def _was_measured(self, kit_root: Path) -> None:
@@ -244,7 +253,7 @@ class Lesson:
 
     def _tells(self, number: int) -> dict:
         self.pictures[number] = time.time()
-        return {"joints": self.joints()[:5], "target": self.target}
+        return {"joints": self.joints()[:5], "target": self.target, "cubes": self.robot.mat and self.robot.mat["lie"]}
 
     def joints(self) -> list:
         return self.robot.poses[-1][1]
@@ -327,6 +336,10 @@ class Lesson:
         as it is, not as the product has measured it."""
         since = time.monotonic() - within_s
         return kit_camera.nearest_mm([pose[:5] for at, pose in list(self.robot.poses) if at >= since], across, down)
+
+    def does_cubes(self) -> dict:
+        """Which cubes lie where, which one the claw has, and what was done with them (``lesson_code.mat``)."""
+        return self.robot.mat
 
     def does_calibration(self) -> dict:
         """What the arm check has stored of this kit, held against the kit: how far its camera is from where it stands, in mm, and its focal
@@ -475,6 +488,7 @@ def main() -> None:
     asked.add_argument("--measured", action="store_true", help="the arm check was done on another day")
     asked.add_argument("--fallen-back", action="store_true", help="the arm lies toward the tower")
     asked.add_argument("--leader", action="store_true", help="the arm has a leader, which lies in its holder until somebody takes it (robot_stand.py)")
+    asked.add_argument("--code", action="store_true", help="a class that writes code: a cube lies on the mat, and Python and Java run (lesson_code)")
     asked.add_argument("--python", type=Path, default=Path(sys.executable))
     given = asked.parse_args()
     given.folder = given.folder.resolve()
@@ -493,7 +507,7 @@ def main() -> None:
         f"this Python starts {theirs}. Once: {given.python} -I {ours / 'packaging' / 'import_roots.py'} --write-pth")
     web = given.web or student_build.build(given.folder / "web")
     with Lesson(given.folder, web, given.python, parts=given.window, measured=given.measured, fallen_back=given.fallen_back,
-                leader=given.leader) as lesson:
+                leader=given.leader, code=given.code) as lesson:
         say(ready=lesson.app.ready())
         for line in sys.stdin:
             order = json.loads(line)

@@ -251,12 +251,13 @@ def arm_link_at(port: str, leader: str = "none") -> str:
 
 class Apart:
     """``Robot`` in a process of its own, above every program: a real board hears whatever the PC does, and one that is a thread of a busy process
-    does not. ``poses``: when, and how the arm stood; ``truths`` and ``beats`` as there. ``leader``: it has one, at the port of that name."""
+    does not. ``poses``: when, and how the arm stood; ``truths`` and ``beats`` as there. ``leader``: it has one, at the port of that name.
+    ``cubes``: what lies on its mat, ``{tag: (x, y)}``, and ``mat`` what has become of it (``lesson_code.mat``)."""
 
-    def __init__(self, *pose, leader: bool = False) -> None:
+    def __init__(self, *pose, leader: bool = False, cubes=None) -> None:
         import full_pc
 
-        self.process = full_pc.starts(str(Path(__file__).resolve()), json.dumps([pose, leader]), place="HIGH", talks=True)
+        self.process = full_pc.starts(str(Path(__file__).resolve()), json.dumps([pose, leader, cubes]), place="HIGH", talks=True)
         self.truths, self.beats, self._laid = [], [], threading.Event()
         self.poses: collections.deque = collections.deque(maxlen=int(REMEMBERED_S / SEEN_S))
         self.state = None
@@ -267,7 +268,7 @@ class Apart:
         self._thread.start()
 
     def _hears(self, line: str) -> None:
-        at, pose, powered, beaten, latch, self.state, beats, laid = json.loads(line)
+        at, pose, powered, beaten, latch, self.state, beats, laid, self.mat = json.loads(line)
         self.beats += beats
         self.poses.append((at, pose))
         self.truths.append(Truth(at, powered, beaten, latch))
@@ -299,7 +300,7 @@ class Apart:
         self.process.stdout.close()
 
 
-def _apart(pose: list, with_leader: bool) -> None:
+def _apart(pose: list, with_leader: bool, cubes) -> None:
     """``Apart``'s process: a line on how it stands every ``SEEN_S``, until nobody asks any more."""
     import kit_camera
     from edubotics_boardproto import convert
@@ -322,6 +323,11 @@ def _apart(pose: list, with_leader: bool) -> None:
         while not robot.truths:
             time.sleep(0.001)
         leader = Leader(Hand()) if with_leader else None
+        mat = None
+        if cubes:
+            import lesson_code
+
+            mat = lesson_code.mat(robot.arm, {int(tag): tuple(at) for tag, at in cubes.items()})
         lines = [robot.line, *([leader.line] if leader else [])]
         print(json.dumps({"url": robot.url, "chip": robot.board.chip, "leader": leader.line.port if leader else "none"}), flush=True)
         threading.Thread(target=hand, daemon=True, name="somebodys-hand").start()
@@ -329,7 +335,7 @@ def _apart(pose: list, with_leader: bool) -> None:
             assert [line.failed for line in lines] == [None] * len(lines), [line.failed for line in lines]
             count, view, now, done = len(robot.beats), robot.board.view(), robot.now, laid[0]
             print(json.dumps([time.monotonic(), kit_camera.where_the_arm_stands(robot.arm), now.powered, now.beaten, view["latch"],
-                              view["state_name"], robot.beats[told:count], done]), flush=True)
+                              view["state_name"], robot.beats[told:count], done, mat and mat.tells()]), flush=True)
             told = count
             laid[0] -= done
         if leader:
@@ -482,5 +488,5 @@ def wrong(robot: Robot, station: Station, silent_s: float) -> list:
 
 
 if __name__ == "__main__":
-    given, has_a_leader = json.loads(sys.argv[1])
-    _apart(given[0] if given else None, has_a_leader)
+    given, *has = json.loads(sys.argv[1])
+    _apart(given[0] if given else None, *has)

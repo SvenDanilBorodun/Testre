@@ -132,10 +132,13 @@ class Eye:
             self._count += 1
             self._socket.send(b"%d %d" % (self._count, self._spent_s * 1000))
             told = json.loads(self._socket.recv(1000))
+            self._scene.lay(told.get("cubes") or [])
             image = self._scene.picture(tuple(told["joints"]) if told["target"] else None)
             assert (width, height) == (image.shape[1], image.shape[0]), "the tower's camera has one size"
             made = next((made for of, made in self._finished if of is image), None)
-            if made is None:
+            if made is None and image is self._scene.empty:              # other cubes lie there now
+                self._finished = [(image, made := {})]
+            elif made is None:
                 self._finished[1:] = [(image, made := {})]
             which = self._count % NOISES
             if which not in made:
@@ -168,7 +171,8 @@ class Scene:
             self._table = drawn._draw(kit, kit.cam)
         finally:
             cv2.GaussianBlur = blur
-        self.empty = self._as_seen(self._table)
+        self._bare = self.empty = self._as_seen(self._table)
+        self._cubes: list = []
         self._place = None                       # where the arm stood when it was drawn last, and that picture
         self._asked = None
 
@@ -184,6 +188,13 @@ class Scene:
             self._place = joints, self._as_seen(image)
         return self._place[1]
 
+    def lay(self, cubes: list) -> None:
+        """``cubes``: ``[tag, x, y]`` of each that lies on the mat, its tag on top; one in the claw is hidden under it."""
+        if cubes == self._cubes:
+            return
+        self._cubes = cubes
+        self.empty = _with_cubes(self.kit, cubes, self._bare) if cubes else self._bare
+
     @staticmethod
     def _as_seen(image):
         import cv2
@@ -198,6 +209,21 @@ def _apart(a, b) -> float:
     if a is None or b is None:
         return float("inf")
     return max(abs(x - y) for x, y in zip(a, b))
+
+
+def _with_cubes(kit, cubes: list, seen):
+    """``kit_tier.with_cubes``, for this kit and its camera."""
+    import kit_tier
+    import numpy as np
+    from physical_ai_server.workflow import object_catalog, scene_fixture
+
+    catalog, image = object_catalog.fixed_catalog("v1_studio"), seen.astype(np.float32)
+    half = catalog.tag_size_m / 2
+    out = np.array([(half, half), (half, -half), (-half, -half), (-half, half)])
+    for tag, *at in cubes:
+        top = scene_fixture.MAT_THICKNESS_M + catalog.recipe_for_tag(tag).object_height_m
+        kit_tier._lay(image, tag, kit.cam.project(np.column_stack([out + at, np.full(4, top)])), out)
+    return np.clip(np.round(image), 0, 255).astype(np.int16)
 
 
 def _draw_target(kit, joints, image) -> None:

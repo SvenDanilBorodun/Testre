@@ -381,6 +381,131 @@ test.describe('a kit that was measured', () => {
   });
 });
 
+// ── a class that writes code ─────────────────────────────────────────────────────────────────────────────────
+
+/** What a student writes in place of the last command of the program the editor opens with: a cube is taken and put down. `line`: where that begins.
+ *  `mistakes`: what they get wrong, and the sentence that has to help. `lights`: the editor lights the line the program is at; a Java program does not
+ *  say where it is. */
+const ABLAGE = [0.22, -0.08];
+const CODE = {
+  Python: { lights: true, file: 'main.py', last: 'robot.log("Hallo Roboter!")', line: 6, takes: 'robot.grasp("wuerfel")', puts: 'robot.drop_at("Ablage")',
+    program: [`robot.pin("Ablage", ${ABLAGE.join(', ')}, 0.0)`, 'robot.grasp("wuerfel")', 'robot.drop_at("Ablage")', 'robot.home()'],
+    mistakes: { 'a wrong name': ['robot.grap("wuerfel")', 'Zeile 7 in main.py: robot.grap gibt es nicht.'],
+      'a bracket that is missing': ['robot.grasp("wuerfel"', 'Zeile 7 in main.py: Die Klammer „(“ wird nicht wieder geschlossen.'] } },
+  Java: { lights: false, file: 'Main.java', last: 'Robot.log("Hallo Roboter!");', line: 8, takes: 'Robot.grasp("wuerfel");', puts: 'Robot.dropAt("Ablage");',
+    program: [`Robot.pin("Ablage", ${ABLAGE.join(', ')}, 0.0);`, 'Robot.grasp("wuerfel");', 'Robot.dropAt("Ablage");', 'Robot.home();'],
+    mistakes: { 'a wrong name': ['Robot.grap("wuerfel");', 'Zeile 9 in Main.java: Der Java-Compiler meldet einen Fehler'],
+      'a bracket that is missing': ['Robot.grasp("wuerfel";', 'Zeile 9 in Main.java: Der Java-Compiler meldet einen Fehler'] } },
+};
+const lines = (page) => page.locator('.cm-content .cm-line');
+const text = async (page) => (await lines(page).allTextContents()).join('\n');
+
+/** The student clicks into a line, marks it, and types these in its place. What the editor adds by itself, it adds: brackets, quotes, the indent. */
+async function types(page, there, instead) {
+  await lines(page).filter({ hasText: there }).last().click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Shift+Home');
+  for (const [at, line] of instead.entries()) {
+    await page.keyboard.type(line, { delay: 15 });
+    if (await page.locator('.cm-tooltip-autocomplete').count()) await page.keyboard.press('Escape');
+    for (let extra = (await text(page)).split('\n').find((each) => each.trim().startsWith(line))?.trim().length ?? line.length; extra > line.length; extra -= 1) {
+      await page.keyboard.press('Delete');                             // a bracket of the editor's that the student did not mean
+    }
+    if (at < instead.length - 1) await page.keyboard.press('Enter');
+  }
+}
+
+/** „Neu“, and the language. */
+async function begins(page, language) {
+  await page.getByRole('button', { name: 'Neues Programm anlegen' }).click();
+  await page.getByRole('dialog', { name: 'Neues Programm anlegen' }).getByRole('button', { name: new RegExp(`^${language}`) }).click();
+  await expect(lines(page).filter({ hasText: CODE[language].last })).toBeVisible();
+}
+
+/** The program takes the cube and puts it down where it says. Asked is what the claw did, and which line was lit in the editor then. */
+async function takesTheCube({ pc, page }, { takes, puts, lights }) {
+  const done = page.getByText('Workflow abgeschlossen.');
+  await expect(done, 'the one before').toHaveCount(0);
+  const before = (await pc.ask('cubes')).story.length;
+  await startKey(page).click();
+  await expect(done).toBeVisible({ timeout: 90_000 });
+  const { lie: [[, x, y]], held, story } = await pc.ask('cubes');
+  const [[first, , , took], [second, , , put], ...more] = story.slice(before);
+  expect([first, second, more, held], 'the claw took it once, and let it go once').toEqual(['takes', 'puts', [], null]);
+  const beside = Math.hypot(x - ABLAGE[0], y - ABLAGE[1]) * 1000;
+  test.info().annotations.push({ type: 'the cube lies beside where the program says', description: `${beside.toFixed(1)} mm` });
+  expect(beside).toBeLessThan(NEAR_MM);
+  if (!lights) return;
+  const lit = await page.evaluate(() => window.lesson.lit);
+  const at = (when) => lit.filter((each) => each.at <= when * 1000).at(-1)?.line;
+  expect([at(took), at(put)], `the line that is lit goes along: ${JSON.stringify(lit)}`).toEqual([takes, puts]);
+}
+
+test.describe('a class that writes code', () => {
+  test.use({ flags: [['--measured', '--code'], { option: true }] });
+
+  for (const [language, code] of Object.entries(CODE)) {
+    test(`takes a cube with a program in ${language}`, async ({ lesson }) => {
+      const { pc, page, cloud } = lesson;
+      await test.step('signs in', () => signsIn(lesson));
+      await test.step('starts the environment', () => startsTheEnvironment(lesson));
+      await test.step('activates the arm', () => activates(lesson));
+      await goesTo(page, 'Roboter Studio');
+      await expect(editor(page)).toBeVisible();
+      await page.evaluate(() => {
+        window.lesson.lit = [];
+        new MutationObserver(() => {
+          const line = document.querySelector('.cm-edubotics-run-line')?.textContent.trim() ?? null;
+          if (line !== (window.lesson.lit.at(-1)?.line ?? null)) window.lesson.lit.push({ at: Date.now(), line });
+        }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+      });
+      let written;
+      await test.step('writes a program', async () => {
+        await begins(page, language);
+        const was = await text(page);
+        await types(page, code.last, code.program);
+        const indent = was.split('\n').find((each) => each.includes(code.last)).match(/^ */)[0];
+        written = was.replace(code.last, code.program.join(`\n${indent}`));
+        expect(await text(page), 'what the student meant to write').toBe(written);
+      });
+      await test.step('it takes the cube and puts it down', () => takesTheCube(lesson, code));
+      await test.step('„Stopp“ on the way, and the arm stands', async () => {
+        await startKey(page).click();
+        await expect.poll(() => offHome(pc), { intervals: [30], timeout: 30_000 }).toBeGreaterThan(0.1);
+        const stood = await aPressAndTheArmStands(lesson, page.getByRole('button', { name: 'Stopp', exact: true }).last());
+        test.info().annotations.push({ type: `„Stopp“ of a program in ${language}`, description: `${stood} s` });
+        expect(stood, '„Stopp“ takes too long').toBeLessThan(STOPS_S);
+        expect(await pc.ask('arm')).toMatchObject({ powered: true, held: true });
+      });
+      await test.step('„Start“ again brings the whole of it', () => takesTheCube(lesson, code));
+      for (const [mistake, [line, says]] of Object.entries(code.mistakes)) {
+        await test.step(`${mistake}: a sentence that helps, and the arm stays`, async () => {
+          await types(page, code.takes, [line]);
+          const { story } = await pc.ask('cubes');
+          await startKey(page).click();
+          await expect(page.getByText(says).first()).toBeVisible({ timeout: 60_000 });
+          await expect(page.getByText('Bereit', { exact: true }).or(page.getByText('Fehler', { exact: true })).first()).toBeVisible();
+          expect(await offHome(pc), 'the arm has not gone anywhere').toBeLessThan(0.03);
+          expect((await pc.ask('cubes')).story).toEqual(story);
+          await types(page, line, [code.takes]);
+          expect(await text(page)).toBe(written);
+        });
+      }
+      await test.step('saves it, begins another one, and opens it again', async () => {
+        await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+        await expect(page.getByText('Gespeichert.', { exact: true }).first()).toBeVisible();
+        expect(cloud.programs.map((each) => [each.code_language, each.code_files])).toEqual([[language.toLowerCase(), { [code.file]: written }]]);
+        await begins(page, language);
+        await page.getByRole('button', { name: 'Öffnen', exact: true }).click();
+        await page.getByRole('dialog', { name: 'Öffnen' }).getByRole('listitem').filter({ hasText: 'Neues Programm' }).getByRole('button', { name: 'Öffnen' }).click();
+        await expect.poll(() => text(page)).toBe(written);
+      });
+      await test.step('and it does what it did', () => takesTheCube(lesson, code));
+      await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
+    });
+  }
+});
+
 test.describe('an arm that lies toward the tower', () => {
   test.use({ flags: [['--fallen-back'], { option: true }] });
 

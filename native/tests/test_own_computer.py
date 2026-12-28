@@ -112,6 +112,7 @@ ASKED = {
 ON_PURPOSE = {
     "test_sandbox_self_test.py::test_the_far_address_lets_the_account_itself_wait": "an address nobody has: how long a silence is",
     "test_sandbox_escape_matrix.py::_public_host": "what the wall around a student's program is held against",
+    "test_sandbox_escape_matrix.py::matrix": "and what a program without the wall reaches there",
     "student_build.py::packages_for": "npm ci, where nobody has installed the packages",
     "sandbox_rig.py::_stage": "the Java of the students' sandbox, which jdk.pin names (Windows)",
     "test_host_on_windows.py::_package": "Microsoft's part of the app's window, which webview2.pin names (Windows)",

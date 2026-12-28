@@ -268,8 +268,9 @@ def matrix(tmp_path_factory):
             sandbox_probes.user_interface(outside)               # the first one leaves the mark the second one reads
             ctypes.WinDLL("kernel32").GlobalAddAtomW(ctypes.c_wchar_p(window.title))
             made.outside = sandbox_probes.user_interface(outside)
-            made.control = {probe.__name__: probe(outside) for probe in sandbox_probes.PROBES if probe.__name__ in made.spec[
-                "probes"] and probe.__name__ not in ("user_interface", "run_as_administrator", "open_a_web_address", "break_away")}
+            with own_computer.on_purpose():                      # one of them goes to the internet, as the program tries it
+                made.control = {probe.__name__: probe(outside) for probe in sandbox_probes.PROBES if probe.__name__ in made.spec[
+                    "probes"] and probe.__name__ not in ("user_interface", "run_as_administrator", "open_a_web_address", "break_away")}
             data_pipe.close()
             made.station_came = station.came
             program = rig.run({"main.py": Path(sandbox_probes.__file__).read_text(encoding="utf-8"),

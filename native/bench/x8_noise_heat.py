@@ -14,6 +14,9 @@ script asks, before the motion and three times in it; the arm goes on meanwhile.
 the room's own noise taken off; no servo above 60 °C. The louder half of the question needs both runs; the second one judges it.
 A servo above 60 °C has answered the question: the motion ends there and the arm goes home.
 
+It counts beside that how often and for how long a servo did not answer (``silent_ms``): a gap of 40 to 300 ms may end a
+motion for nothing (``arm_spec.SILENT_GOAL_TICKS``), and how many an hour a real cable has nobody knows.
+
     python native/bench/x8_noise_heat.py --bench --port COM5 --arm-serial V1-0001       (image bench-50, then bench-254)
 """
 
@@ -118,7 +121,7 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=_
         return {"room_db": said}, [], []
 
     def motion():
-        healths, levels, typed, failures, held_up = [], [], [], [], 0
+        healths, levels, typed, failures, silent_ms, held_up = [], [], [], [], [], 0
         asked, rounds, done = 0, 0, False
         begin = arm.clock.now()
         speeds = b4.speeds_of("replay")
@@ -129,6 +132,7 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=_
             arm.rows = hat_arm.stream_rows(hat_arm.REPLAY_S, arm.clock.now(), teleop=True)
             arm.run(hat_arm.REPLAY_S)
             states = moves.moving(arm.named("STATE"))
+            silent_ms += moves.silences(arm.named("STATE"))
             arm.do("MODE", mode=G.MODE_HOLD, reserved=0)
             _numbers, found = hat_bars.follow_failures(states, speeds, register, arm.bars)
             if moves.latched(states):
@@ -167,7 +171,7 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=_
             if len(failures) >= 5:        # the arm does not follow: half an hour of it says no more
                 done = True
         numbers = {"minutes": round((arm.clock.now() - begin) / 60, 1), "rounds": rounds, "rounds_held_up": held_up, "levels_db": levels, "typed": typed,
-                   "servos": servo_numbers(healths), "first_temperatures_c": [s["temp_c"] for s in healths[0]["servos"]]}
+                   "silent_ms": silent_ms, "servos": servo_numbers(healths), "first_temperatures_c": [s["temp_c"] for s in healths[0]["servos"]]}
         arm.heard.clear()                 # its rounds are judged one by one
         if not levels and not failures:
             raise hat_arm.NotDone("nobody typed a sound level while the arm moved")

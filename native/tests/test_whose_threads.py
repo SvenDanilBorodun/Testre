@@ -121,6 +121,34 @@ def test_python_ends_after_the_last_line_and_not_in_the_middle_of_one(tmp_path, 
     assert "line 1900 " in ran.stderr
 
 
+def test_a_red_beside_something_left_behind_says_so_and_no_other_does(tmp_path):
+    red, output = _run(tmp_path, "test_planted.py", "def test_before(): assert 1 == 2\n\ndef test_it():\n    runs(GO.wait, 'cam-scene')\n    runs(GO.wait, 'page')\n\n"
+                       "def test_well(): pass\n\ndef test_skipped(): pytest.skip()\n\ndef test_the_next(): assert 3 == 4\n\n"
+                       "def test_the_last():\n    GO.set()\n    time.sleep(0.2)\n    assert 5 == 6\n")
+    assert red == {"test_before": "FAILED", "test_it": "ERROR", "test_well": "PASSED", "test_the_next": "FAILED", "test_the_last": "FAILED"}, output
+    own = said_beside(output)                # each test's own error: where ``CI`` is set, pytest's summary says all of it once more
+    assert own == [("test_the_next", "test_planted.py::test_it")], output
+
+
+def said_beside(output: str) -> list:
+    """``(the test, whose threads)`` of each such word in the errors themselves, the lines that begin with „E“."""
+    test, found = "", []
+    for line in output.splitlines():
+        if heading := re.fullmatch(r"_+ (?:ERROR at \w+ of )?(\w+)(?:\[.*\])? _+", line):
+            test = heading[1]
+        elif said := re.match(r"E .*BESIDE THIS TEST RAN WHAT (\S+) HAD LEFT BEHIND: 2 threads, \['cam-scene', 'page'\]", line):
+            found.append((test, said[1]))
+    return found
+
+
+def test_the_look_for_that_word_sees_a_second_test_that_says_it_and_no_summary():
+    said = "E       BESIDE THIS TEST RAN WHAT test_planted.py::test_it HAD LEFT BEHIND: 2 threads, ['cam-scene', 'page']. First see"
+    one = f"_____ test_the_next _____\nE       assert 3 == 4\n{said}\n=== short test summary info ===\nFAILED x - AssertionError: assert 3 == 4\n{said[8:]}\n"
+    assert said_beside(one) == [("test_the_next", "test_planted.py::test_it")]
+    assert said_beside(f"{one}_____ test_the_last _____\nE       assert 5 == 6\n{said}\n") == [
+        ("test_the_next", "test_planted.py::test_it"), ("test_the_last", "test_planted.py::test_it")]
+
+
 def test_a_fixture_that_forgets_its_thread_is_named(tmp_path):
     """It lives as long as its file, so the file's last test says it."""
     red, output = _run(tmp_path, "test_sandbox_planted.py", "def test_it(forgets_it): pass\n\ndef test_the_last(): pass\n")

@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-27",
+ "reason": "C6-01 and C6-01b: a movement of the native app goes to the arm whole, „Stopp“ stops it on its path, a collision is cleared by the activation like the STOP key, the studio's own tests",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: paths added ['native/tests/test_one_message_rail.py', 'native/tests/test_studio_on_bridge.py', 'native/tests/test_manual_on_bridge.py', 'native/tests/tools/studio_lesson.py', 'native/tests/tools/text_programs.py']",
+  ".claude/rules/native-arm-bridge.md: 10 line(s) removed or changed, 13 added or changed (see git diff)",
+  ".claude/rules/studio-motion.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

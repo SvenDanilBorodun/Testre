@@ -273,6 +273,11 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
       )}
 
       <div className="flex flex-col gap-1.5">
+        {!busy && !orphanRun && (
+          <p className="text-[13.5px] leading-snug text-[var(--ink)]" data-testid="cloud-start-pose">
+            {cloudCopy.panel.startPose}
+          </p>
+        )}
         {session.phase === 'running' || session.phase === 'stopping' ? (
           <Key
             variant="danger"

@@ -57,7 +57,8 @@ def switch(rig, on: bool):
 
 def sends_home(rig):
     """The glide of a way home, without what comes before it."""
-    return rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation)
+    bridge = rig.bridge
+    return bridge.rail.glide([(0.0, START), (0.5, START)], bridge.rail.generation, bridge.readings.stops)
 
 
 def whats(rig) -> list:
@@ -94,7 +95,7 @@ def test_a_student_who_lets_go_while_a_press_waits_for_the_torque_has_a_limp_arm
         rig.link.meanwhile("energise", lambda: switch(rig, False))
         rig.activate()
         time.sleep(0.6)
-        assert whats(rig) == ["energise", "torque_off", "torque_off"], "the press lets go of what it was too late for"
+        assert whats(rig) == ["energise", "torque_off"], "the off was first at the board, so the torque-on is not sent any more"
         assert rig.bridge.readings.newest.state == "limp" and rig.state("idle")["message"] == ours.ARM_IS_LIMP_DE
 
 
@@ -301,9 +302,9 @@ def test_a_request_the_board_never_heard_of_is_no_yes():
         assert rig.bridge.readings.newest.latches == {"stop_key"}
 
 
-def test_a_program_whose_answer_was_lost_may_have_the_arm_and_the_board_is_told_to_hold_it():
-    """Whoever checks an arrival, or set out before it, is not the last one any more. And the motion is over: nobody knows how much of
-    this piece the arm runs."""
+def test_a_program_whose_answer_was_lost_may_have_the_arm_and_the_board_is_told_to_stop_it():
+    """Whoever checks an arrival, or set out before it, is not the last one any more. And the motion is over: nobody knows whether the
+    arm runs it."""
     from bridge_rig import message
 
     with rig_at() as rig:
@@ -312,7 +313,7 @@ def test_a_program_whose_answer_was_lost_may_have_the_arm_and_the_board_is_told_
         rig.link.lose("trajectory")
         rig.server.rail.publish(message([(2.0, [0.3, *START[1:]])]))
         assert "trajectory" in whats(rig) and rig.bridge.rail.generation != before
-        rig.until(lambda: rig.asked()[-1] == ("mode", ("hold",)))
+        rig.until(lambda: rig.asked()[-1] == ("stop_on_path", ()))
         rig.until(lambda: rig.bridge.readings.newest.state == "hold")
 
 
@@ -378,7 +379,7 @@ def test_a_glide_the_board_dropped_for_a_newer_one_is_nobody_s_arrival():
     with rig_at() as rig:
         rig.ready()
         rig.link.answer("trajectory", "overtaken")
-        assert rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation) == (None, None)
+        assert rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation, rig.bridge.readings.stops) == (None, None)
 
 
 def test_a_limp_arm_is_not_sent_home_a_second_time():
@@ -520,9 +521,9 @@ def test_the_station_hears_of_the_torque_before_it_comes():
         told: list = []
         energise = rig.link.energise
 
-        def asked():
+        def asked(*given):
             told.append([row["torqued"] for row in rig.control.rows])
-            return energise()
+            return energise(*given)
         rig.link.energise = asked
         rig.ready()
         if told:                                 # the start may have been quicker than this line
@@ -574,8 +575,11 @@ def test_a_press_with_a_silent_servo_keeps_its_name_on_the_card():
         named = fake_link.sentence("bus_fault_latched")
         rig.until(lambda: rig.states[-1]["message"] == ours.over(named))
         time.sleep(0.6)
+        waits, waited = rig.bridge.readings.after, []
+        rig.bridge.readings.after = lambda *given: (waited.append(given), waits(*given))[1]
         answer = rig.activate()
-        assert (answer.success, answer.message) == (False, named)
+        assert (answer.success, answer.message) == (False, named), "it is known"
+        assert [within_s for _, within_s, *_ in waited if within_s] == [], "so it is said at once"
         time.sleep(1.1)
         assert rig.states[-1]["message"] == named
 

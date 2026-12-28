@@ -59,7 +59,9 @@ class Station:
         self.channel, end = channel.pair()
         try:
             # No job: when the host is killed, the station has to live long enough to save a recording (Appendix 4 B1.3).
-            self.process = spawn.spawn_child(argv(end.number), inherit_handles=[end.number], stdin_lines=(key,), kill_on_close=False)
+            # It goes with the page: every word between that and the arm passes here, and it empties the pipes of all its children.
+            self.process = spawn.spawn_child(argv(end.number), inherit_handles=[end.number], stdin_lines=(key,), kill_on_close=False,
+                                             priority=spawn.STUDENT_SEES)
         except BaseException:
             self.channel.close()
             raise
@@ -364,7 +366,10 @@ class Host:
         self.window.open_page(self._session.url(port), self._origin)
 
     def _ask_page(self) -> None:
-        self.window.ask(CLOSE_REQUESTED, lambda taken: self._step(self._machine.page_answered, taken is True))
+        def answered(taken) -> None:
+            self.log("the page takes the X" if taken is True else "the page does not take the X")        # selftest.py reads it: a white page takes none
+            self._step(self._machine.page_answered, taken is True)
+        self.window.ask(CLOSE_REQUESTED, answered)
 
     def _finish(self) -> None:
         if self._logoff and self._station is not None:

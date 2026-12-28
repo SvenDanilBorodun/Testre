@@ -18,10 +18,15 @@ splits the full trajectory into <= 1 s pieces and calls
 ``should_stop()`` between pieces. The physical arm may overshoot by up
 to one chunk while finishing the in-flight trajectory — that's the
 documented v1 stop behaviour.
+
+A rail that keeps the arm fed by itself takes a movement whole
+(``takes_whole_movements``): the native app's arm link. A pause of the PC in
+a movement costs nothing then, and a stop is a request to the arm.
 """
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Callable, Iterable
 
@@ -30,6 +35,10 @@ import numpy as np
 
 DEFAULT_FPS = 30
 DEFAULT_CHUNK_DURATION_S = 1.0
+# 6 000 points at 30 a second, 334 kB in the arm link's pipe, which takes 1 MiB.
+WHOLE_MOVEMENT_S = 200.0
+# How often „Stopp" is looked for beside a whole movement.
+STOP_LOOK_S = 0.02
 
 # OMX joint velocity limit (rad/s) — every revolute joint in omx_f.urdf
 # carries velocity="4.8". We size segment durations so no joint's PEAK
@@ -159,12 +168,78 @@ def build_linear_segment(
             for i in range(1, num_samples + 1)]
 
 
+_takes_whole: dict = {}
+
+
+def takes_whole_movements(
+    publisher: Callable,
+    stop: Callable[[], None],
+    begins_at: Callable[[list[float]], list[float]],
+) -> None:
+    """From now on ``publisher``, a function or the methods made of it, gets a
+    movement as ONE message (up to ``WHOLE_MOVEMENT_S``). ``stop()`` ends the
+    movement that is at the arm and returns once the arm stands. It is called
+    again and again, from another thread while ``publisher`` is still handing
+    the movement over, and once more when that has ended: a movement that was
+    on its way when „Stopp" fell may reach the arm behind the first of them.
+    ``begins_at(reading)`` answers for :func:`begins_at`."""
+    _takes_whole[publisher] = stop, begins_at
+
+
+def begins_at(publisher: Callable, reading: list[float]) -> list[float]:
+    """Where the next movement of an arm that is at ``reading`` begins.
+
+    A held arm hangs a little below what its servos were told. A movement that
+    begins at the reading makes that its goal, for the joints too that it does
+    not move; the arm hangs as much again below it, and with every step by hand
+    and every program's start it sinks further. So where the rail of
+    ``publisher`` knows what the servos are told, it begins there. Everywhere
+    else it begins at the reading."""
+    entered = _takes_whole.get(getattr(publisher, '__func__', publisher))
+    return list(reading) if entered is None else entered[1](list(reading))
+
+
 def chunked_publish(
     publisher: Callable[[list[tuple[list[float], float]]], None],
     points: Iterable[tuple[list[float], float]],
     should_stop: Callable[[], bool],
     chunk_duration_s: float = DEFAULT_CHUNK_DURATION_S,
     fps: int = DEFAULT_FPS,
+) -> bool:
+    """Publish ``points`` to ``publisher``, whole where it takes whole movements
+    (``takes_whole_movements``), else in chunks of ``chunk_duration_s``. Returns
+    when the movement is over: ``True``, or ``False`` when ``should_stop()``
+    ended it before its time. ``should_stop()`` stays true until then."""
+    entered = _takes_whole.get(getattr(publisher, '__func__', publisher))
+    if entered is None:
+        return _publish_in_chunks(publisher, points, should_stop, chunk_duration_s, fps)
+    stop = entered[0]
+    over = threading.Event()
+
+    def look_for_a_stop() -> None:
+        # Beside the movement: ``publisher`` returns with the arm's answer, and a
+        # PC that stands still holds that back for as long as a second.
+        while not over.wait(STOP_LOOK_S):
+            if should_stop():
+                stop()
+    beside = threading.Thread(target=look_for_a_stop, daemon=True, name='stop-look')
+    beside.start()
+    try:
+        done = _publish_in_chunks(publisher, points, should_stop, WHOLE_MOVEMENT_S, fps)
+    finally:
+        over.set()
+        beside.join()
+    if not done:
+        stop()                               # it has been handed over: nothing is behind this one
+    return done
+
+
+def _publish_in_chunks(
+    publisher: Callable[[list[tuple[list[float], float]]], None],
+    points: Iterable[tuple[list[float], float]],
+    should_stop: Callable[[], bool],
+    chunk_duration_s: float,
+    fps: int,
 ) -> bool:
     """Publish ``points`` to ``publisher`` in chunks of ``chunk_duration_s``.
 

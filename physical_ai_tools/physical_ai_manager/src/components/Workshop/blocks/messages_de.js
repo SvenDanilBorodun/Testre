@@ -84,7 +84,12 @@ export const DE = {
   OBJECT_TYPE_UNKNOWN: '(unbekannt)',
 
   // Motion blocks
+  // BlocklyWorkspace.jsx: a program that holds a block type this page does not know.
+  PROGRAM_NOT_LOADABLE:
+    'Dieses Programm hat Blöcke, die diese EduBotics-Version nicht kennt — bitte EduBotics auf diesem PC '
+    + 'aktualisieren; gespeichert bleibt es, wie es ist.',
   HOME: 'Heimposition',
+  CLEAR_VIEW: 'Arm aus dem Bild fahren',
   OPEN_GRIPPER: 'Greifer öffnen',
   CLOSE_GRIPPER: 'Greifer schließen',
   MOVE_TO: 'bewege zu %1',
@@ -202,6 +207,18 @@ export const DE = {
   TOOLBAR_SAVE: 'Speichern',
   TOOLBAR_EXPORT: 'Exportieren',
   TOOLBAR_IMPORT: 'Importieren',
+  // loadProgram.js: what is wrong with a chosen file (%1 its name, %2 the block type nobody here knows).
+  IMPORT_NO_BLOCKS:
+    'In „%1“ sind keine Blöcke. Importieren kannst du eine Datei mit Blöcken, die mit „Exportieren“ gespeichert wurde.',
+  IMPORT_UNKNOWN_BLOCK:
+    '„%1“ wurde nicht geöffnet: Diese EduBotics-Version kennt den Block „%2“ nicht. Kommt die Datei aus einer neueren '
+    + 'Version, bitte EduBotics auf diesem PC aktualisieren.',
+  IMPORT_DAMAGED: '„%1“ ist beschädigt und wurde nicht geöffnet.',
+  IMPORT_UNREADABLE: 'Die Datei konnte nicht gelesen werden.',
+  IMPORT_DONE: 'Programm importiert.',
+  // Asked by every way that replaces the open program (WorkshopPage::mayReplaceProgram).
+  UNSAVED_REPLACE_CONFIRM:
+    'Dein Programm hat Änderungen, die nicht gespeichert sind. Sie gehen dabei verloren. Trotzdem weitermachen?',
   TOOLBAR_PDF_EXPORT: 'Als PDF exportieren',
   TOOLBAR_THEME: 'Farbschema',
   TOOLBAR_SETTINGS: 'Einstellungen',
@@ -209,6 +226,18 @@ export const DE = {
     'Browser-Speicher voll. Bitte einige gespeicherte Workflows löschen oder Cache leeren.',
   AUTOSAVE_TOO_BIG:
     'Dieser Workflow ist zu groß zum Speichern (Limit 256 KB). Bitte einige Blöcke entfernen.',
+  // A draft came back whose program was deleted meanwhile (WorkshopPage).
+  DRAFT_ROW_GONE:
+    'Dein gespeichertes Programm gibt es nicht mehr. Deine Arbeit ist als neues Programm wieder da – bitte speichern.',
+  // A save whose program is gone or another student's, or was saved since this
+  // PC's draft, by whom nobody knows (WorkshopPage::runSave): the work gets a
+  // row of its own.
+  SAVE_ROW_GONE:
+    'In dieses Programm kannst du nicht speichern: Es wurde gelöscht oder gehört jemand anderem. '
+    + 'Deine Arbeit ist jetzt als neues Programm gespeichert.',
+  SAVE_ROW_NEWER:
+    'Dieses Programm wurde inzwischen noch einmal gespeichert, vielleicht an einem anderen PC. Beide Stände bleiben: '
+    + 'Deine Arbeit ist jetzt als neues Programm gespeichert.',
   AUTOSAVE_RESTORED: 'Letzte Sitzung wiederhergestellt.',
 
   // Themes

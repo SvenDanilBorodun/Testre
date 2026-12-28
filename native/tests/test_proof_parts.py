@@ -109,13 +109,14 @@ def small(tmp_path):
 
 @pytest.mark.depsfree
 def test_a_run_of_a_part_runs_its_files_and_a_file_that_is_named_runs_in_every_part(small, tmp_path):
-    ran = [small(str(tmp_path), f"--proof-part=native-{number}")[1] for number in (1, 2, 3)]
+    names = [name for name in proof_parts.names(sys.platform) if name.startswith("native-")]
+    ran = [small(str(tmp_path), f"--proof-part={name}")[1] for name in names]
     assert sorted(file for part in ran for file in part) == ["below/test_three.py", "test_one.py", "test_two.py"] and max(map(len, ran)) < 3
-    for number in (1, 2, 3):                 # what a spike does: it names what it wants to see
-        code, files, output = small(str(tmp_path / "below" / "test_three.py"), f"--proof-part=native-{number}")
+    for name in names:                       # what a spike does: it names what it wants to see
+        code, files, output = small(str(tmp_path / "below" / "test_three.py"), f"--proof-part={name}")
         assert (code, files) == (0, ["below/test_three.py"]), output
     code, files, output = small(str(tmp_path), "--proof-part=server-1")
-    assert code == 4 and files == [] and "the parts of this root are native-1, native-2, native-3" in output, "it runs nothing of another"
+    assert code == 4 and files == [] and f"the parts of this root are {', '.join(names)}" in output, "it runs nothing of another"
 
 
 @pytest.mark.depsfree

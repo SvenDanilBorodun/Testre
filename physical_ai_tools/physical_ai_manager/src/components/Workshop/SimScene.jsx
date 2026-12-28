@@ -148,8 +148,9 @@ const OBJECT_PX = SIM_OBJECT_FALLBACK_SIZE_M * PX_PER_M;
 // Grasp-attach geometry (front-end, idealized). The published /sim/joint_states
 // stream is the COMMANDED gripper; the hysteresis band (OMX 0.2 / 0.5, or the
 // profile's sim_close_threshold_rad) lives in utils/armProfile.js::gripperBand,
-// shared with „Greifer merken" in inserted programs.
-const CAPTURE_RADIUS_M = 0.06;
+// shared with „Greifer merken" in inserted programs. The distance is the
+// server's (sim_arm.py::_GRASP_CAPTURE_RADIUS_M): what the real claws forgive.
+const CAPTURE_RADIUS_M = 0.02;
 
 // „Simulator zurücksetzen" rides the EXISTING /workflow/stop service — no new
 // .srv, no interfaces rebuild, no enum churn. The server treats a stop with NO

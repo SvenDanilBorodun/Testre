@@ -25,6 +25,8 @@ import { resetPiAuthForTests } from '../../features/piAuth/piAuth';
 const TOWER_HINT_STOP_DE = 'Beim Stoppen wird der Arm weich. Aus dieser Lage würde er nach hinten '
   + 'zum Kameraturm fallen. Fahre ihn zuerst auf der Startseite mit „Grundstellung erneut anfahren“ '
   + 'in die Grundstellung oder halte ihn beim Stoppen fest.';
+const TOWER_STOP_UNKNOWN_DE = 'Beim Stoppen wird der Arm weich und fällt. Wohin, weiß EduBotics gerade nicht. Halte ihn beim '
+  + 'Stoppen fest, keine Hand darunter.';
 const TOWER_STATE_TOPIC = '/edubotics/tower_state';
 const SCENE_CAMERA_PROFILE_TOPIC = '/edubotics/scene_camera_profile';
 
@@ -157,15 +159,17 @@ afterEach(() => {
 });
 
 describe('SystemPage — „Stoppen" on the V1 under the camera tower', () => {
-  it.each(['back', 'unknown'])('fall %s: the dialog comes BEFORE POST /environment/stop', async (fall) => {
+  it.each([
+    ['back', TOWER_HINT_STOP_DE], ['unknown', TOWER_STOP_UNKNOWN_DE],
+  ])('fall %s: the dialog comes BEFORE POST /environment/stop', async (fall, says) => {
     await renderWith(statusFixture());
     await deliverFall(fall);
     await userEvent.click(stopButton());
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
-    expect(screen.getByText(TOWER_HINT_STOP_DE)).toBeInTheDocument();
-    // The limp-fall animation, rendered from the real V1 URDF.
+    expect(screen.getByText(says)).toBeInTheDocument();
+    // The limp-fall animation, rendered from the real V1 URDF, only where the arm would fall so.
     const pic = document.querySelector('[data-tower-hint="fall"]'); // eslint-disable-line testing-library/no-node-access
-    expect(pic).not.toBeNull();
+    expect(!!pic).toBe(fall === 'back');
     expect(stopPosts()).toHaveLength(0);
   });
 
@@ -196,8 +200,10 @@ describe('SystemPage — „Stoppen" on the V1 under the camera tower', () => {
     await renderWith(statusFixture());
     await userEvent.click(stopButton());
     expect(stopPosts()).toHaveLength(0);
-    expect(screen.getByText(TOWER_HINT_STOP_DE)).toBeInTheDocument();
+    expect(screen.getByText(TOWER_STOP_UNKNOWN_DE)).toBeInTheDocument();
     expect(towerTopics()).toHaveLength(1);
+    await deliverFall('back');                                         // its first word, while the question stands there
+    expect(screen.getByText(TOWER_HINT_STOP_DE)).toBeInTheDocument();
   });
 
   it('fall forward: the stop runs as today, no dialog', async () => {

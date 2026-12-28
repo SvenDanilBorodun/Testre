@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "The robot API has 33 handler rows with „Arm aus dem Bild fahren“",
+ "changes": [
+  ".claude/rules/studio-code-runtime.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

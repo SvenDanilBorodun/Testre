@@ -19,7 +19,7 @@ sys.path[:0] = [str(NATIVE / "host"), str(NATIVE / "engine")]
 sys.path.insert(0, str(NATIVE / "tests" / "tools"))
 from edubotics_host import machine as m, texts_de  # noqa: E402
 from host_world import (  # noqa: E402
-    A_WHILE_S, BOARD_S, BOXES, MINUTES_S, PAGE, QUIET_S, SENTENCES, Look, World, on_the_screen, sentences, what_is_not_true)
+    A_WHILE_S, BOARD_S, BOXES, MINUTES_S, PAGE, QUIET_S, SELFTEST, SENTENCES, Look, World, on_the_screen, sentences, what_is_not_true)
 
 pytestmark = pytest.mark.depsfree
 
@@ -770,6 +770,6 @@ def test_every_sentence_there_is_has_its_condition():
     there |= {each for phase in PAGE.values() for each in phase}
     assert there == set(SENTENCES), sorted(there ^ set(SENTENCES))
     assert BOARD_S == m.LEFT_S
-    boxes = {name for name, text in vars(texts_de).items() if name.endswith("_DE") and isinstance(text, str) and name != "APP_DE"}
+    boxes = {name for name, text in vars(texts_de).items() if name.endswith("_DE") and isinstance(text, str) and name != "APP_DE"} - SELFTEST
     tests = "".join(path.read_text("utf-8") for path in Path(__file__).parent.glob("test_host_*.py"))
     assert boxes == set(BOXES) and all(f"def {test}(" in tests for _, test in BOXES.values())

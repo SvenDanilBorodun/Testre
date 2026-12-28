@@ -193,9 +193,9 @@ def x9(most=2100, case="leader-stream", failures=None):
             cases("HIL", {"cycle-time": {"max_cycle_us": most if case == "cycle-time" else 2000}})]
 
 
-def x8(acceleration=254, minutes=30.0, warm=44, failures=(), verdict="pass", who="4"):
+def x8(acceleration=254, minutes=30.0, warm=44, failures=(), verdict="pass", who="4", silent_ms=(10, 20)):
     servos = {str(j): {"max_temperature_c": warm if str(j) == who else 40} for j in SIX}
-    return cases("X8", {"quiet": {"room_db": 31.0}, "motion": {"minutes": minutes, "servos": servos}}, verdict, {"motion": list(failures)}, more={"noise": {}},
+    return cases("X8", {"quiet": {"room_db": 31.0}, "motion": {"minutes": minutes, "servos": servos, "silent_ms": list(silent_ms)}}, verdict, {"motion": list(failures)}, more={"noise": {}},
                  acceleration=acceleration)
 
 
@@ -269,8 +269,8 @@ def sound(case):
         "LINK_BAUD": [doc("S13c", {"round_trips": 10_000, "lost": 0, "p99_ms": 1.8})], "CONFIG_ESPTOOLPY_FLASHSIZE_4MB": [dump()],
         "CONFIG_ESP_TASK_WDT_TIMEOUT_S": [updates()], "END_DEADLINE_MS": [updates()],
         "UNLOCK_DEADLINE_MS": [item("passthrough-idle", {"unlock_ms": 700})], "BUS_BAUD": [bus()], "HOME_JOINTS_RAD": [hold(**TWO_HOURS)],
-        "GRIPPER_OPEN_RAD": [doc("VR16", {"ratio": 0.95})], "STOP_KEY_DEBOUNCE_CYCLES": [keys()], "REST_TICKS": [x10()], "SAG_FACTOR": [x2()], "LOOP_LAG_S": x1s(),
-        "STILL_S": [b4()], "SETTLE_MOST_S": [b4()], "BAR_CYCLE_US": x9(), "RESTART_S": [item("probe-while-booting", {"slowest_answer_s": 0.9, "starts": 20})],
+        "GRIPPER_OPEN_RAD": [doc("VR16", {"ratio": 0.95})], "STOP_KEY_DEBOUNCE_CYCLES": [keys()], "SILENT_GOAL_TICKS": [x8(50), x8()], "REST_TICKS": [x10()], "SAG_FACTOR": [x2()], "LOOP_LAG_S": x1s(),
+        "STILL_S": [b4()], "SETTLE_MOST_S": [b4()], "SETTLES_S": [b4()], "BAR_CYCLE_US": x9(), "RESTART_S": [item("probe-while-booting", {"slowest_answer_s": 0.9, "starts": 20})],
         "BP_IDLE_RTC_PCT": rtc(1.004, 1.012), "DTR_BAR_US": [item("dtr-alone", {"latched_after_us": 31_000})], "STOP_MOST_CM": [x5(False), x5()],
         "DARK_LUMA": [dark()],
     }
@@ -355,11 +355,14 @@ TABLE = {
     "GRIPPER_OPEN_RAD": [([doc("VR16", {"ratio": 0.8}, "fail")], STOP, None), ([doc("VR16", {"ratio": None}, "fail")], UNANSWERED, None)],
     "STOP_KEY_DEBOUNCE_CYCLES": [([keys(glide=["2 stop_key events for one press"])], CHANGE, 5), ([keys(teleop=["the board did not notice"])], STOP, None),
                                  ([cases("HIL", {"boot-key-glide": {}})], NOT_RUN, None)],
+    "SILENT_GOAL_TICKS": [([x8(50, silent_ms=[60]), x8(silent_ms=[30, 310, 900])], KEEP, None), ([x8(50, silent_ms=[60]), x8(silent_ms=[300])], CHANGE, 195),
+                          ([x8(50), x8(minutes=2.0)], NOT_RUN, None), ([x8()], MISSING, None)],
     "REST_TICKS": [([x10(play=9.0, held=20.0)], CHANGE, 18), ([x10(play=16.0)], STOP, None), ([x10(play=16.0, joint=6)], STOP, None)],
     "SAG_FACTOR": [([x2(2.5)], KEEP, 2.6), ([x2(2.7)], STOP, None), ([x2(2.7, joint="4")], STOP, None), ([x2(rms=9.0)], UNANSWERED, None),
                    ([x2(2.7, joints="123"), x2(joints="456")], STOP, None), ([x2(joints="12")], NOT_RUN, None), ([x2(2.4), x2(1.2)], KEEP, None)],
     "LOOP_LAG_S": [(x1s(tau=0.09), CHANGE, 0.09), (x1s(tau=0.2), STOP, None), (x1s(joints={3: (1.0, 0.14)}), CHANGE, 0.14), (x1s(joints={3: (1.0, 0.14)}, drop=(3,)), UNANSWERED, None)],
     "STILL_S": [([b4(moved=7)], CHANGE, None), ([cases("B4", {"glide:kill": {"moved_after_hold_ticks": 1}})], NOT_RUN, None)],
+    "SETTLES_S": [([b4(settled=400_000)], CHANGE, 0.8), ([b4(settled=1_900_000)], STOP, None)],
     "SETTLE_MOST_S": [([b4(settled=1_200_000)], CHANGE, 2.4), ([b4(settled=1_900_000)], STOP, None),
                       ([b4(settled=None, failures={"replay:unplug": ["the arm did not come to rest within 1.5 s of the hold"]})], STOP, None)],
     "BAR_CYCLE_US": [(x9(3600), STOP, None), (x9(3600, case="cycle-time"), STOP, None), (x9()[:1], MISSING, None),
@@ -404,9 +407,11 @@ NEEDS = {
     "SAG_FACTOR": [("X2", "loops.2.sag_share", 2.7), ("X2", "loops.3.sag_share", 2.7), ("X2", "loops.4.sag_share", 2.7)], "LOOP_LAG_S": [("X1", "cases.ramps:5.steady", [])],
     "STILL_S": [("B4", "cases.*.moved_after_hold_ticks", 7), ("B4", "cases.setpoint.gap.moved_ticks", 7), ("B4", "cases.setpoint.loss.moved_after_hold_ticks", 7)],
     "SETTLE_MOST_S": [("B4", "cases.*.settled_after_us", 1_300_000), ("B4", "cases.setpoint.gap.settled_after_us", 1_300_000)],
+    "SETTLES_S": [("B4", "cases.*.settled_after_us", 1_300_000), ("B4", "cases.setpoint.gap.settled_after_us", 1_300_000)],
     "BAR_CYCLE_US": [("X9", "cases.*.max_cycle_us", 3600), ("HIL", "cases.*.max_cycle_us", 3600)],
     "RESTART_S": [("HIL", "cases.*.slowest_answer_s", 2.2), ("HIL", "cases.*.starts", 2)], "BP_IDLE_RTC_PCT": [("HIL", "cases.*.rtc_rate", 1.3)],
     "DTR_BAR_US": [("HIL", "cases.*.latched_after_us", 90_000)], "STOP_MOST_CM": [("X5", "cases.*.claw_ran_on_cm", None)], "STOP_KEY_DEBOUNCE_CYCLES": [],
+    "SILENT_GOAL_TICKS": [("X8", "cases.motion.silent_ms", [50, 60, 70]), ("X8", "cases.motion.minutes", 2.0)],
     "DARK_LUMA": [("S-CAM-9", "tag_lost_at", 60.0)],
 }
 
@@ -620,7 +625,7 @@ class Rules(unittest.TestCase):
                     if isinstance(numbers, dict):
                         numbers["failures"] = ["something else went wrong"]
                 if gate in ("B9", "X12", "PULL-IN") or constant in ("GOAL_SPEED_CAP_STEPS", "WRITE_ACCELERATION", "ACCELERATION_MOVING", "A_STOP_TICKS_S2", "LOOP_LAG_S",
-                                                                    "STILL_S", "SETTLE_MOST_S", "STOP_MOST_CM", "HEALTH_WARN_TEMP_C") or \
+                                                                    "STILL_S", "SETTLE_MOST_S", "SETTLES_S", "STOP_MOST_CM", "HEALTH_WARN_TEMP_C") or \
                         constant in ("LINK_BAUD", "JOINT_SIGNS") or (constant, gate) in (("ACCELERATION_TELEOP", "X1"), ("ACCELERATION_SETPOINT", "X1")):
                     continue                          # no bar, or the number is the answer whatever else failed (NEEDS holds that number)
                 with self.subTest(constant=constant, failed=gate):

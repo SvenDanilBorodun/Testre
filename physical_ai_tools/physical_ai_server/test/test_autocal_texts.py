@@ -66,7 +66,7 @@ SPEC_TABLE = {
     'mat_misplaced': 'Die Matte liegt nicht an der Grundplatte an. Bitte bis zum Anschlag an die Grundplatte schieben.',
     'mat_moved': 'Matte verschoben – automatisch nachgeführt.',
     'camera_followed': 'Kamera leicht verschoben – automatisch nachgeführt.',
-    'tag_dropped': 'Ein Marker der Matte liegt nicht flach und wurde nicht verwendet.',
+    'tag_dropped': 'Mindestens ein Marker der Matte liegt nicht flach und wurde nicht verwendet.',
     'lens': 'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera mit der Tafel vermessen“ starten.',
     'tower': 'Die Kamera sitzt nicht an ihrem Platz am Turm oder schaut in die falsche Richtung. Bitte prüfen, ob der '
              'Turm gerade steht und alle Teile ganz zusammengesteckt sind, und den Arm-Check wiederholen.',
@@ -102,6 +102,7 @@ def _rendered():
     out = dict(_constants())
     out['tower_displaced_de'] = t.tower_displaced_de(12.34)
     out['too_few_poses_de'] = t.too_few_poses_de(13, 20)
+    out['pictures_late_de'] = t.pictures_late_de(6, 20)
     out['arm_check_running_de'] = t.arm_check_running_de(3, 20)
     out['droop_warning_de'] = t.droop_warning_de(2, 6.88)
     out['refinement_warning_de'] = t.refinement_warning_de('Ablage', 3.4)
@@ -140,6 +141,9 @@ def test_the_sentences_with_fields_and_the_rest_of_the_table():
     assert t.too_few_poses_de(13, 20) == (
         'Der Arm-Check konnte zu wenige Posen auswerten (13 von 20). Bitte für gleichmäßiges Licht sorgen, den Tisch '
         'frei räumen und den Arm-Check wiederholen.')
+    assert t.pictures_late_de(6, 20) == (
+        'Von der Turm-Kamera kamen zu wenige Bilder: Nur 6 von 20 Posen ließen sich auswerten. Wahrscheinlich hatte der Rechner '
+        'zu viel zu tun. Bitte andere Programme schließen und den Arm-Check wiederholen. Hilft das nicht, bitte das Kamerakabel prüfen.')
     assert t.droop_warning_de(2, 6.88) == (
         'Achtung: Der Arm erreicht seine Posen nicht genau (Abweichung 7° an Gelenk 2): Er hängt stark durch oder '
         'stößt irgendwo an. Greifen am äußeren Rand kann mehrere Zentimeter danebengehen. Bitte Netzteil und Kabel '
@@ -253,7 +257,8 @@ def test_no_icon_glyph_in_any_sentence():
 
 
 def test_every_code_has_a_sentence():
-    for code in list(SPEC_TABLE) + list(SPEC_INLINE) + ['rms', 'tower_displaced', 'too_few_poses']:
+    for code in list(SPEC_TABLE) + list(SPEC_INLINE) + ['rms', 'tower_displaced', 'too_few_poses', 'pictures_late']:
         assert code in t.BY_CODE, code
     assert t.sentence_for('tower_displaced', mm=10.5).endswith('den Arm-Check starten.')
     assert '(5 von 20)' in t.sentence_for('too_few_poses', k=5, n=20)
+    assert 'Nur 5 von 20 Posen' in t.sentence_for('pictures_late', k=5, n=20)

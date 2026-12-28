@@ -97,6 +97,8 @@ def test_nothing_but_the_bootstrap_puts_the_shim_on_the_path():
             inside = {id(n) for n in ast.walk(install[0])} if install else set()
             assert uses and all(id(node) in inside for node in uses), \
                 "bootstrap.py uses the import path outside install(), or not at all"
+        elif path == LOADS_BY_NAME:
+            assert {type(node) for node in uses} == {ast.Call}, "it imports by name, and touches nothing else of these"
         else:
             assert not uses, \
                 f"{path.relative_to(REPO)}:{uses[0].lineno} uses the import path (only bootstrap.install may)"
@@ -107,6 +109,8 @@ def test_nothing_but_the_bootstrap_puts_the_shim_on_the_path():
 # read-only use is allowed; one that a later package needs joins here with its reason.
 PATH_STATE = ("sys.path", "sys.meta_path", "sys.path_hooks", "sys.path_importer_cache", "sys.__dict__", "site")
 PATH_MODULES = ("sys", "site")
+# The app's self-test imports every compiled module of the package folders, by the names of their files (C7-01): a child of its own that ends then.
+LOADS_BY_NAME = ENGINE / "edubotics_proc" / "loaded.py"
 
 
 def _path_state(origin: str) -> bool:
@@ -212,7 +216,8 @@ def test_no_engine_module_holds_a_form_the_path_scan_cannot_resolve():
     for path in sorted(ENGINE.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         found = ast_fence.unresolvable(tree, ast_fence.Names(tree), PATH_MODULES)
-        assert not found, f"{path.relative_to(REPO)}: {found}"
+        allowed = 2 * ["importlib.import_module with a computed name"] if path == LOADS_BY_NAME else []
+        assert [what for _, what in found] == allowed, f"{path.relative_to(REPO)}: {found}"
 
 
 @pytest.mark.depsfree

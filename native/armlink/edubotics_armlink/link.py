@@ -64,6 +64,10 @@ the reply matched to its request id. Each one moves a fence: a motion request (`
 never sent (``busy``; a traj ``ok`` with ``detail`` 1, not executed), checked and submitted in one hold of the core's
 lock so it can never land after the stop.
 
+**The stops an order knows of.** Every request that gives power or motion or clears a latch names the board's ``stops`` as the
+engine had read them, and that number goes to the board as it came, never a newer one of our own: the arm link knows of a
+STOP before the engine does, and would vouch for an order it never judged. Both MODEs of a teleoperation's start carry it.
+
 **Threads and stepping.** The same methods run on the process's threads (``run``) and stepped on one thread under
 an injected clock (the logic tests): ``on_frame`` (the IPC reader: heartbeats, setpoints, the stop class),
 ``look_after_the_leader`` (its own thread), ``supervise`` (the searches), ``run_requests`` (the request worker: every other request, one at a time, in order; one that waits for the board
@@ -76,6 +80,7 @@ wait for the board or the leader.
 from __future__ import annotations
 
 import collections
+import functools
 import logging
 import math
 import threading
@@ -928,19 +933,20 @@ class ArmLink:
         return self._result_reply(pending.result), pending
 
     def op_energise(self, payload: bytes) -> Reply:
-        reply, _p = self._command("ENERGISE", fenced_reply=Reply("busy"))
+        asked = ipc.decode_op_fields("energise", payload)
+        reply, _p = self._command("ENERGISE", {"stops": asked["stops"]}, fenced_reply=Reply("busy"))
         return reply
 
     def op_mode(self, payload: bytes) -> Reply:
-        mode = ipc.decode_op_fields("mode", payload)["value"]
-        if mode != G.MODE_SETPOINT:
+        asked = ipc.decode_op_fields("mode", payload)
+        if asked["value"] != G.MODE_SETPOINT:
             return Reply("bad_mode")                      # HOLD is answered on receipt, teleop only by teleop_on
-        reply, _p = self._command("MODE", {"mode": mode}, fenced_reply=Reply("busy"))
+        reply, _p = self._command("MODE", {"mode": asked["value"], "stops": asked["stops"]}, fenced_reply=Reply("busy"))
         return reply
 
     def op_clear_latch(self, payload: bytes) -> Reply:
-        mask = ipc.decode_op_fields("clear_latch", payload)["value"]
-        reply, _p = self._command("CLEAR_LATCH", {"mask": mask})
+        asked = ipc.decode_op_fields("clear_latch", payload)
+        reply, _p = self._command("CLEAR_LATCH", {"mask": asked["value"], "stops": asked["stops"]})
         return reply
 
     def op_config(self, payload: bytes) -> Reply:
@@ -962,7 +968,7 @@ class ArmLink:
         return Reply(result.code, result.detail)
 
     def op_traj(self, payload: bytes) -> Reply:
-        flags, purpose, names, points = ipc.decode_traj(payload)
+        stops, flags, purpose, names, points = ipc.decode_traj(payload)
         if flags != 0:
             return Reply("out_of_window")                 # replace only (main spec §8.3, revision 9)
         purpose_name = _PURPOSE_NAME.get(purpose)
@@ -976,7 +982,7 @@ class ArmLink:
             with self._lock:                              # never after a stop that arrived after it
                 if self._fenced():
                     return Reply("ok", _SUPERSEDED_DETAIL)
-                back, pending = self._taking_back, rail.submit(names, points, purpose=purpose_name)
+                back, pending = self._taking_back, rail.submit(names, points, purpose=purpose_name, stops=stops)
             client.wait(pending, max(0.0, (by_ns - self._clock.monotonic_ns()) / _NS_PER_S))
             if not pending.done:
                 return Reply("busy")
@@ -1078,6 +1084,7 @@ class ArmLink:
         No step is taken once the app has given up (``REQUEST_WAIT_S`` after it can have asked): it told the student no, and an arm
         that follows then does what nobody asks for any more."""
         by_ns = self._req_ns + int(REQUEST_WAIT_S * _NS_PER_S)
+        stops = ipc.decode_op_fields("teleop_on", payload)["stops"]
 
         def left_s() -> float:
             return max(0.0, (by_ns - self._clock.monotonic_ns()) / _NS_PER_S)
@@ -1087,7 +1094,7 @@ class ArmLink:
                 return Reply("ok")
         entered = False
         for step, between in ((self._ask_for_teleop, self.before_mode_teleop), (self._first_setpoint, None)):
-            asked = self._in_step(gen, by_ns, step, between)
+            asked = self._in_step(gen, by_ns, functools.partial(step, stops=stops), between)
             if isinstance(asked, Reply):
                 return self._take_back(asked, left_s()) if entered else asked
             client, pending = asked
@@ -1164,18 +1171,18 @@ class ArmLink:
                 return Reply(stale)
             self._sleep(T.PREPARE_PERIOD_S)
 
-    def _ask_for_teleop(self, client, _reading):
+    def _ask_for_teleop(self, client, _reading, stops: int):
         """MODE TELEOP on its way (the lock is held): the board enters it and holds until a setpoint comes."""
-        pending = client.submit("MODE", {"mode": G.MODE_TELEOP})
+        pending = client.submit("MODE", {"mode": G.MODE_TELEOP, "stops": stops})
         self._teleop_cmd_pending = self._on_cmd_id = pending.cmd_id
         self._gave_up = False                     # from here on a TELEOP is this start's; until here the one before it may come late
         return client, pending
 
-    def _first_setpoint(self, client, reading):
+    def _first_setpoint(self, client, reading, stops: int):
         """… and the same MODE again: its answer says that the setpoint has arrived (the lock is held)."""
         asked_ns, action, _ok_mask = reading
         self._ema.reset()
-        return self._ask_for_teleop(client, reading) if self._relay(client, action, asked_ns) else Reply("busy")
+        return self._ask_for_teleop(client, reading, stops) if self._relay(client, action, asked_ns) else Reply("busy")
 
     def _begin_to_follow(self, client, reading) -> Reply:
         """The next setpoint, and ON (the lock is held); every later one is the relay's, and none of them is judged."""
@@ -1312,6 +1319,10 @@ class ArmLink:
         with self._lock:
             state_any, state = self._state_any, self._state
         client = self._client
+        if code in ("edge", "wrongway", "band") and state_any is not None and (missed := detail & state_any.fields["missed_mask"]):
+            # STATE goes on telling where a servo stood that did not answer: no number then, but that it does not
+            return {"sentence": "read_after_energise" if code == "wrongway" else "read",
+                    "missing": [sid for j, sid in enumerate(spec.SERVO_IDS) if missed & 1 << j]}
         if code in ("edge", "wrongway"):
             pos = None if state_any is None else state_any.fields["pos"]
             goal = None if state_any is None else state_any.fields["goal"]
@@ -1321,6 +1332,10 @@ class ArmLink:
             if code == "edge":
                 return {"offenders": [[spec.SERVO_IDS[j], pos[j]] for j in joints]}
             return {"offenders": [[spec.SERVO_IDS[j], goal[j], pos[j], 0] for j in joints]}
+        if code == "band" and detail and state_any is not None:
+            j = next(j for j in range(len(spec.SERVO_IDS)) if detail & 1 << j)         # one at a time, as the start's look names them
+            lo, hi = spec.WINDOWS[j]
+            return {"sid": spec.SERVO_IDS[j], "present": state_any.fields["pos"][j], "lo_exp": lo, "hi_exp": hi}
         if code == "dfu_state" and detail:
             return {"silent": [sid for sid in spec.SERVO_IDS if detail & 1 << sid - 1]}
         if code == "read_after_energise":
@@ -1392,7 +1407,7 @@ def follower_fields(received) -> dict:
     signs = convert.JOINT_SIGNS
     return {"board_us": f["board_us"], "arrival_mono_ns": received.arrival_mono_ns, "boot_id": received.boot_id,
             "cycle": f["cycle"], "kernel_state": f["kernel_state"], "mode": f["mode"], "torque_mask": f["torque_mask"],
-            "latch_mask": f["latch_mask"], "flags": f["flags"], "missed_mask": 0, "last_cmd_id": f["last_cmd_id"],
+            "latch_mask": f["latch_mask"], "stops": f["stops"], "flags": f["flags"], "missed_mask": 0, "last_cmd_id": f["last_cmd_id"],
             "queue_free": f["queue_free"], "q": state_q(f),
             "dq": [v * spec.RAD_PER_TICK * s for v, s in zip(f["vel"], signs)],
             "load_frac": [ld / 1000.0 * s for ld, s in zip(f["load"], signs)],

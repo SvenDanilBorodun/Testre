@@ -12,7 +12,7 @@ what the link says by itself.
 
 The node ``edubotics_arm_bridge`` is made inside the ``rclpy.init()`` of ``main()``, before the server node is, so the rail has
 its reader before anybody writes to it (R9d), and it spins with the server node on that node's eight workers. Its callback
-groups: ``hb`` the heartbeat alone; ``rail`` the rows of a cloud run one after the other (a piece of any other motion is taken in
+groups: ``hb`` the heartbeat alone; ``rail`` the rows of a cloud run one after the other (any other movement is taken in
 its sender's thread); ``svc`` the services; ``tick`` 20 times a second the board's mode and the arm's power, once a second what is
 latched. How long each may hold a worker is ``thread_budget``'s.
 

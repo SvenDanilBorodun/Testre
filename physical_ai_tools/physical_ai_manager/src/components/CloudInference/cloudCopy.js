@@ -24,6 +24,9 @@ export const cloudCopy = {
     intro: 'Dein Modell läuft auf einer Cloud-GPU, dein Roboter bleibt hier. Es wird nichts heruntergeladen.',
     privacy: 'Während des Laufs gehen Kamerabilder und Gelenkwerte verschlüsselt an eine GPU in einem EU-Rechenzentrum. Sie werden dort nur im Arbeitsspeicher verarbeitet und nicht gespeichert.',
     start: 'In der Cloud starten',
+    // Above the start key: a model started where its last run ended does its task
+    // far less often than from the pose its recordings began in.
+    startPose: 'Stelle den Arm zuerst so hin, wie er am Anfang deiner Aufnahmen stand.',
     starting: 'Wird gestartet …',
     stop: 'Stoppen',
     stopping: 'Wird gestoppt …',

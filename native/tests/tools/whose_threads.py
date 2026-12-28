@@ -11,7 +11,8 @@ next ``fork`` (PR 218).
 
 A thread belongs to the test it began in, or to the fixture that began it, for as long as that one lives; what a thread begins
 is its own beginner's. Whoever is over and still has one is red itself, with the thread's name, where it began and where it
-is now. What such a thread says afterwards is nobody else's. ``SystemExit`` is no error, as for Python itself, but in ``test_sandbox_*.py``."""
+is now. What such a thread says afterwards is nobody else's. What it does may be: a red test beside which one still runs says so, with
+its name and whose it was (a goal of an arm „jumped“ in a test that had done nothing, 2026-12-27). ``SystemExit`` is no error, as for Python itself, but in ``test_sandbox_*.py``."""
 
 from __future__ import annotations
 
@@ -145,3 +146,17 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: Optional[pytest.Item]):
     assert not behind, "left behind in the process of all that follow:\n" + "\n".join(
         f"  the thread {thread.name!r}, {beginning(thread)}\n    and is now at {_where(stand.get(thread.ident))}" for thread in behind)
     return result
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
+    if call.excinfo is not None and not call.excinfo.errisinstance(pytest.skip.Exception):
+        beside: dict = {}
+        for thread in threading.enumerate():
+            owner = beginning(thread).owner
+            if owner in _over and owner not in item.listchain():
+                beside.setdefault(owner.nodeid, []).append(thread.name)
+        for whose, names in beside.items():
+            call.excinfo.value.add_note(f"BESIDE THIS TEST RAN WHAT {whose} HAD LEFT BEHIND: {len(names)} threads, {sorted(set(names))}. "
+                                        "First see whether it is red without them.")
+    return (yield)

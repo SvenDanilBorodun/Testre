@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-28",
+ "reason": "Another tab costs no unsaved work: who hands it over, to whom, and what a save on its way means",
+ "changes": [
+  ".claude/rules/studio-editor-state.md: paths added ['physical_ai_tools/physical_ai_manager/src/pages/__tests__/WorkshopPage.tabChange.test.jsx']",
+  ".claude/rules/studio-editor-state.md: mentions added ['physical_ai_tools/physical_ai_manager/src/StudentApp.js', 'physical_ai_tools/physical_ai_manager/src/hooks/useTakeSession.js']",
+  ".claude/rules/studio-editor-state.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

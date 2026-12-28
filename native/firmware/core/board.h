@@ -107,6 +107,8 @@ typedef struct {
     void (*poll)(void *ctx);
     /* The kernel state and torque mask HELLO_ACK reports. */
     void (*status)(void *ctx, uint8_t *kernel_state, uint8_t *torque_mask);
+    /* Is a servo known to hold? One that has not said is in `status`' mask, and not here. */
+    int (*holds)(void *ctx);
     /* Commands handed to the bus task whose answer has not come up. */
     uint8_t (*waiting)(void *ctx);
     /* Right after the first EVENT boot of a boot (the kernel's own boot events). */

@@ -266,8 +266,8 @@ ROWS = {
         each("file", True, *(f"{MGR}/public/robots/v1_tower_hint_{name}.webp" for name in ("fall", "fall_light", "forward", "forward_light"))),
         held_by(f"{SRC}/hooks/__tests__/useTowerState.test.js", f"{SRC}/components/TowerHint/__tests__/TowerHint.test.jsx",
               f"{SRC}/components/Home/__tests__/ActivationCard.towerHint.test.jsx",
-              f"{SHOP}/__tests__/HomeGlidePrompt.towerHint.test.jsx", f"{SHOP}/__tests__/HomeGlidePrompt.test.jsx"),
-        later("C4-12b", f"{OURS}/e2e/phase4.spec.mjs")),
+              f"{SHOP}/__tests__/HomeGlidePrompt.towerHint.test.jsx", f"{SHOP}/__tests__/HomeGlidePrompt.test.jsx",
+              f"{OURS}/e2e/phase4.spec.mjs")),
     "T17": Row(
         "The question before the arm falls: „Stoppen“ and the window's X",
         page(f"{SRC}/pages/SystemPage.js", f"{SRC}/components/StationCloseGuard.jsx", f"{SRC}/components/ArmFalls/ArmFallsDialog.jsx",
@@ -558,14 +558,21 @@ def reached_from(entry: str) -> frozenset:
     return frozenset(file.relative_to(REPO).as_posix() for file in seen)
 
 
+def waits_for(file: str, pieces: set) -> set:
+    """A whole lesson imports nothing: it opens the page that is built and waits there for a sentence. The pieces that say one of them."""
+    sentences = {found[2] for found in re.finditer(r"""(['"`])((?:(?!\1)[^\\\n]){30,})\1""", script(REPO / file))}
+    return {piece for piece in pieces if any(sentence in script(REPO / piece) for sentence in sentences)}
+
+
 def has_tests(file: str, pieces: set) -> bool:
-    """It is there and has a test that is not skipped; one of the page reaches a piece of its row."""
+    """It is there and has a test that is not skipped; one of the page, and a whole lesson, reaches a piece of its row."""
     if not (REPO / file).is_file():
         return False
     if file.endswith(".py"):
         tree = ast.parse((REPO / file).read_text("utf-8"))
         return any(node.name.startswith("test") for node in ast.walk(tree) if isinstance(node, ast.FunctionDef))
-    return bool(re.search(r"^\s*(it|test)(\.each)?[(`]", script(REPO / file), re.M)) and bool(reached_from(file) & pieces)
+    reached = waits_for(file, pieces) if file.startswith(f"{OURS}/e2e/") else reached_from(file) & pieces
+    return bool(re.search(r"^\s*(it|test)(\.each)?[(`]", script(REPO / file), re.M)) and bool(reached)
 
 
 def printed(file: str) -> str:
@@ -675,6 +682,20 @@ def test_a_file_is_looked_into_and_not_only_found(tmp_path, monkeypatch):
     assert [is_whole(name) for name in ("sheet.pdf", "cut.pdf", "gone.pdf")] == [True, False, False]
     assert printed("sheet.pdf") == "0123abcd" and printed("cut.pdf") == "none"
     assert is_built("Page.jsx") and is_built("Page.jsx::words") and not is_built("Page.jsx::rest pose") and not is_built("gone.py")
+
+
+def test_a_lesson_holds_a_piece_whose_words_it_waits_for(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "REPO", tmp_path)
+    words = "Der Arm liegt so, dass er dem Kameraturm zu nahe käme."
+    (tmp_path / OURS / "e2e").mkdir(parents=True)
+    for name, text in {"copy.js": f"export const HINT = '{words} Lockere ihn.';", "old.js": f"// {words}\nexport const HINT = '';",
+                       f"{OURS}/e2e/waits.mjs": f"test('goes', () => page.getByText('{words}'));",
+                       f"{OURS}/e2e/others.mjs": "test('goes', () => page.getByText('Der Arm ist aktiv und steht in der Grundstellung.'));",
+                       f"{OURS}/e2e/commented.mjs": f"// page.getByText('{words}')\ntest('goes', () => {{}});",
+                       f"{OURS}/e2e/skipped.mjs": f"test.skip('goes', () => page.getByText('{words}'));"}.items():
+        (tmp_path / name).write_text(text, "utf-8")
+    assert [name for name in ("waits", "others", "commented", "skipped", "gone") if has_tests(f"{OURS}/e2e/{name}.mjs", {"copy.js", "old.js"})] == ["waits"]
+    assert waits_for(f"{OURS}/e2e/waits.mjs", {"copy.js", "old.js"}) == {"copy.js"}
 
 
 # ── what no row names ────────────────────────────────────────────────────────────────────────────────────────

@@ -236,10 +236,12 @@ def destination_current(ctx, args: dict[str, Any]) -> None:
     _validate_coordinates(name, x, y, z)
     # NOT plane-tracked, and the flag is spelled out rather than left to the
     # dict default so the contrast with `destination_pin` is visible in one
-    # screen: this z is a MEASURED forward-kinematics reading at that very
-    # point — the arm was actually there — so it must survive verbatim. Snapping
-    # it to a plane would replace a measurement with a model, which is the same
-    # reason `capture_pose_callback` is deliberately not a `table_z_at` caller.
+    # screen: this z is the arm's own at that very point — of a limp arm a
+    # MEASURED forward-kinematics reading, of a held one the place it was told to
+    # go to, which is where it comes back to (`_pose_to_save`) — so it must
+    # survive verbatim. Snapping it to a plane would replace that with a model,
+    # which is the same reason `capture_pose_callback` is deliberately not a
+    # `table_z_at` caller.
     ctx.destinations[name] = {
         'x': x, 'y': y, 'z': z, 'label': name, 'plane_tracked': False,
     }

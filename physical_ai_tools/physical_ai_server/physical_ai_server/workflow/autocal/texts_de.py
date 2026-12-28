@@ -56,7 +56,7 @@ TOWER_DISPLACED_DE = ('Die Kamera sitzt nicht mehr an ihrem Platz am Turm oder i
                       '(Abweichung {mm} mm). Bitte Turm und Objektiv prüfen und danach den Arm-Check starten.')
 MAT_MOVED_DE = 'Matte verschoben – automatisch nachgeführt.'
 CAMERA_FOLLOWED_DE = 'Kamera leicht verschoben – automatisch nachgeführt.'
-TAG_DROPPED_DE = 'Ein Marker der Matte liegt nicht flach und wurde nicht verwendet.'
+TAG_DROPPED_DE = 'Mindestens ein Marker der Matte liegt nicht flach und wurde nicht verwendet.'
 # 2.41.14 (WP-R3): a note after an arm check or a skip, never a refusal (data quality, not safety).
 ZONE_OUTSIDE_WINDOW_DE = ('Ein Teil des Arbeitsbereichs liegt außerhalb des Bildausschnitts, den eine Aufnahme '
                           'speichert. Würfel ganz am äußeren Rand sind in Aufnahmen nur teilweise zu sehen.')
@@ -68,6 +68,9 @@ TARGET_NOT_SEEN_DE = ('Das Kalibrier-Ziel ist nicht zu sehen. Bitte das Ziel auf
 FOREIGN_TARGET_DE = 'Am Greifer steckt das Kalibrier-Ziel des anderen Roboters.'
 TOO_FEW_POSES_DE = ('Der Arm-Check konnte zu wenige Posen auswerten ({k} von {n}). Bitte für gleichmäßiges '
                     'Licht sorgen, den Tisch frei räumen und den Arm-Check wiederholen.')
+PICTURES_LATE_DE = ('Von der Turm-Kamera kamen zu wenige Bilder: Nur {k} von {n} Posen ließen sich auswerten. '
+                    'Wahrscheinlich hatte der Rechner zu viel zu tun. Bitte andere Programme schließen und den '
+                    'Arm-Check wiederholen. Hilft das nicht, bitte das Kamerakabel prüfen.')
 GATE_LENS_DE = 'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera mit der Tafel vermessen“ starten.'
 GATE_TOWER_DE = ('Die Kamera sitzt nicht an ihrem Platz am Turm oder schaut in die falsche Richtung. Bitte '
                  'prüfen, ob der Turm gerade steht und alle Teile ganz zusammengesteckt sind, und den '
@@ -237,6 +240,7 @@ BY_CODE = {
     'droop_above_design': DROOP_ABOVE_DESIGN_DE,
     'zone_outside_window': ZONE_OUTSIDE_WINDOW_DE,
     'too_few_poses': TOO_FEW_POSES_DE,
+    'pictures_late': PICTURES_LATE_DE,
     'lens': GATE_LENS_DE,
     'rms': GATE_LENS_DE,
     'tower': GATE_TOWER_DE,
@@ -271,6 +275,10 @@ def tower_displaced_de(mm: float) -> str:
 
 def too_few_poses_de(k: int, n: int) -> str:
     return TOO_FEW_POSES_DE.format(k=int(k), n=int(n))
+
+
+def pictures_late_de(k: int, n: int) -> str:
+    return PICTURES_LATE_DE.format(k=int(k), n=int(n))
 
 
 def arm_check_running_de(i: int, n: int) -> str:
@@ -327,4 +335,6 @@ def sentence_for(code: str, **fields) -> str:
         return tower_displaced_de(fields.get('mm', 0.0))
     if code == 'too_few_poses':
         return too_few_poses_de(fields.get('k', 0), fields.get('n', 0))
+    if code == 'pictures_late':
+        return pictures_late_de(fields.get('k', 0), fields.get('n', 0))
     return text

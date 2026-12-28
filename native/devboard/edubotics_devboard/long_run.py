@@ -138,6 +138,10 @@ class App:
         with self._lock:
             return None if self._last is None else (list(self._last.q_rad), list(self._last.goal_rad))
 
+    def stops(self):
+        with self._lock:
+            return None if self._last is None else self._last.stops
+
     def call(self, name, *args):
         answer = getattr(self.client, name)(*args)
         answer = getattr(answer, "result", answer)
@@ -236,7 +240,9 @@ __main__.entry()
 
     # ── what a lesson does ─────────────────────────────────────────────────
     def ready(self):
-        """The arm holds, nothing is latched and no leader leads, whatever the last round left."""
+        """The arm holds, nothing is latched and no leader leads, whatever the last round left. The app has read of the last stop,
+        or the board does nothing for it (``stopped_since``)."""
+        self.until(lambda: self.ask("stops") == self.board_view()["stops"], "the app has read of the board's last stop")
         if self.kernel()[0] == "teleop":
             self.must("teleop_off")
         latched = set(self.kernel()[1])
@@ -247,14 +253,16 @@ __main__.entry()
     def story(self):
         return f"the board is {self.kernel()}; the app: {self.ask('story')}; the arm link: {self.link.poll()} {self.link.said[-5:]}"
 
-    def kernel(self):
+    def board_view(self):
         with self.port.lock:
-            view = self.board.view()
+            return self.board.view()
+
+    def kernel(self):
+        view = self.board_view()
         return view["state_name"], [name for name, bit in self.latches.items() if view["latch"] & bit]
 
     def goal(self):
-        with self.port.lock:
-            return list(self.board.view()["goal"])
+        return list(self.board_view()["goal"])
 
     def moved_to(self, joint, goal):
         self.until(lambda: abs(self.pose()[0][joint] - goal) < 0.03, f"joint {joint + 1} at its goal", 15.0)

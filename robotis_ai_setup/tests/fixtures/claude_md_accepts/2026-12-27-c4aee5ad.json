@@ -1,0 +1,13 @@
+{
+ "date": "2026-12-27",
+ "reason": "C7-01: the native app's packaging has a rule file of its own (one list of what ships, the pointer that moves last, the self-test, signing, what holds a release back), its licence list exists, and the workflows are fourteen; four dates and owners went out of rule 6 to keep it below its limit",
+ "changes": [
+  ".claude/rules/licensing.md: paths added ['native/packaging/THIRD_PARTY_NOTICES.txt']",
+  ".claude/rules/licensing.md: mentions added ['native/packaging/stage_app.py', 'native/tests/test_stage_app.py']",
+  ".claude/rules/licensing.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-host.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-packaging.md: new file",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 4 line(s) removed or changed, 5 added or changed (see git diff)",
+  "CLAUDE.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

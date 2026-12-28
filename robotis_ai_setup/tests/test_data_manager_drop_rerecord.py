@@ -166,8 +166,7 @@ class _DropRerecordTest(unittest.TestCase):
         dm._stop_save_completed = True
         dm._last_warning_message = ''
         dm._start_time_s = 1.0
-        dm._last_image_hashes = {}
-        dm._last_image_change_time = {}
+        dm._camera_pictures = self.mod.camera_pictures.CameraPictures()
         return dm
 
     def test_dropped_frames_discard_and_reroute_to_reset(self):

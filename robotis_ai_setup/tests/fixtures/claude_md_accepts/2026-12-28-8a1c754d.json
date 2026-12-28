@@ -1,0 +1,13 @@
+{
+ "date": "2026-12-28",
+ "reason": "merge of main 760f98bc0 (the lessons, C4-12b) into C7-01: both sides' rules, nothing dropped",
+ "changes": [
+  ".claude/rules/licensing.md: paths added ['native/packaging/THIRD_PARTY_NOTICES.txt']",
+  ".claude/rules/licensing.md: mentions added ['native/packaging/stage_app.py', 'native/tests/test_stage_app.py']",
+  ".claude/rules/licensing.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-host.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-packaging.md: new file",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 4 line(s) removed or changed, 5 added or changed (see git diff)",
+  "CLAUDE.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

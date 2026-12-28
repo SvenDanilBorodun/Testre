@@ -16,6 +16,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import types
 import unittest
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -114,6 +115,30 @@ class PowerThrottling(unittest.TestCase):
                         source.index("teleop.opt_out_of_power_throttling()"))
         self.assertLess(source.index("teleop.opt_out_of_power_throttling()"),
                         source.index("ipc.connection_from_handle(args.ipc_handle)"))
+
+
+class FineClock(unittest.TestCase):
+    def setUp(self):
+        self.asked, self.answer = [], 0
+        self.winmm = types.SimpleNamespace(timeBeginPeriod=lambda ms: self.asked.append(ms) or self.answer)
+
+    def test_the_waits_get_a_clock_of_one_millisecond(self):
+        self.assertTrue(teleop.fine_clock(self.winmm, "win32"))
+        self.assertEqual(self.asked, [1])
+
+    def test_a_refusal_is_logged_and_runs_on(self):
+        with self.assertLogs("edubotics_armlink.teleop", level="WARNING"):
+            self.answer = 97
+            self.assertFalse(teleop.fine_clock(self.winmm, "win32"))
+
+    def test_off_windows_nothing_is_asked(self):
+        self.assertFalse(teleop.fine_clock(self.winmm, "linux"))
+        self.assertEqual(self.asked, [])
+
+    def test_main_asks_before_any_thread_waits(self):
+        with open(armlink_main.__file__, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertLess(source.index("teleop.fine_clock()"), source.index("ipc.connection_from_handle(args.ipc_handle)"))
 
 
 class Mmcss(unittest.TestCase):

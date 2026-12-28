@@ -177,6 +177,9 @@ class Rig:
         if self._spins:
             self._spinning.join(WITHIN_S)
         self._workers._executor.shutdown(wait=False)     # rclpy's executor leaves its pool to the end of the process
+        for thread in threading.enumerate():             # what moves the arm brakes first; a link that is gone answers it no more
+            if thread.name == "rail-close":
+                thread.join(WITHIN_S)
         close = getattr(self.link, "close", None)
         if close is not None:
             close()

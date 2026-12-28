@@ -12,8 +12,9 @@ import useSupabaseWorkflows from '../../hooks/useSupabaseWorkflows';
 import { cloneWorkflow } from '../../services/workflowApi';
 
 // `lockedReason` (a program runs, R2-O3): nothing here may replace the open
-// document — every button is disabled and says why.
-function TemplatePicker({ onPicked, lockedReason = null }) {
+// document — every button is disabled and says why. `mayReplace` asks about a
+// program that is not saved, before a template is cloned.
+function TemplatePicker({ onPicked, lockedReason = null, mayReplace = () => true }) {
   const { workflows, loading } = useSupabaseWorkflows();
   const session = useSelector((s) => s.auth.session);
   const accessToken = session?.access_token;
@@ -23,7 +24,7 @@ function TemplatePicker({ onPicked, lockedReason = null }) {
   const own = workflows.filter((w) => !w.is_template);
 
   const handleClone = async (workflowId) => {
-    if (!accessToken || lockedReason) return;
+    if (!accessToken || lockedReason || !mayReplace()) return;
     setBusyId(workflowId);
     try {
       const cloned = await cloneWorkflow(accessToken, workflowId);
@@ -89,7 +90,7 @@ function TemplatePicker({ onPicked, lockedReason = null }) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => onPicked && onPicked(w)}
+                  onClick={() => onPicked && mayReplace(w.id) && onPicked(w)}
                   disabled={!!lockedReason}
                   title={lockedReason || undefined}
                   className="text-xs px-3 py-1.5 rounded-md bg-[var(--accent-wash)] text-[var(--accent-ink)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50 disabled:cursor-not-allowed"

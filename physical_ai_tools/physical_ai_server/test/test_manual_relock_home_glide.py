@@ -1473,7 +1473,7 @@ def test_a_lead_in_of_more_than_half_a_turn_on_a_full_circle_joint_is_refused():
 def test_both_replay_paths_check_the_lead_in_against_the_seam():
     handler = Path(__import__('physical_ai_server.workflow.handlers.trajectory',
                               fromlist=['x']).__file__).read_text(encoding='utf-8')
-    assert 'refuse_wrapped_lead_in(\n            lead_in, points[0]' in handler
+    assert 'refuse_wrapped_lead_in(\n                lead_in, points[0]' in handler
     seg = _server_fn_source('workshop_replay_callback')
     i_def = seg.index('def _segment_from(pose):')
     assert 'refuse_wrapped_lead_in(pose, points[0]' in seg[i_def:i_def + 200]

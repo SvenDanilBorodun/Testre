@@ -32,7 +32,7 @@ import pytest
 from physical_ai_server import may_move
 from physical_ai_server import robot_profiles as rp
 from physical_ai_server import signal_status
-from physical_ai_server.data_processing import hf_token_crypto, record_texts_de
+from physical_ai_server.data_processing import camera_pictures, hf_token_crypto, record_texts_de
 from physical_ai_server.inference import cloud_client as real_cloud_client
 from physical_ai_server.inference import cloud_contract, cloud_protocol, cloud_schedule, cloud_texts_de
 import test_inference_rail_message as rail_message
@@ -323,7 +323,7 @@ NAMES = ('start_cloud_inference_callback', '_cloud_inference_tick', '_cloud_infe
 NS = {
     'cloud_client': types.SimpleNamespace(CloudClient=FakeCloudClient, EndInfo=real_cloud_client.EndInfo),
     'cloud_contract': cloud_contract, 'cloud_protocol': cloud_protocol, 'cloud_schedule': cloud_schedule,
-    'cloud_texts_de': cloud_texts_de, 'hf_token_crypto': hf_token_crypto,
+    'cloud_texts_de': cloud_texts_de, 'camera_pictures': camera_pictures, 'hf_token_crypto': hf_token_crypto,
     'secrets': __import__('secrets'), 'time': CLOCK, 'math': __import__('math'), 'threading': threading, 'np': np, 'os': os,
     'json': json, 'contextlib': contextlib, 'TaskStatus': TaskStatus,
     'SendCommand': types.SimpleNamespace(Request=_Req), 'record_texts_de': record_texts_de,

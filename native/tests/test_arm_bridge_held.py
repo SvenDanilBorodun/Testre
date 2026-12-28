@@ -35,6 +35,7 @@ def rig():
         rig.control.send = lambda event, **fields: (rig.said.append((time.monotonic(), fields)), send(event, **fields))
         rig.ready()
         rig.row(held=True, torqued=True, follower_state="ok")
+        rig.said.clear()                         # until its first reading a start says, rightly, that nobody knows
         yield rig
 
 
@@ -49,7 +50,7 @@ def test_an_arm_that_stands_is_held_for_as_long_as_it_stands(rig):
     """And said so, although nothing is new."""
     time.sleep(6.0)
     moments = [at for at, _ in rig.said]
-    assert all(row["held"] is True and row["torqued"] is True for _, row in rig.said)
+    assert [(at - moments[0], row["held"], row["torqued"]) for at, row in rig.said if not (row["held"] is True and row["torqued"] is True)] == []
     assert max(b - a for a, b in zip(moments, [*moments[1:], time.monotonic()])) < WORD_S / 2
 
 

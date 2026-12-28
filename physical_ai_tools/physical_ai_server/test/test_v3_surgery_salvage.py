@@ -315,19 +315,23 @@ _HARD_KILLED_SESSION = textwrap.dedent('''
     # a third take is running when the process dies: no finalize, no __del__
     for f in range(5):
         ds.add_frame(frame(2, f))
-    os._exit(9)
+    os.kill(os.getpid(), 9)
 ''')
 
 
 def _hard_killed_resumed_session(root, n=10, episodes=2):
     """Two saved episodes leave no episode file at all (LeRobot buffers 10
     rows); twelve leave one whose first ten rows were flushed WITHOUT a footer
-    — the file the salvage must skip."""
+    — the file the salvage must skip.
+
+    Killed, as a power cut or the task manager does it (Windows: TerminateProcess).
+    ``os._exit`` is Windows' ExitProcess, which still runs every DLL's own end, and beside
+    an encoder that is just opening that crashed in 35 of 3,274 (2026-12-28)."""
     repo = f'{root.parent.name}/{root.name}'
     script = _HARD_KILLED_SESSION.format(test_dir=str(Path(__file__).resolve().parent), repo=repo,
                                          root=str(root), n=n, episodes=episodes)
     proc = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=300)
-    assert proc.returncode == 9, proc.stderr[-2000:]
+    assert abs(proc.returncode) == 9, proc.stderr[-2000:]
 
 
 def _repair(root, **kw):

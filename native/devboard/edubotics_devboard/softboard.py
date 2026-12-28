@@ -57,6 +57,7 @@ import random
 import socket
 import sys
 import threading
+import weakref
 
 from . import feetech_sim as fs
 
@@ -71,14 +72,14 @@ for _p in (_HOST, _PROTOCOL):
 import hostbuild  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import codes as _codes  # noqa: E402
-from edubotics_boardproto import frame, pack, unpack  # noqa: E402
+from edubotics_boardproto import NAMES_STOPS, frame, pack, unpack  # noqa: E402
 
 PROD, BENCH = 1, 2
 TICK_US = 10_000
 BOOT_US = 30_000                 # ROM and bootloader before app_main (the B03 harness's value)
 MONITOR_SAMPLE_US = 50_000       # core/monitor.h BP_MONITOR_SAMPLE_US
 SYSTEM_RESETS = (1, 9)           # esp_reset_reason_t power-on, brown-out: these reset the RTC's clock too
-VIEW_WORDS = 17
+VIEW_WORDS = 18
 STATE = {name: value for name, value in G.ENUMS["kernel_state"].items()}
 STATE_NAMES = {value: name for name, value in STATE.items()}
 LATCH = {name: 1 << bit for name, bit in G.BITS["latch"].items()}
@@ -105,37 +106,57 @@ class _Update(ctypes.Structure):
                 ("other_aborted", ctypes.c_uint8),
                 ("record", ctypes.c_uint8 * RECORD_SIZE)]
 
-_LIBS: dict = {}
+_LIBS: dict = {}                 # a build → its copies that are loaded, each with the board that has it (``whose``)
+_TAKES_ONE = threading.Lock()
 
 
-def load_library(variant=PROD, tracker=False, defines=(), core=hostbuild.CORE):
-    """``libbpkernel`` for a variant (built once per process), of ``core/`` or a ``hostbuild.core_with`` copy."""
+def _nobody():
+    return None
+
+
+def load_library(variant=PROD, tracker=False, defines=(), core=hostbuild.CORE, board=None):
+    """``libbpkernel`` for a variant (built once per process), of ``core/`` or a ``hostbuild.core_with`` copy. For a ``board`` a copy
+    that no other has until this one is closed or gone. A chip has one board and one bus task, so the core keeps the servos' answers in
+    ``static`` memory; two boards on two threads of a process shared it, and one took the other's arm for its own (2026-12-27)."""
     key = (variant, bool(tracker), tuple(defines), core)
-    if key not in _LIBS:
-        lib = ctypes.CDLL(hostbuild.build_kernel_lib(variant, tracker, defines, core))
-        lib.bp_sb_new.restype = ctypes.c_void_p
-        lib.bp_sb_free.argtypes = [ctypes.c_void_p]
-        lib.bp_sb_init.argtypes = [ctypes.c_void_p, _NOW, _LINK, _WRITE, _RECV, _IO0, ctypes.c_uint32,
-                                   ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32),
-                                   _TICKS, ctypes.c_uint32]
-        lib.bp_sb_set_update.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Update)]
-        lib.bp_sb_restart.argtypes = [ctypes.c_void_p]
-        lib.bp_sb_chip.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-        lib.bp_sb_link_rx.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
-        lib.bp_sb_bus_tick.argtypes = [ctypes.c_void_p]
-        lib.bp_sb_link_hold.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        lib.bp_sb_view.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int32)]
-        for name in ("bp_sb_flash_request", "bp_sb_flash_poll", "bp_sb_flash_begin", "bp_sb_flash_end"):
-            getattr(lib, name).argtypes = [ctypes.c_void_p]
-        lib.bp_sb_monitor_new.restype = ctypes.c_void_p
-        lib.bp_sb_monitor_free.argtypes = [ctypes.c_void_p]
-        lib.bp_sb_monitor.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        lib.bp_sb_monitor_sample.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int64,
-                                             ctypes.c_int64, ctypes.c_uint32]
-        lib.bp_sb_exec_jump.argtypes = [ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_int64), ctypes.c_int,
-                                        ctypes.POINTER(ctypes.c_int64), ctypes.c_int, ctypes.POINTER(ctypes.c_int32)]
-        _LIBS[key] = lib
-    return _LIBS[key]
+    with _TAKES_ONE:
+        copies = _LIBS.setdefault(key, [])
+        there = next((lib for lib in copies if board is None or lib.whose() is board), None) or next(
+            (lib for lib in copies if lib.whose() is None), None)
+        if there is None:
+            built = hostbuild.build_kernel_lib(variant, tracker, defines, core)
+            there = _load(hostbuild.copy_of(built) if copies else built)
+            copies.append(there)
+        if board is not None:
+            there.whose = weakref.ref(board)
+        return there
+
+
+def _load(path):
+    lib = ctypes.CDLL(path)
+    lib.whose = _nobody
+    lib.bp_sb_new.restype = ctypes.c_void_p
+    lib.bp_sb_free.argtypes = [ctypes.c_void_p]
+    lib.bp_sb_init.argtypes = [ctypes.c_void_p, _NOW, _LINK, _WRITE, _RECV, _IO0, ctypes.c_uint32,
+                               ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32),
+                               _TICKS, ctypes.c_uint32]
+    lib.bp_sb_set_update.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Update)]
+    lib.bp_sb_restart.argtypes = [ctypes.c_void_p]
+    lib.bp_sb_chip.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lib.bp_sb_link_rx.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+    lib.bp_sb_bus_tick.argtypes = [ctypes.c_void_p]
+    lib.bp_sb_link_hold.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.bp_sb_view.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int32)]
+    for name in ("bp_sb_flash_request", "bp_sb_flash_poll", "bp_sb_flash_begin", "bp_sb_flash_end"):
+        getattr(lib, name).argtypes = [ctypes.c_void_p]
+    lib.bp_sb_monitor_new.restype = ctypes.c_void_p
+    lib.bp_sb_monitor_free.argtypes = [ctypes.c_void_p]
+    lib.bp_sb_monitor.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    lib.bp_sb_monitor_sample.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int64,
+                                         ctypes.c_int64, ctypes.c_uint32]
+    lib.bp_sb_exec_jump.argtypes = [ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_int64), ctypes.c_int,
+                                    ctypes.POINTER(ctypes.c_int64), ctypes.c_int, ctypes.POINTER(ctypes.c_int32)]
+    return lib
 
 
 def exec_jump(points, samples, variant=PROD):
@@ -198,7 +219,7 @@ class SoftBoard:
         self.rng = rng if rng is not None else random.SystemRandom().randbytes
         self.mute = False
         self.one_library = True          # else the trace holds more than one build of the core: it cannot be replayed
-        self.lib = load_library(variant, tracker, defines, core)
+        self.lib = load_library(variant, tracker, defines, core, self)
         self.flash_erase_ms = flash_erase_ms
         self.io0_low = False
         self.link_full = False           # the UART's buffer has no room for a frame
@@ -382,11 +403,12 @@ class SoftBoard:
         facts = self.flash.facts()
         what = self.images.get(facts["build_number"], {})
         self.mute = bool(what.get("mute"))
-        lib = load_library(facts["variant"], self.tracker, what.get("defines", self.defines), what.get("core", self.core))
+        lib = load_library(facts["variant"], self.tracker, what.get("defines", self.defines), what.get("core", self.core), self)
         if lib is not self.lib:
             self.one_library = False
             self.lib.bp_sb_free(self._sb)
             self.lib.bp_sb_monitor_free(self._monitor)
+            self.lib.whose = _nobody
             self.lib, self.variant = lib, facts["variant"]
             self._sb = ctypes.c_void_p(lib.bp_sb_new())
             self._monitor = ctypes.c_void_p(lib.bp_sb_monitor_new())
@@ -543,7 +565,7 @@ class SoftBoard:
         v = list(out)
         return {"initialised": v[0], "state": v[1], "state_name": STATE_NAMES.get(v[1]), "mode": v[2],
                 "torque_mask": v[3], "torque_read_mask": v[4], "latch": v[5], "key_down": v[6], "cycle": v[7],
-                "bus_progress": v[8], "flash_epoch": v[9], "queued": v[10], "goal": v[11:17]}
+                "bus_progress": v[8], "flash_epoch": v[9], "queued": v[10], "goal": v[11:17], "stops": v[17] & 0xFFFFFFFF}
 
     # ── the link ───────────────────────────────────────────────────────────
     def link_rx(self, data: bytes):
@@ -608,6 +630,7 @@ class SoftBoard:
             self.lib.bp_sb_free(self._sb)
             self.lib.bp_sb_monitor_free(self._monitor)
             self._sb = None
+            self.lib.whose = _nobody
 
     # ── a dev server on socket://127.0.0.1:<port> (wall clock) ─────────────
     def serve_socket(self, port: int = 0):
@@ -643,7 +666,8 @@ class SoftBoard:
 
 class Host:
     """A test host on the soft board's link: HELLO, HEARTBEAT, commands with automatic ``cmd_id``s, and
-    the decoded answers."""
+    the decoded answers. It knows of every stop the moment it happens; a test that means a host which does not
+    gives ``stops`` itself."""
 
     def __init__(self, sb: SoftBoard, nonce=0x1234):
         self.sb = sb
@@ -659,6 +683,8 @@ class Host:
         if any(f["name"] == "cmd_id" for f in message["fields"]) and "cmd_id" not in fields:
             fields["cmd_id"] = self._next_id
             self._next_id += 1
+        if name in NAMES_STOPS:
+            fields.setdefault("stops", self.sb.view()["stops"])
         packet = pack(name, fields, self._seq)
         self._seq = (self._seq + 1) & 0xFFFF
         wire = frame.encode_frame(packet)

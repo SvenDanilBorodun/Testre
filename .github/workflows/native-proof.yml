@@ -9,15 +9,15 @@
 #   changes         which legs run: a plain `git diff --name-only` against the merge base
 #   native-linux    EVERY run, in parts side by side, each on a runner of its own: the engine and
 #                   test locks on CPython python.pin's version, then one of the two test roots:
-#                   physical_ai_tools/physical_ai_server/test (part `server`) or a third of the files
-#                   of native/tests (`native-1` to `-3`; the first has the cross-version fence too)
+#                   physical_ai_tools/physical_ai_server/test (part `server`) or a fifth of the files
+#                   of native/tests (`native-1` to `-5`; the first has the cross-version fence too)
 #   native-windows  only when the change touches native/** or physical_ai_tools/physical_ai_server/**
 #                   (R13's two paths) or a camera module of the old GUI or the arm container that runs in
 #                   the app (C4-10), and always on a dispatch and on a spike/c-** push: python.pin's
 #                   base staged exactly as the product stages it (native/packaging/stage_base.ps1),
 #                   the same two roots run on THAT interpreter as a freshly created local standard user, in
 #                   parts side by side: half of the server suite's files each (`server-1` with the tower
-#                   guard's budget behind it, and `-2`), a third of native/tests' each (`native-1` to `-3`)
+#                   guard's budget behind it, and `-2`), a fifth of native/tests' each (`native-1` to `-5`)
 #
 # A part runs whole files: `--proof-part` deals every file of a root to exactly one of its parts, by the
 # seconds in native/tests/proof_times.json; a file that is not in there is dealt out too
@@ -182,10 +182,11 @@ jobs:
       # One part's failure never hides the other's result.
       fail-fast: false
       matrix:
-        part: [server, native-1, native-2, native-3]
+        part: [server, native-1, native-2, native-3, native-4, native-5]
     runs-on: ${{ inputs.runner-linux || 'ubuntu-26.04' }}
-    # Twice the longest part and room: the worst measured is 2 301 s (run 51674203868, `server`; a native part
-    # 1 872 s in run 51727615085). Over half of it the run summary says so.
+    # Twice the longest part and room: the worst measured is 2 301 s (run 51674203868, `server`). As one of
+    # three a native part took 2 948 s in run 52122896872, over half of the bound, so there are five: 2 066 s by
+    # native/tests/proof_times.json, not measured yet. Over half of it the run summary says so.
     timeout-minutes: 90
     env:
       # The server suite's real-detector tests: a lost detector fails, never skips.
@@ -321,10 +322,10 @@ jobs:
       # One part's failure never hides the other's result.
       fail-fast: false
       matrix:
-        part: [server-1, server-2, native-1, native-2, native-3]
+        part: [server-1, server-2, native-1, native-2, native-3, native-4, native-5]
     runs-on: ${{ inputs.runner-windows || 'windows-2025' }}
     # Holds any part's step bounds, so a step's bound always fires first and the summary is still
-    # uploaded: `server-1` 4 200 + 900 s, `server-2` 4 200 s, `native-1` to `-3` 5 400 s, 60 s a step to set
+    # uploaded: `server-1` 4 200 + 900 s, `server-2` 4 200 s, `native-1` to `-5` 5 400 s, 60 s a step to set
     # its user up and remove it (measured at most 15 s), and twice the other steps' 202 s (the worst of each
     # in 97 legs of 2026-12-20 to 24, the stage's 162 s in run 50775391829 the longest): 5 864 s.
     timeout-minutes: 100
@@ -362,7 +363,9 @@ jobs:
           & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name server-suite -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\server.log -Work C:\ebproof\work -TimeoutSeconds 4200 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_REQUIRE_PUPIL=1','EDUBOTICS_PROOF_DIAGNOSTICS=C:\ebproof\results\server-diagnostics' -Arguments '-m','pytest','test/',"--proof-part=$env:PART",'-q','-rfEs','-n','auto','--dist','loadfile','--max-worker-restart=0','-p','no:cacheprovider','--deselect','test/test_tower_guard.py::test_runtime_budget_here','--junitxml=C:\ebproof\results\server.xml'
           exit $LASTEXITCODE
 
-      # Bound 5 400 s; the worst measured is 1 927 s (run 51727615085). Over 2 700 s a run says so
+      # Bound 5 400 s; the worst measured is 1 927 s (run 51727615085) before the arm's long files came. With them
+      # one of three parts took 3 655 s (run 52122896872), so there are five: 2 264 s by proof_times.json, not
+      # measured yet. Over 2 700 s a run says so
       # (native/ci/README.md); the code smoke to come takes 333 s, in one part.
       - name: Run the native tests as a standard user
         if: ${{ startsWith(matrix.part, 'native') }}

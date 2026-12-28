@@ -58,6 +58,8 @@ FIXTURE_GUARD = SERVER_PACKAGE + "/workflow/fixture_guard.py"
 # The runner of the students' Python and Java: the native sandbox's broker runs on its files (C6-03); its Java tree (S-J).
 CODE_RUNNER = "robotis_ai_setup/docker/code_runner/runner"
 CODE_RUNNER_JAVA = CODE_RUNNER + "/java"
+# The WSL product's installer script, whose id the native app looks for (C7-05).
+WSL_INSTALLER = "robotis_ai_setup/installer/robotis_ai_setup.iss"
 
 PRODUCT_PATHS = {
     "SERVER_PACKAGE_PARENT": SERVER_PACKAGE_PARENT,
@@ -76,6 +78,7 @@ PRODUCT_PATHS = {
     "FIXTURE_GUARD": FIXTURE_GUARD,
     "CODE_RUNNER": CODE_RUNNER,
     "CODE_RUNNER_JAVA": CODE_RUNNER_JAVA,
+    "WSL_INSTALLER": WSL_INSTALLER,
 }
 DIRECTORIES = frozenset({"SERVER_PACKAGE_PARENT", "SERVER_PACKAGE", "GUI_APP", "CODE_RUNNER", "CODE_RUNNER_JAVA"})
 

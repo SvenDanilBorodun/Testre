@@ -93,8 +93,8 @@ def _example_args(call: robot_api.ApiCall) -> list:
 
 # ── the texts ─────────────────────────────────────────────────────────────
 
-def test_the_public_rows_are_the_33_of_the_column():
-    assert len(_PUBLIC) == 33
+def test_the_public_rows_are_the_34_of_the_column():
+    assert len(_PUBLIC) == 34
     assert [m['name'] for m in _DOCS['methods']] == [c.name for c in _PUBLIC]
 
 
@@ -370,7 +370,7 @@ def test_the_area_b_row_texts():
     assert 'hält er darüber an (Ablagehöhe)' in by['move_to'].doc_de_block
     # Q8: the grasp waits and says what that means for the program.
     for text in (by['grasp'].doc_de, by['grasp'].doc_de_block):
-        assert 'bis eines zu sehen ist — so lange geht das Programm hier nicht weiter; ' \
+        assert 'bis eines still im Greifbereich liegt — so lange geht das Programm hier nicht weiter; ' \
                'Stopp beendet das Warten' in text, text
         assert 'Simulator' in text, text
     # Q10: an open gripper never holds.

@@ -84,7 +84,7 @@ def test_wait_until_held_with_zero_seconds_answers_what_the_gripper_does(monkeyp
 
 def test_wait_until_seen_with_zero_seconds_answers_what_the_camera_sees(monkeypatch):
     ctx = _Ctx()
-    monkeypatch.setattr(pb, '_detect_named_unclaimed', lambda _ctx, _t: ['eins'])
+    monkeypatch.setattr(pb, '_detect_named_unclaimed', lambda _ctx, _t, **_how: ['eins'])
     monkeypatch.setattr(pb, 'label_for', lambda _ctx, t: t)
     assert pb.wait_until_object_seen(ctx, {'timeout': 0, 'object_type': 'wuerfel'}) is True
     assert not [m for m in ctx.logs if m.startswith('[WARNUNG]')], ctx.logs

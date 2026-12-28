@@ -10,6 +10,7 @@ process of its own. What the two say to each other is in ``edubotics_sandbox/bro
 from __future__ import annotations
 
 import hashlib
+import secrets
 import struct
 
 from edubotics_proc import spawn
@@ -23,6 +24,11 @@ def package_sid() -> str:
     in small letters."""
     digest = hashlib.sha256(CONTAINER_NAME.lower().encode("utf-16-le")).digest()
     return "-".join(map(str, ("S-1-15-2", *struct.unpack("<7I", digest[:28]))))
+
+
+def named_pipe() -> dict[str, str]:
+    """The name of the pipe the broker listens on, made up for one start: a variable of its environment and of the robot tier's."""
+    return {"CODE_CONTROL_PIPE": rf"\\.\pipe\edubotics-code-{secrets.token_urlsafe(16)}"}
 
 
 def broker_argv(control: int, runtime) -> list[str]:

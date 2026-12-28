@@ -100,6 +100,12 @@ JAVA_FLAGS = (
     '-XX:CompressedClassSpaceSize=64m', '-XX:ReservedCodeCacheSize=32m',
     '-XX:MaxMetaspaceSize=96m', '-XX:-UsePerfData',
 )
+# javac has its messages in German, and they are the only thing that says what is
+# wrong in a student's Java. Last on its line, so they win over the machine's own
+# language, and whole umlauts whatever the platform calls its output's coding.
+JAVAC_GERMAN_FLAGS = (
+    '-Duser.language=de', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8',
+)
 
 # Resource limits applied by every student-side process to ITSELF before any
 # student byte runs (``apply_rlimits``), never by a ``preexec_fn`` — the

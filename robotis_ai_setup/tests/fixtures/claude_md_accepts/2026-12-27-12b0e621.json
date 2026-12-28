@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-27",
+ "reason": "native/tests runs in five parts on both legs of the proof: with the arm's, the recording's and the leader arm's files a quarter came over half of its bound",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

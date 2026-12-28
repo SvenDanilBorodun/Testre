@@ -146,7 +146,7 @@ def test_an_arc_tag_lifted_4_mm_is_dropped_and_the_check_is_ok(case):
     r = _run(kind, _frames(kit, lift={tid: 0.004}), cal)
     assert r.ok and r.notes == ('tag_dropped',)
     assert r.details['per_tag_px'][tid] > mc.TAG_DROP_PX
-    assert r.notes_de == ('Ein Marker der Matte liegt nicht flach und wurde nicht verwendet.',)
+    assert r.notes_de == ('Mindestens ein Marker der Matte liegt nicht flach und wurde nicht verwendet.',)
 
 
 def test_an_arc_tag_lifted_2_mm_is_kept(case):
@@ -171,10 +171,24 @@ def test_the_v1_s_farthest_arc_tag_lifted_2_mm_is_dropped_with_a_note():
     assert mc.TAG_DROP_PX < r.details['per_tag_px'][403] < 2.2
 
 
-def test_two_arc_tags_lifted_4_mm_are_mat_not_flat(case):
+def test_a_curled_rim_is_left_out_and_the_camera_stays_right(case):
+    """Two to four neighbouring tags on a rim curled up by up to 5 mm: left out, the check ok, the camera within a
+    millimetre of where the flat mat puts it."""
     kind, kit, cal = case
     ids = sorted(sf.ARMS[kind]['mat_tags_f'])
-    r = _run(kind, _frames(kit, lift={ids[6]: 0.004, ids[3]: 0.004}), cal)
+    flat = _run(kind, _frames(kit), cal)
+    for lifted in (ids[3:5], ids[3:6], ids[8:12]):
+        r = _run(kind, _frames(kit, lift={t: 0.005 - 0.0005 * i for i, t in enumerate(lifted)}), cal)
+        assert r.ok and r.notes == ('tag_dropped',), (lifted, r.code, r.details['per_tag_px'])
+        assert np.linalg.norm(r.T_cam_to_w[:3, 3] - flat.T_cam_to_w[:3, 3]) < 0.001
+
+
+def test_a_mat_with_fewer_than_six_tags_lying_right_is_not_flat(case):
+    """Every other tag of the ones in sight lifted, by different heights: no six agree."""
+    kind, kit, cal = case
+    ids = sorted(sf.ARMS[kind]['mat_tags_f'])
+    lift = {t: 0.006 + 0.004 * (i % 3) for i, t in enumerate(ids[1::2])}
+    r = _run(kind, _frames(kit, hidden=np.arange(len(ids)) >= 10, lift=lift), cal)
     assert r.code == 'mat_not_flat'
     assert r.message_de == ('Die Matte liegt nicht flach. Bitte glatt auflegen und an den Ecken fixieren. Hilft das '
                             'nicht, bitte den Arm-Check starten.')
@@ -188,24 +202,21 @@ def test_a_stored_lens_that_no_longer_fits_is_inconsistent():
     assert r.code == 'inconsistent' and r.rms_px > mc.RMS_MAX_PX
 
 
-def test_the_stored_k1_off_by_0_15_is_refused_as_mat_not_flat_whose_sentence_offers_the_arm_check(case):
-    """D84: a stored lens that no longer fits lands in step 2's drop rule
-    before the RMS gate: the worst tag is dropped (note ``tag_dropped``), the
-    refit still leaves tags above ``TAG_DROP_PX``, so the answer is
-    ``mat_not_flat`` — although the RMS is above ``RMS_MAX_PX`` too (the probe
-    measured only the RMS and expected ``inconsistent``; placement B with the
-    real U20CAM lens of 2.41.14, k1 −0.135 → +0.015: 1.98 px V1, 1.38 px OMX;
-    with 2.41.12's equidistant nominal 1.46 / 1.05). The sentence therefore ends
-    in the way out: the Arm-Check."""
+def test_the_stored_k1_off_by_0_15_is_refused_and_the_sentence_offers_the_arm_check(case):
+    """D84: a stored lens that no longer fits is no curled mat: leaving out the
+    tags farthest off (note ``tag_dropped``) never brings the rest into line.
+    Either six tags remain and one is still off (``mat_not_flat``, the V1) or
+    the RMS says so (``inconsistent``, the OMX); both sentences end in the way
+    out, the Arm-Check."""
     kind, kit, cal = case
     cal['kb'] = dict(cal['kb'], k1=cal['kb']['k1'] + 0.15)
     r = _run(kind, _frames(kit), cal)
-    assert not r.ok and r.code == 'mat_not_flat'
+    assert not r.ok and r.code == {'v1': 'mat_not_flat', 'omx': 'inconsistent'}[kind]
     assert 'tag_dropped' in r.notes
     assert sum(1 for v in r.details['per_tag_px'].values() if v > mc.TAG_DROP_PX) >= 2
-    assert mc.RMS_MAX_PX < r.rms_px < 2.5         # measured 1.98 (V1) / 1.38 (OMX): a misfit, not noise
+    assert mc.RMS_MAX_PX < r.rms_px < 2.5         # a misfit, not noise
     assert 'Arm-Check' in r.message_de
-    assert r.message_de.endswith('Hilft das nicht, bitte den Arm-Check starten.')
+    assert r.message_de.endswith('den Arm-Check starten.')
 
 
 # ── step 3: the fixture tags and the mat ─────────────────────────────────────

@@ -4,6 +4,8 @@
  "cases": [
   {"name":"edubotics_home:filled","kind":"filled","row":"home","py":"import robot\n\n\nrobot.home()\n"},
   {"name":"edubotics_home:empty","kind":"empty","row":"home","py":"import robot\n\n\nrobot.home()\n"},
+  {"name":"edubotics_clear_view:filled","kind":"filled","row":"clear_view","py":"import robot\n\n\nrobot.clear_view()\n"},
+  {"name":"edubotics_clear_view:empty","kind":"empty","row":"clear_view","py":"import robot\n\n\nrobot.clear_view()\n"},
   {"name":"edubotics_open_gripper:filled","kind":"filled","row":"open_gripper","py":"import robot\n\n\nrobot.open_gripper()\n"},
   {"name":"edubotics_open_gripper:empty","kind":"empty","row":"open_gripper","py":"import robot\n\n\nrobot.open_gripper()\n"},
   {"name":"edubotics_close_gripper:filled","kind":"filled","row":"close_gripper","py":"import robot\n\n\nrobot.close_gripper()\n"},

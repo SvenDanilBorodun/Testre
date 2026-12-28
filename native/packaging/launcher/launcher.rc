@@ -1,0 +1,36 @@
+// Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+//
+// Proprietary and confidential. Licensed under the EduBotics End-User
+// Licence Agreement; see LICENSE at the repository root.
+//
+// What Windows shows of EduBotics.exe (spec C, C7-01). ICON names the app's icon; build.ps1 gives it.
+#pragma code_page(65001)
+#include <windows.h>
+#include "handed_on.h"
+
+1 ICON ICON_FILE
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "launcher.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION APP_VERSION_NUMBERS
+PRODUCTVERSION APP_VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040704B0"
+        BEGIN
+            VALUE "CompanyName", L"EduBotics"
+            VALUE "FileDescription", APP_NAME
+            VALUE "FileVersion", APP_VERSION
+            VALUE "OriginalFilename", L"EduBotics.exe"
+            VALUE "ProductName", APP_NAME
+            VALUE "ProductVersion", APP_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x407, 1200
+    END
+END

@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-27",
+ "reason": "C7-01: what three trials on Windows taught the packaging's rule: the uninstaller asks in its own code, a page counts when it takes the X, the clean-up never touches the version that starts",
+ "changes": [
+  ".claude/rules/native-packaging.md: paths added ['native/ci/read_setup_log.py', 'native/tests/test_a_pc_with_a_fault.py']",
+  ".claude/rules/native-packaging.md: mentions added ['native/host/edubotics_host/host.py']",
+  ".claude/rules/native-packaging.md: 2 line(s) removed or changed, 3 added or changed (see git diff)"
+ ]
+}

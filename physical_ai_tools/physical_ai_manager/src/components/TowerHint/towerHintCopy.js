@@ -11,10 +11,21 @@
 // erneut anfahren“ (2026-12-20, RV2P-4): the spec's „Roboter Studio → Steuern
 // → Grundstellung“ never existed; where the glide home is refused, the same
 // card shows the hint's way to lay the arm forward.
+//
+// EACH SENTENCE IS SHOWN ONLY WHILE THE ROBOT'S OWN WORD MAKES IT TRUE
+// (2026-12-25; TowerHint.jsx picks it, `__tests__/TowerHint.test.jsx` walks
+// through every answer): that the arm lies too close to the tower needs a
+// refused glide, that it falls to the tower a `back`. What nobody has said yet
+// is said as not known, in words that are right for both directions.
 
 // The Startseite, „Roboter aktivieren" (52 §5.3 (a), D88).
 export const TOWER_HINT_ACTIVATE_DE =
   "Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu nahe käme. Lockere ihn, lege ihn nach vorne und setze ihn wieder fest – dann geht's los.";
+
+// The same place while the robot cannot judge the way (`unjudgeable`: no
+// reading of the arm, or one that cannot be right).
+export const TOWER_HINT_UNJUDGED_DE =
+  'Ob der Arm beim Aktivieren am Kameraturm vorbeikommt, lässt sich gerade nicht prüfen. Prüfe sein USB-Kabel und sein Netzteil. Hilft das nicht, lockere ihn, lege ihn nach vorne und setze ihn wieder fest.';
 
 // Freeing the energised arm (52 §5.4): asked before /workshop/hand_guide(true).
 export const TOWER_HINT_HOLD_DE = 'Halte den Arm mit einer Hand – gleich wird er weich.';
@@ -39,8 +50,25 @@ export const TOWER_HINT_HOME_TITLE_DE = 'Die Grundstellung geht von hier aus nic
 export const TOWER_HINT_HOME_DE =
   'Von hier würde die Fahrt in die Grundstellung dem Kameraturm zu nahe kommen. Bring den Arm erst mit „Steuern" nach vorne – dann geht die Grundstellung.';
 
-// „Stoppen" on the Pi's System tab (52 §5.3 (c)).
+// „Stoppen" on the Pi's System tab (52 §5.3 (c)), which switches the motors off.
 export const TOWER_HINT_STOP_TITLE_DE = 'Achtung: Beim Stoppen wird der Arm weich';
 export const TOWER_HINT_STOP_DE =
   'Beim Stoppen wird der Arm weich. Aus dieser Lage würde er nach hinten zum Kameraturm fallen. Fahre ihn zuerst auf der Startseite mit „Grundstellung erneut anfahren“ in die Grundstellung oder halte ihn beim Stoppen fest.';
+export const TOWER_STOP_UNKNOWN_DE =
+  'Beim Stoppen wird der Arm weich und fällt. Wohin, weiß EduBotics gerade nicht. Halte ihn beim Stoppen fest, keine Hand darunter.';
+// The robot's word came while the question stood there.
+export const TOWER_STOP_FORWARD_DE =
+  'Beim Stoppen wird der Arm weich und fällt nach vorne. Halte ihn beim Stoppen fest, keine Hand darunter.';
 export const TOWER_STOP_ANYWAY_DE = 'Trotzdem stoppen';
+
+// The same press in the native app (title: armFallsCopy.js
+// STATION_ARM_TITLE_DE). It leaves the arm's power as it is: from then on
+// nobody holds the arm, and the board lets go of it within minutes (spec B
+// §8.5). Whoever held it only „beim Stoppen" let go of a stiff arm. With the
+// way to rest that C5-04 brings these sentences change.
+export const STATION_STOP_BACK_DE =
+  'Nach dem Stoppen hält niemand mehr den Arm. Steht er unter Strom, kann er jederzeit weich werden und würde aus dieser Lage nach hinten zum Kameraturm fallen. Bring ihn vorher auf der Startseite nach vorne oder halte ihn danach fest, bis er weich ist, keine Hand darunter.';
+export const STATION_STOP_UNKNOWN_DE =
+  'Nach dem Stoppen hält niemand mehr den Arm. Steht er unter Strom, kann er jederzeit weich werden und fallen. Wohin, weiß EduBotics gerade nicht. Halte ihn danach fest, bis er weich ist, keine Hand darunter.';
+export const STATION_STOP_FORWARD_DE =
+  'Nach dem Stoppen hält niemand mehr den Arm. Steht er unter Strom, kann er jederzeit weich werden und nach vorne fallen. Halte ihn danach fest, bis er weich ist, keine Hand darunter.';

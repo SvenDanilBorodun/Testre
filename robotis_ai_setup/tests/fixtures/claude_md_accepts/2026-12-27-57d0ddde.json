@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-27",
+ "reason": "C4-12b joined with the movements: the leader arm of the lessons is one at the arm link, the rule about Python's lock moved to the station's rule beside the order of the processes, since the firmware's rule was full",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 0 added or changed (see git diff)",
+  ".claude/rules/native-phase4-lessons.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-station-supervisor.md: paths added ['native/armlink/edubotics_armlink/__main__.py', 'native/armlink/edubotics_armlink/teleop.py']",
+  ".claude/rules/native-station-supervisor.md: mentions added ['robotis_ai_setup/tests/test_native_armlink_teleop.py']",
+  ".claude/rules/native-station-supervisor.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

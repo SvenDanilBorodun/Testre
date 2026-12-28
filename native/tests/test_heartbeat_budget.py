@@ -80,6 +80,10 @@ def test_the_numbers_are_the_code_s_own():
     assert link_iface.REQUEST_S == 2.0 and "\nBEFORE_S = 1.5 " in torque and "\nSEEN_S = 0.1 " in torque
     assert budget._POWER_S == 1.5 + link_iface.REQUEST_S + 0.1
     assert "\nNODE_BEFORE_S = 0.5 " in torque and 0.5 + link_iface.REQUEST_S + 0.1 < 3.0 - 0.3, "the node gives it 3.0 s"
+    assert "\nREADING_S = 1.2 " in torque
+    rail = link_iface.REQUEST_S + 1.2 + link_iface.REQUEST_S
+    assert [budget.GROUPS[name].worst_block_s for name in ("bridge:rail", "bridge:svc", "bridge:tick")] == pytest.approx(
+        [rail, budget._POWER_S + 1.2 + 2.25 + 1.2 + 0.6 + rail, budget._POWER_S + rail + link_iface.REQUEST_S])
 
 
 @pytest.fixture
@@ -108,7 +112,7 @@ def test_the_bridge_has_the_four_groups_of_the_table(with_the_bridge):
 
 
 def beats_beside(with_the_bridge, members: dict, seconds: float) -> list:
-    """The moments of the heartbeats while each member sleeps in its kind of group, all begun together."""
+    """The moments of the heartbeats while each member sleeps in its kind of group, all begun together, and when it was over."""
     from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 
     with with_the_bridge() as rig:
@@ -135,7 +139,7 @@ def beats_beside(with_the_bridge, members: dict, seconds: float) -> list:
         together.set()
         rig.until(lambda: len(inside) == sum(members.values()))
         time.sleep(seconds + 0.5)
-        return [call.at for call in rig.link.calls if call.what == "heartbeat" and call.at >= begun]
+        return [*(call.at for call in rig.link.calls if call.what == "heartbeat" and call.at >= begun), time.monotonic()]
 
 
 @pytest.mark.stack

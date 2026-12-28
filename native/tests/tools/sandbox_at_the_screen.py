@@ -11,6 +11,9 @@ A window of ours stands in for the app. A Python and a Java program then try to 
 there, to take the keyboard and to read the screen: **first without the sandbox, as the control**, then in it like a student's.
 What the first cannot do proves nothing about the second. What each program says and what the person saw goes into ``sandbox-am-bildschirm.txt`` in the current folder. The keys are counted, never
 kept. ``test_sandbox_at_the_screen.py`` runs both programs without a person, so that this file is not found broken there.
+
+The owner asked for this evening („Note it so we will test it on the bench", 2026-12-23). When it is over and its answer is written
+down, this file and its test go (``docs/decisions/D-20261228-a-slim-room-for-programs.md``).
 """
 
 from __future__ import annotations

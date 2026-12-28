@@ -7,7 +7,7 @@ title: A student program that catches its MemoryError goes on, as today
 supersedes:
 superseded-by:
 amends:
-amended-by:
+amended-by: D-20261228-a-slim-room-for-programs
 ---
 
 # A student program that catches its MemoryError goes on, as today

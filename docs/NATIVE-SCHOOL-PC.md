@@ -94,7 +94,7 @@ Cameras have a runbook of their own: [`native/bench/CAMERAS.md`](../native/bench
 
 | What | Do | Write down |
 |---|---|---|
-| The self-test at the start | tab „System“ after „Umgebung starten“ | nothing said (good) / the sentence |
+| Python and Java, and their wall | start menu, „EduBotics V1 prüfen“, with the app closed | the line „Python- und Java-Programme“ |
 | One Python and one Java program | an example of each | run / the sentence |
 | What a program can do to the screen | `sandbox_at_the_screen.py`, by the build session's word (its first lines say how) | the file `sandbox-am-bildschirm.txt`, kept with this sheet |
 

@@ -1,0 +1,12 @@
+{
+ "date": "2026-12-28",
+ "reason": "Python and Java start at once and nothing is tried before them; the sandbox's rule is rewritten for the slim room (D-20261228-nothing-is-tried-before-a-program, D-20261228-a-slim-room-for-programs)",
+ "changes": [
+  ".claude/rules/native-packaging.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-sandbox.md: mentions removed ['robotis_ai_setup/docker/docker-compose.yml', 'native/tests/test_whose_threads.py']",
+  ".claude/rules/native-sandbox.md: mentions added ['native/host/edubotics_host/selftest.py', 'native/packaging/installer/native_setup.iss', 'docs/decisions/D-20261228-nothing-is-tried-before-a-program.md', 'docs/decisions/D-20261228-a-slim-room-for-programs.md']",
+  ".claude/rules/native-sandbox.md: 27 line(s) removed or changed, 29 added or changed (see git diff)",
+  ".claude/rules/native-station-supervisor.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+  "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

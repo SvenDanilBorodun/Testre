@@ -7,7 +7,7 @@ title: The pipe between a student program and the robot lies outside the contain
 supersedes:
 superseded-by:
 amends:
-amended-by:
+amended-by: D-20261228-nothing-is-tried-before-a-program
 ---
 
 # The pipe between a student program and the robot lies outside the container's folder

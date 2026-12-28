@@ -299,6 +299,12 @@ C4-10c and C6-01b.
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C6-03 — The Windows sandbox: broker, AppContainer, Job Object, trimmed JDK
+- **As built (2026-12-28; it wins over the text below).** Nothing is tried at a broker start („The fallback is a runtime rule“ below):
+  the broker serves at once, nothing starts without the whole room, and `self_test.py` is the installer's check
+  (`D-20261228-nothing-is-tried-before-a-program`). The room is slimmer than the text (`D-20261228-a-slim-room-for-programs`): the
+  installers of both kinds share the app's folder, nobody looks at it again; the disk is looked at instead of the folder's size, 256 MB;
+  one process too many is refused by Windows and ends no program; shared memory has no bound; `multiprocessing`'s pipes and asyncio's
+  processes do not work; broker and programs stand in the normal class. What holds is in `.claude/rules/native-sandbox.md`.
 - **Summary.** Write `native/sandbox/edubotics_sandbox/` — `broker.py` (the supervisor's control protocol,
   reusing `RUN/supervisor.py`'s frames, `Run`, `_LinePump`, `validate_start`, `parse_javac_output` by
   import — revision 7: through a spawn/kill/stage seam added to `RUN/supervisor.py` (`Run._spawn`, `Run._kill`,

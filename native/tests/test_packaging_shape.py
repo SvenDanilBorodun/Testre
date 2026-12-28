@@ -18,9 +18,10 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGING = REPO / "native" / "packaging"
-sys.path[:0] = [str(PACKAGING), str(REPO / "native" / "host"), str(REPO / "native" / "engine")]
+sys.path[:0] = [str(PACKAGING), str(REPO / "native" / "host"), str(REPO / "native" / "engine"), str(REPO / "native" / "protocol")]
 import fetch_firmware  # noqa: E402
 import handed_on  # noqa: E402
+import reference_paths  # noqa: E402
 import release_gate  # noqa: E402
 from edubotics_host import smart_app_control, texts_de  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
@@ -28,7 +29,7 @@ from edubotics_station import policy  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 OURS = (PACKAGING / "installer" / "native_setup.iss").read_text("utf-8-sig")
-THEIRS = (REPO / "robotis_ai_setup" / "installer" / "robotis_ai_setup.iss").read_text("utf-8-sig")
+THEIRS = Path(reference_paths.abspath(reference_paths.WSL_INSTALLER)).read_text("utf-8-sig")
 LAUNCHER = (PACKAGING / "launcher" / "launcher.c").read_text("utf-8")
 WORKFLOW = (REPO / ".github" / "workflows" / "native-build.yml").read_text("utf-8")
 

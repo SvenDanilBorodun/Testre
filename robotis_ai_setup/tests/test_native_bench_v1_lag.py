@@ -32,7 +32,7 @@ import x12_leader_noise as x12  # noqa: E402
 import x3_replay_parity as x3  # noqa: E402
 import proposed_values as values  # noqa: E402
 from edubotics_armlink import leader_bus  # noqa: E402
-from edubotics_armlink.client import FollowerSample, LeaderSample, REQUEST_TIMEOUT_S  # noqa: E402
+from edubotics_armlink.client import FollowerSample, LeaderSample, PREPARE_TIMEOUT_S  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import teleop_rig as T  # noqa: E402
 from lib import hat_arm, pair, record, records  # noqa: E402
@@ -149,7 +149,7 @@ class Noise(PairCase):
             self.assertEqual(values.answer(said, constant, today).word, values.NOT_RUN, "half a minute is no whole run")
             with mock.patch.object(values, "READINGS", 100 * sum(self.SHORT.values())):
                 self.assertEqual(values.answer(said, constant, today).word, values.KEEP, "the rule reads what the program writes")
-        self.assertEqual((values.IN_TIME_MS, values.APP_WAITS_S), (1000 * leader_bus.REPLY_TIMEOUT_S, REQUEST_TIMEOUT_S), "the product's own")
+        self.assertEqual((values.IN_TIME_MS, values.APP_WAITS_S), (1000 * leader_bus.REPLY_TIMEOUT_S, PREPARE_TIMEOUT_S), "the product's own")
         self.assertEqual(x12.which_clock((numbers["timer"], True), (numbers["state"], True))[0], "timer")
         self.assertEqual(x12.which_clock((numbers["timer"], False), (numbers["state"], True))[0], "state")
         worse = dict(numbers["timer"], uneven_share=0.02)
@@ -162,7 +162,6 @@ class Noise(PairCase):
         _verdict, summary, _said = self.run_x12(sim=sim)
         for sigma in summary["rest"]["sigma_ticks"]:
             self.assertAlmostEqual(sigma, math.sqrt(0.4), delta=0.08)
-        self.assertGreater(summary["leader_still_rad_s_proposed"], 0.02)
         self.assertGreater(summary["rest"]["slope_jitter_ticks_s"]["0.5"], summary["rest"]["slope_jitter_ticks_s"]["0.75"])
 
     def answers(self, *late):

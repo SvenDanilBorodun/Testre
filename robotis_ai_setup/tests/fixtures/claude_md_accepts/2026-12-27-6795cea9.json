@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "C5-07: the helper's rule reaches the workers' budget",
+ "changes": [
+  ".claude/rules/inference-hf-worker.md: paths added ['native/engine/edubotics_robot/thread_budget.py']"
+ ]
+}

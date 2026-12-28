@@ -7,32 +7,34 @@
 
 // Which picture of WHICH robot the student app shows. Every robot the app
 // draws is a render of the real URDF (public/omx-urdf, v1-urdf, and
-// open_manipulator_description for the leader arm), and it is the robot
+// open_manipulator_description for the OMX's leader arm; the V1's leader out of
+// its own CAD, which is not in this repository), and it is the robot
 // the student started EduBotics with: the profile id the server sends on
 // /task/status (`taskStatus.robotProfile`). An unknown profile (before the
 // first status tick, or an id this build has no picture for) draws NOTHING —
 // never another robot as a stand-in: a V1 student must not see an OMX.
 //
 // Three kinds of picture live in public/robots/:
-//   * the glyph sheet `glyphs.png`: four 64 px tonal alpha cells (RobotGlyph
+//   * the glyph sheet `glyphs.png`: five 64 px tonal alpha cells (RobotGlyph
 //     paints one with CSS mask-image in `currentColor`, like a Lucide icon);
 //   * the phase pictures, sprite strips and a still: Aufnahme's warm-up and
 //     reset, and the collision modal's (warm-up is one still, reset 24
 //     frames). They exist only for a profile that reaches that screen
-//     (recording and the collision e-stop are `omx_full` only), so
+//     (a recording and the collision e-stop need a leader arm), so
 //     `phasePicture` answers null for every other profile;
 //   * the V1's camera-tower hint strips (`towerHintPicture`, below), which
 //     exist only for `v1_studio`.
 //
-// All of it is rendered by tools/frontend-harness/render-robot-pictures.sh
-// (dev only, deterministic; the tower strips by WP-ART's extension of it,
-// render-tower-hint.sh). The numbers below are that script's output; the
-// robotAssets test reads the shipped files and fails when they drift apart.
+// The V1's phase pictures and its leader's glyph are made by
+// tools/frontend-harness/v1_pictures.py, everything older by a script that is
+// not in this repository (render-robot-pictures.sh; the tower strips by
+// render-tower-hint.sh). The numbers below are their output; the robotAssets
+// test reads the shipped files and fails when they drift apart.
 
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
 /** The cells of public/robots/glyphs.png, left to right. */
-export const GLYPH_ORDER = Object.freeze(['omx_full', 'omx_f', 'v1', 'omx_l']);
+export const GLYPH_ORDER = Object.freeze(['omx_full', 'omx_f', 'v1', 'omx_l', 'v1_l']);
 export const GLYPH_CELL_PX = 64;
 export const GLYPH_FILE = 'glyphs.png';
 
@@ -46,7 +48,7 @@ const GLYPH_OF = Object.freeze({
   arm: Object.freeze({
     omx_full: 'omx_f', omx_follower: 'omx_f', v1_studio: 'v1',
   }),
-  leader: Object.freeze({ omx_full: 'omx_l' }),
+  leader: Object.freeze({ omx_full: 'omx_l', v1_studio: 'v1_l' }),
 });
 
 /** The glyph cell name for a profile id and part, or null (unknown → no picture). */
@@ -81,6 +83,22 @@ export const PHASE_PICTURES = Object.freeze({
     collision: strip('collision-omx_full.webp', 1, 440, 277, {
       ghost: [0.7133, 0.7234],
       obstacle: [0.6073, 0.5846],
+    }),
+  }),
+  v1_studio: Object.freeze({
+    // The Leader waits in its holder, which is the Grundstellung; `handle` is between its two rings.
+    warmup: strip('rec-warmup-v1_studio.webp', 1, 400, 199, {
+      follower: [0.6075, 0.5041],
+      handle: [0.4155, 0.3056],
+      leader: [0.1828, 0.6772],
+    }),
+    // `home` is under the Leader's base: the arm the student takes back.
+    reset: strip('rec-reset-v1_studio.webp', 24, 400, 208, {
+      home: [0.1828, 0.6908],
+    }),
+    collision: strip('collision-v1_studio.webp', 1, 440, 277, {
+      ghost: [0.7662, 0.7496],
+      obstacle: [0.67, 0.6236],
     }),
   }),
 });

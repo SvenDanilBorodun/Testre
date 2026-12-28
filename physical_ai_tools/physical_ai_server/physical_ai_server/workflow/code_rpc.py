@@ -811,6 +811,12 @@ class RunSession:
         self.frames_decoded = 0
         self.exit_info: dict | None = None
         self._lock = threading.Lock()
+        # The line the page lights up: the newest that came too soon after the
+        # last, and the timer that sends it. Whoever sends one holds the lock,
+        # and so does mark_over: behind it no line goes out.
+        self._line_lock = threading.Lock()
+        self._line_waits: str | None = None
+        self._line_timer: threading.Timer | None = None
         self._conns: list[socket.socket] = []
         # Windows: the run's own data pipe and the name the student process
         # opens it by (listen); a unix-socket run shares the server's socket.
@@ -932,14 +938,16 @@ class RunSession:
 
     def mark_over(self) -> None:
         """The program has ended: every wait of a call still in flight stops
-        (through the wrapped ctx.should_stop). Idempotent, any thread."""
-        self.over.set()
+        (through the wrapped ctx.should_stop), and no line lights up any more:
+        the run's last word is told next. Idempotent, any thread."""
+        with self._line_lock:
+            self.over.set()
 
     def close(self) -> None:
         """Retire the token, drop every connection, drain and join the worker,
         then give ctx.should_stop back (after the join: a worker still ending
         its wait keeps reading True)."""
-        self.over.set()
+        self.mark_over()
         self.closed.set()
         self._server._forget(self)
         if self.listener is not None:
@@ -1018,7 +1026,7 @@ class RunSession:
         if name == '__hello':
             return _ok(rid, None)
         if name == '__line':
-            self._emit_running(args[0], args[1])
+            self._emit_line(args[0], args[1])
             return _ok(rid, None)
         if name == '__vars':
             self._emit_changed_vars(args[2])
@@ -1044,22 +1052,53 @@ class RunSession:
                 out[key] = value[:cap]
         return out
 
-    def _emit_running(self, file: str | None, line: int | None) -> None:
-        """``on_block_change("<file>:L<line>", 'running', 0.0)`` at most every
-        ``CODE_STATUS_MIN_INTERVAL_S`` (B13: never per line)."""
+    def _emit_line(self, file: str | None, line: int | None) -> None:
+        """Where the program is, for the page, as ``"<file>:L<line>"``: at most
+        every ``CODE_STATUS_MIN_INTERVAL_S`` (B13: never per line). A line that
+        comes sooner waits, and of those that wait the newest goes out: behind a
+        quick command stands the slow one, and its line has to be lit while the
+        arm moves. A program that is held shows the line it stands on at once."""
         if file is None or line is None:
             return
-        now = time.monotonic()
-        with self._lock:
-            last = float(getattr(self.ctx, 'code_status_last_emit', 0.0) or 0.0)
-            if now - last < CODE_STATUS_MIN_INTERVAL_S:
+        block_id = f'{file}:L{line}'
+        with self._line_lock:
+            if self._is_held():
+                self._send_line(block_id, 'paused')
                 return
-            try:
-                self.ctx.code_status_last_emit = now
-            except Exception:  # noqa: BLE001 — a stub ctx without the field
-                pass
+            last = float(getattr(self.ctx, 'code_status_last_emit', 0.0) or 0.0)
+            too_soon_s = last + CODE_STATUS_MIN_INTERVAL_S - time.monotonic()
+            if self._line_timer is None and too_soon_s <= 0:
+                self._send_line(block_id, 'running')
+                return
+            self._line_waits = block_id
+            if self._line_timer is None:
+                self._line_timer = threading.Timer(too_soon_s, self._line_is_due)
+                self._line_timer.daemon = True
+                self._line_timer.start()
+
+    def _line_is_due(self) -> None:
+        with self._line_lock:
+            block_id, self._line_timer = self._line_waits, None
+            if block_id is not None:
+                self._send_line(block_id, 'paused' if self._is_held() else 'running')
+
+    def _is_held(self) -> bool:
+        is_paused = getattr(self.ctx, 'is_paused', None)
+        return callable(is_paused) and bool(is_paused())
+
+    def _send_line(self, block_id: str, phase: str) -> None:
+        """Under ``_line_lock``. Nothing that waited comes behind it, and
+        nothing at all behind the end or a stop: the page would take a line for
+        a program that runs."""
+        self._line_waits = None
+        if self.over.is_set() or self.ctx.should_stop():
+            return
         try:
-            self.on_block_change(f'{file}:L{line}', 'running', 0.0)
+            self.ctx.code_status_last_emit = time.monotonic()
+        except Exception:  # noqa: BLE001 — a stub ctx without the field
+            pass
+        try:
+            self.on_block_change(block_id, phase, 0.0)
         except Exception:  # noqa: BLE001 — status is observability, never control
             _log.debug('on_block_change raised', exc_info=True)
 
@@ -1077,8 +1116,9 @@ class RunSession:
         robot call of any thread."""
         ctx = self.ctx
         block_id = f'{file}:L{line}'
+        with self._line_lock:
+            self._send_line(block_id, 'paused')
         try:
-            self.on_block_change(block_id, 'paused', 0.0)
             ctx.log(f'Haltepunkt erreicht: {block_id}')
         except Exception:  # noqa: BLE001
             _log.debug('paused status raised', exc_info=True)
@@ -1337,7 +1377,7 @@ class RunSession:
             job.reply = _err(rid, 'robot', RUN_STOPPED_DE)
             return
         try:
-            self._emit_running(job.file, job.line)
+            self._emit_line(job.file, job.line)
             self.ctx.wait_if_paused()
             # The Blockly contract (interpreter._exec_chain polls should_stop
             # before every statement) holds here too: a call queued after

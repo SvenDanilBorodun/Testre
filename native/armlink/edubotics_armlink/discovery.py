@@ -97,6 +97,7 @@ class DiscoveryResult(NamedTuple):
     follower: Optional[FollowerLink]     # kept open whenever a board was found and kept (see ``discover``)
     leader: Optional[LeaderLink]
     ports: tuple
+    leader_missing: tuple = ()           # the servos that do not answer of a leader found in part
 
 
 def list_usb_ports():
@@ -112,7 +113,13 @@ def candidates(ports) -> list:
 
 
 # ── step 1: a Feetech bus ────────────────────────────────────────────────────
-def scan_feetech(bus) -> str:
+class Feetech(NamedTuple):
+    """``missing``: the servos of a leader found in part that do not answer; none when all do and one is no leader's."""
+    kind: str
+    missing: tuple = ()
+
+
+def scan_feetech(bus) -> Feetech:
     """PING ids 11–16 and 1–6 on ``bus`` (a port opened at 1 Mbaud): ``leader``, ``leader_partial``,
     ``follower_ids`` or ``silent``. One answer that comes late makes no leader a partial one (``Questions``)."""
     asked = Questions(bus)
@@ -120,12 +127,12 @@ def scan_feetech(bus) -> str:
     leader_ok = [sid for sid in leader_seen if asked.read_u16(sid, REG_MODEL) in spec.LEADER_ACCEPTED_MODELS]
     follower_seen = sum(1 for sid in FOLLOWER_IDS if bus.ping(sid))
     if follower_seen:
-        return "follower_ids"
+        return Feetech("follower_ids")
     if len(leader_ok) == len(LEADER_IDS):
-        return "leader"
+        return Feetech("leader")
     if leader_seen:
-        return "leader_partial"
-    return "silent"
+        return Feetech("leader_partial", tuple(sid for sid in LEADER_IDS if sid not in leader_seen))
+    return Feetech("silent")
 
 
 # ── step 2: a board ──────────────────────────────────────────────────────────
@@ -177,6 +184,7 @@ class _Found(NamedTuple):
     bus: Optional[lb.LeaderBus] = None   # a leader's
     client: Optional[bc.BoardClient] = None
     hello_ack: Optional[dict] = None
+    missing: tuple = ()                  # of a leader found in part
 
 
 def _classify(device, opener, clock, client_factory) -> _Found:
@@ -205,7 +213,7 @@ def let_go(port) -> None:
 
 def _ask(device, transport, clock, client_factory) -> _Found:
     bus = lb.LeaderBus(transport, clock=clock)
-    kind = scan_feetech(bus)
+    kind, missing = scan_feetech(bus)
     if kind == "leader":
         return _Found(PortVerdict(device, kind), bus)
     if kind == "silent" and probe_board(transport, clock) is not None:
@@ -216,7 +224,7 @@ def _ask(device, transport, clock, client_factory) -> _Found:
             return _Found(PortVerdict(device, "board_refused", result.code))
         return _Found(PortVerdict(device, "board"), client=client, hello_ack=result.hello_ack)
     bus.close()
-    return _Found(PortVerdict(device, kind))
+    return _Found(PortVerdict(device, kind), missing=missing)
 
 
 def discover(*, ports: Optional[Callable] = None, opener: Optional[Callable] = None, clock=_clock.SYSTEM,
@@ -272,7 +280,8 @@ def discover(*, ports: Optional[Callable] = None, opener: Optional[Callable] = N
         leader_code = "leader_fingerprint" if "leader_partial" in kinds else "leader_absent"
     for extra in leaders[1 if leader is not None else 0:]:
         extra.bus.close()
-    return DiscoveryResult(follower_code, leader_code, follower, leader, tuple(f.verdict for f in found))
+    missing = next((f.missing for f in found if f.missing), ()) if leader_code == "leader_fingerprint" else ()
+    return DiscoveryResult(follower_code, leader_code, follower, leader, tuple(f.verdict for f in found), missing)
 
 
 def open_for_update(device: str, *, opener: Optional[Callable] = None, clock=_clock.SYSTEM,
@@ -304,10 +313,11 @@ def _has_its_own_six(hello_ack) -> bool:
 class LeaderScan:
     """While no leader is found: every ``LEADER_RESCAN_S`` (at the first ``poll`` at once), step 1 on every
     candidate the arm link does not own. ``on_event(code)`` hears ``leader_ok`` when one appears and
-    ``leader_lost`` when ``lost()`` reports it gone."""
+    ``leader_lost`` when ``lost()`` reports it gone. ``missing``: the servos that did not answer of a leader the last
+    scan found in part, a loose cable for the most part; the app is told of them."""
 
     def __init__(self, *, owned: Callable, ports: Optional[Callable] = None, opener: Optional[Callable] = None,
-                 clock=_clock.SYSTEM, on_event: Optional[Callable] = None, leader: Optional[LeaderLink] = None):
+                 clock=_clock.SYSTEM, on_event: Optional[Callable] = None, leader: Optional[LeaderLink] = None, missing: tuple = ()):
         self._owned = owned
         self._ports = ports or list_usb_ports
         self._opener = opener or (lambda device, baudrate: open_serial(device, baudrate, clock))
@@ -315,6 +325,7 @@ class LeaderScan:
         self._on_event = on_event or (lambda code: None)
         self._next_ns = None
         self.leader = leader
+        self.missing = missing
 
     def poll(self) -> Optional[LeaderLink]:
         """Scan if one is due; the leader found now, else None."""
@@ -324,7 +335,7 @@ class LeaderScan:
         if self._next_ns is not None and now < self._next_ns:
             return None
         self._next_ns = now + int(LEADER_RESCAN_S * _NS_PER_S)
-        owned = set(self._owned())
+        owned, missing = set(self._owned()), ()
         for device in candidates(self._ports()):
             if device in owned:
                 continue
@@ -333,15 +344,17 @@ class LeaderScan:
             except OSError:
                 continue
             try:
-                kind = scan_feetech(bus)
+                kind, missing_here = scan_feetech(bus)
             except OSError as exc:
                 log.warning("%s went while it was asked for a leader: %s", device, exc)
-                kind = "error"
+                kind, missing_here = "error", ()
             if kind == "leader":
-                self.leader = LeaderLink(device, bus)
+                self.leader, self.missing = LeaderLink(device, bus), ()
                 self._on_event("leader_ok")
                 return self.leader
+            missing = missing or missing_here
             let_go(bus)
+        self.missing = missing
         return None
 
     def lost(self) -> None:

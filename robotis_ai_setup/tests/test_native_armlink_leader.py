@@ -182,7 +182,7 @@ class LeaderFingerprint(unittest.TestCase):
                         clock.monotonic_ns = stands_still
                         bus, asked = lb.LeaderBus(Transport(port, clock), clock=clock), port.asked
                         if scan:
-                            self.assertEqual(discovery.scan_feetech(bus), "leader")
+                            self.assertEqual(discovery.scan_feetech(bus), ("leader", ()))
                         else:
                             self.assertEqual(L.fingerprint(bus), L.OK)
                             self.assertEqual(len(asked), 60, "nothing is asked twice for it")

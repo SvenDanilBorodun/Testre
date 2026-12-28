@@ -93,6 +93,7 @@ def test_a_student_s_press_brings_the_real_arm_home(arm):
     assert sorted(answer["success"] for answer in answers) == [False, False, True]
     assert tier.state("active")["message"] == "Der Roboter ist aktiv."
     assert board.goals() == pytest.approx(HOME, abs=0.002)
+    tier.until(lambda: tier.said("arm_state")[-1]["torqued"])     # its servos are read apart, and on a full PC a little later
     row = tier.said("arm_state")[-1]
     assert (row["follower_state"], row["follower_code"], row["leader_state"], row["torqued"]) == ("ok", "ok", "absent", True)
     assert tier.call("/v1/set_torque", data=False)["success"]

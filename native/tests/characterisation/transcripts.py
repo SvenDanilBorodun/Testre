@@ -345,8 +345,8 @@ CASES = {
 INTENTIONAL_CASES: dict = {}
 # One property of a case that differs on purpose: (case, property, key) -> (the robot tier's value, its INTENTIONAL.py
 # entry). It must still occur with that value (else the entry fails: remove it).
-_NOBODY_LEADS = {"success": False, "message": "Zum Aufnehmen muss der Leader-Arm den Roboterarm führen, und er ist gerade "
-                 "ausgeschaltet. Schalte ihn im Roboter Studio ein, dann kannst du aufnehmen."}
+_NOBODY_LEADS = {"success": False, "message": "Zum Aufnehmen muss der Leader-Arm den Roboterarm führen, und das tut er gerade "
+                 "nicht. Schalte ihn im Roboter Studio ein, dann kannst du aufnehmen."}
 _NOTHING_RUNS = {"success": False, "message": "Gerade läuft keine Aufnahme."}
 NO_LEADER_SENDS = ("Der Leader-Arm sendet keine Daten — bitte den Leader-Arm verbinden und den Roboter auf der Startseite "
                    "aktivieren.")

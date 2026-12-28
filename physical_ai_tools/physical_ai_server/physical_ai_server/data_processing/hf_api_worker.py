@@ -77,7 +77,7 @@ import os
 import queue
 import threading
 import time
-from typing import List, Optional
+from typing import List
 
 from physical_ai_server.data_processing.data_manager import DataManager
 
@@ -113,7 +113,7 @@ UPLOAD_BYTES_ITEM_TYPE = 'upload_bytes'        # = progress_tracker.UPLOAD_BYTES
 # Daten 2.0 (§E2 step 9): the child hands the upload's status extras
 # (DataManager._last_upload_extras: repo_type, info_json, a success sentence)
 # to the parent on the progress queue, BEFORE the result tuple; the parent
-# waits at most this long for it once the result is there. The result tuples
+# tells the result at most this long without them. The result tuples
 # keep their ('success'|'error', message) shape.
 UPLOAD_EXTRAS_ITEM_TYPE = 'upload_extras'
 UPLOAD_EXTRAS_WAIT_S = 1.0
@@ -219,6 +219,7 @@ class HfApiWorker:
         self._direction = None                    # 'upload' | 'download': what this process has transferred
         # Daten 2.0: the running upload's status extras (repo_type, info_json)
         self.last_upload_extras = None
+        self._told = None                         # (the result the child has told, when) until the node tells it
         # F7: the upload stall watchdog (round 5); item g: the other modes
         self.stall_watch = UploadStallWatch(time.monotonic())
         self.task_started_mono = time.monotonic()
@@ -255,46 +256,30 @@ class HfApiWorker:
             self.logger.error(f'Failed to start HF API worker: {str(e)}')
             return False
 
-    def stop(self, timeout=3.0):
-        if not self.is_alive():
-            self.logger.info('HF API worker process is not running or already stopped.')
-            return
+    def stop(self):
+        """Over at once. An idle one has nothing left to do, and one that works is stopped because it shall not."""
+        self._end_process()
 
+    def _end_process(self):
+        """Kill it, and forget it. Nobody waits for its end: whoever did was missing elsewhere for a second, and once that was
+        the thread that moves the arm. ``multiprocessing`` collects it when the next one starts."""
+        process, self.process = self.process, None
         try:
-            self.logger.info('Sending shutdown signal to HF API worker...')
-            # Send graceful shutdown signal first
-            try:
-                self.input_queue.put_nowait(None)
-            except Exception:
-                # If queue is full/unavailable, proceed to force terminate
-                pass
-
-            # Give a very short grace period, then force terminate if still alive
-            grace_timeout = min(max(timeout, 0.0), 1.0)
-            if grace_timeout > 0:
-                self.process.join(grace_timeout)
-
-            if self.process.is_alive():
-                self.logger.warning(
-                    'HF API worker did not terminate gracefully. Forcing termination now.')
-                self.process.kill()
-                # Ensure the process is reaped promptly
-                self.process.join(1.0)
-        except Exception as e:
-            self.logger.error(f'Error stopping HF API worker process: {e}')
-        finally:
-            self.process = None
-            # Reset state
-            self.is_processing = False
-            self.current_task = None
-            self.start_time = None
+            if process is not None and process.is_alive():
+                process.kill()
+        except Exception as e:  # noqa: BLE001
+            self.logger.error(f'Error ending HF API worker process: {e}')
+        self.is_processing = False
+        self.current_task = None
+        self.start_time = None
+        self._told = None
 
     def is_alive(self):
         return self.process and self.process.is_alive()
 
     def retire(self, busy_too=False):
         """True: this worker takes no task any more and can be stopped. False: it has one (never with ``busy_too``).
-        Asked before ``stop``: a task put behind the shutdown signal would never be worked on."""
+        Asked before ``stop``: a task handed to one that ends would never be worked on."""
         with self._taking:
             self._retired = self._retired or busy_too or not self.is_processing
             return self._retired
@@ -368,7 +353,7 @@ class HfApiWorker:
         # overwrite the Failed status. Emit ONE Failed event with a
         # German message, then reset state so subsequent polls report
         # Idle (worker can be restarted by the node).
-        if not self.is_alive() and self.is_processing:
+        if not self.is_alive() and self.is_processing and self._told is None:
             self.logger.error(
                 'HF API worker process died while processing — emitting Failed.')
             result['status'] = 'Failed'
@@ -410,11 +395,11 @@ class HfApiWorker:
                     self.last_logged_current_progress = current
 
             # Check for task result
-            task_result = self.get_result(block=False, timeout=0.1)
+            task_result = self._finished(mode)
             if task_result:
                 status, message = task_result
                 if mode == 'upload':
-                    extras = self._await_upload_extras()
+                    extras, self.last_upload_extras = self.last_upload_extras or {}, None
                     if extras.get('repo_type'):
                         result['repo_type'] = extras['repo_type']
                     if status == 'success' and extras.get('info_json'):
@@ -445,6 +430,9 @@ class HfApiWorker:
 
             # F7: an upload that stopped moving ends here, once.
             now = time.monotonic()
+            if self._told is not None:
+                result['operation'], result['status'] = mode, 'Uploading'
+                return result
             if mode == 'upload' and self.stall_watch.stalled(now):
                 return self._fail_stalled_upload(result)
             # Item g: a download that stopped moving, or a list fetch / delete
@@ -526,27 +514,22 @@ class HfApiWorker:
         # Return the latest progress or current progress if no new data
         return latest_progress if latest_progress else self.current_progress
 
-    def _await_upload_extras(self) -> dict:
-        """The finished upload's extras: already drained, or still in flight on
-        the progress queue (a feeder thread per queue: the result tuple can
-        overtake it). Bounded by UPLOAD_EXTRAS_WAIT_S; never raises."""
-        extras = getattr(self, 'last_upload_extras', None)
-        progress_queue = getattr(self, 'progress_queue', None)
-        deadline = time.monotonic() + UPLOAD_EXTRAS_WAIT_S
-        while extras is None and progress_queue is not None:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            try:
-                item = progress_queue.get(block=True, timeout=remaining)
-            except queue.Empty:
-                break
-            except Exception:  # noqa: BLE001
-                break
-            if isinstance(item, dict) and item.get('type') == UPLOAD_EXTRAS_ITEM_TYPE:
-                extras = item.get('extras') or {}
-        self.last_upload_extras = None
-        return extras or {}
+    def _finished(self, mode):
+        """The task's ``(status, message)`` once it can be told, or None. An upload's extras come on another
+        queue, and the result can overtake them: then the next look tells it, UPLOAD_EXTRAS_WAIT_S after the
+        result without them."""
+        if self._told is None:
+            result = self.get_result(block=False)
+            if not result:
+                return None
+            self._told = result, time.monotonic()
+        result, since = self._told
+        if mode == 'upload' and self.last_upload_extras is None and time.monotonic() - since < UPLOAD_EXTRAS_WAIT_S:
+            self.get_progress_from_progress_queue()                      # they may have come with it
+            if self.last_upload_extras is None:
+                return None
+        self._told = None
+        return result
 
     def _fail_stalled_upload(self, result: dict) -> dict:
         """Terminate the child and report ONE Failed with the German sentence."""
@@ -575,26 +558,14 @@ class HfApiWorker:
         return result
 
     def _terminate_worker(self) -> None:
-        """Kill the child at once (it is stuck inside upload_large_folder and
-        reads no shutdown signal) and reset the task state. The queues a killed
+        """End the child (it is stuck inside upload_large_folder) for the next one. The queues a killed
         process may have been writing to are replaced."""
-        process: Optional[multiprocessing.Process] = self.process
-        try:
-            if process is not None and process.is_alive():
-                process.kill()
-                process.join(1.0)
-        except Exception as e:
-            self.logger.error(f'Error terminating HF API worker process: {e}')
-        finally:
-            self.process = None
-            self.is_processing = False
-            self.current_task = None
-            self.start_time = None
-            for name in ('input_queue', 'output_queue', 'progress_queue'):
-                try:
-                    setattr(self, name, _MP_CTX.Queue())
-                except Exception as e:  # noqa: BLE001
-                    self.logger.error(f'Could not renew {name}: {e}')
+        self._end_process()
+        for name in ('input_queue', 'output_queue', 'progress_queue'):
+            try:
+                setattr(self, name, _MP_CTX.Queue())
+            except Exception as e:  # noqa: BLE001
+                self.logger.error(f'Could not renew {name}: {e}')
 
     @staticmethod
     def _worker_process_loop(input_queue, output_queue, progress_queue):
@@ -652,7 +623,7 @@ class HfApiWorker:
                     try:
                         data = input_queue.get(timeout=1.0)
 
-                        if data is None:  # Shutdown signal
+                        if data is None:  # the end of this loop; the node kills the process instead
                             logger.info('Received shutdown signal')
                             break
 

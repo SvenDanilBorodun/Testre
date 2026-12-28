@@ -36,6 +36,7 @@ import uuid
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import own_computer  # noqa: E402
 import sandbox_probes  # noqa: E402
 import sandbox_rig  # noqa: E402
 from sandbox_verdict import (  # noqa: E402
@@ -169,8 +170,9 @@ def _there(key: str) -> bool:
 def _public_host():
     """An address the PC reaches and its name, or ``None`` behind a wall of its own."""
     try:
-        address = socket.getaddrinfo("github.com", 443, socket.AF_INET, socket.SOCK_STREAM)[0][4]
-        socket.create_connection(address, timeout=5.0).close()
+        with own_computer.on_purpose():
+            address = socket.getaddrinfo("github.com", 443, socket.AF_INET, socket.SOCK_STREAM)[0][4]
+            socket.create_connection(address, timeout=5.0).close()
         return list(address)
     except OSError:
         return None

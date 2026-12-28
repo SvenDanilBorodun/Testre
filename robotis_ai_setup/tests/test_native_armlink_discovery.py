@@ -245,7 +245,7 @@ class Discovery(DiscoveryCase):
         self.world.add_board("COM3")
         self.world.add_adapter("COM4", bus)
         result = self.discover()
-        self.assertEqual(result.leader_code, "leader_fingerprint")
+        self.assertEqual((result.leader_code, result.leader_missing), ("leader_fingerprint", ()), "each of them answers")
         self.assertIsNone(result.leader)
         self.assertIn(D.PortVerdict("COM4", "leader_partial"), result.ports)
 
@@ -373,21 +373,21 @@ class OneAnswerThatIsMissing(DiscoveryCase):
         return D.scan_feetech(lb.LeaderBus(Transport(port, clock), clock=clock)), port
 
     def test_it_makes_no_leader_a_partial_one(self):
-        kind, port = self.scanned(lambda n: 0.0)
-        self.assertEqual((kind, len(port.asked)), ("leader", 18))
+        found, port = self.scanned(lambda n: 0.0)
+        self.assertEqual((found, len(port.asked)), (("leader", ()), 18))
         for at in range(12):                                    # the six of 11–16, then their models
             for late in (None, 0.021, 0.060):
                 with self.subTest(question=at, late=late):
-                    self.assertEqual(self.scanned(lambda n: late if n == at else 0.0)[0], "leader")
+                    self.assertEqual(self.scanned(lambda n: late if n == at else 0.0)[0], ("leader", ()))
 
     def test_a_servo_that_stays_silent_does(self):
         bus = leader_bus()
         bus.set_silent(16)
-        self.assertEqual(self.scanned(lambda n: 0.0, bus)[0], "leader_partial")
+        self.assertEqual(self.scanned(lambda n: 0.0, bus)[0], ("leader_partial", (16,)))
 
     def test_a_silent_port_is_asked_nothing_twice(self):
-        kind, port = self.scanned(lambda n: None)
-        self.assertEqual((kind, len(port.asked)), ("silent", 12))
+        found, port = self.scanned(lambda n: None)
+        self.assertEqual((found, len(port.asked)), (("silent", ()), 12))
         self.assertLess(port.bus.clock.now_us, 400_000, "nor waited for: most ports have no leader")
 
 

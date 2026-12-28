@@ -46,10 +46,13 @@ def driver():
     return driver.node
 
 
-def ask_for_home(rig, name="/v1/home"):
-    from std_srvs.srv import Trigger
-
-    return rig.call(Trigger, name)
+def goes_home(rig):
+    """The way home as a press begins it, without the card: a ``Glide``."""
+    home = rig.bridge.home
+    since = home.set_out()
+    refusal = home.begin(since)
+    assert refusal is None, refusal
+    return home.glide(since, lambda reading: "")
 
 
 def past_the_tower() -> list:
@@ -64,8 +67,7 @@ def past_the_tower() -> list:
 
 
 @pytest.mark.parametrize("where", ["at the tower", "in the table"])
-@pytest.mark.parametrize("asked_by", ["the student", "/v1/home", "/edubotics/home_arm"])
-def test_a_refused_glide_calls_no_link_method_and_keeps_torque(tower, where, asked_by):
+def test_a_refused_glide_calls_no_link_method_and_keeps_torque(tower, where):
     pose = past_the_tower() if where == "at the tower" else INTO_THE_TABLE
     sentence = driver().TOWER_GLIDE_REFUSAL_DE if where == "at the tower" else driver().BOOT_HOME_FLOOR_REFUSAL_DE
     with rig_at(pose) as rig:
@@ -73,13 +75,9 @@ def test_a_refused_glide_calls_no_link_method_and_keeps_torque(tower, where, ask
         rig.link.latch("stop_key")
         rig.until(lambda: rig.states[-1]["state"] == "failed")
         before = rig.asked()
-        if asked_by == "the student":
-            assert rig.activate().success, "the way home is judged after the press was answered"
-            rig.until(lambda: rig.states[-1]["message"] == sentence)
-            assert rig.states[-1]["state"] == "failed"
-        else:
-            answer = ask_for_home(rig, asked_by)
-            assert (answer.success, answer.message) == (False, sentence)
+        assert rig.activate().success, "the way home is judged after the press was answered"
+        rig.until(lambda: rig.states[-1]["message"] == sentence)
+        assert rig.states[-1]["state"] == "failed"
         time.sleep(0.2)
         assert rig.asked() == before, "the latch stands: no program moves an arm that no activation has freed"
         now = rig.bridge.readings.newest
@@ -119,19 +117,16 @@ def test_a_joint_that_cannot_be_pulled_in_is_judged_at_once(tower):
         assert "trajectory" not in [what for what, _ in rig.asked()]
 
 
-@pytest.mark.parametrize("name", ["/v1/home", "/edubotics/home_arm"])
-def test_the_glide_is_the_driver_s_own_and_one_message(name):
+def test_the_glide_is_the_driver_s_own_and_one_message():
     with rig_at(START) as rig:
         rig.ready()
-        answer = ask_for_home(rig, name)
-        assert (answer.success, answer.message) == (True, "")
+        assert goes_home(rig).refused_de == ""
         what, (names, points, purpose) = rig.asked()[-1]
         assert (what, purpose, len(points)) == ("trajectory", "home", 150)
         assert names == list(driver().JOINT_NAMES)
         planned = driver().build_boot_home(START)
         assert points == [(at, list(pose)) for pose, at in planned]
         rig.until(lambda: list(rig.bridge.readings.newest.position) == pytest.approx(HOME))
-        assert rig.states[-1]["state"] == "idle", "it activates nothing"
 
 
 def test_a_limp_arm_is_energised_once_and_judged_by_a_new_reading():
@@ -142,7 +137,7 @@ def test_a_limp_arm_is_energised_once_and_judged_by_a_new_reading():
         assert rig.call(SetBool, "/v1/set_torque", data=False).success
         rig.until(lambda: rig.bridge.readings.newest.state == "limp")
         before = len(rig.asked())
-        assert ask_for_home(rig).success
+        assert goes_home(rig).generation is not None
         assert [what for what, _ in rig.asked()[before:]] == ["energise", "trajectory"]
 
 
@@ -154,10 +149,9 @@ def test_without_a_new_reading_there_is_no_glide():
         rig.link.sampling = False
         time.sleep(0.05)
         before = rig.asked()
-        answer = ask_for_home(rig)
         from edubotics_robot.arm_bridge import driver as library
 
-        assert (answer.success, answer.message) == (False, library.agent.MSG_NO_JOINTS)
+        assert goes_home(rig) == (None, library.agent.MSG_NO_JOINTS)
         assert rig.asked() == before
 
 
@@ -166,12 +160,12 @@ def test_a_program_that_moves_the_arm_meanwhile_is_not_glided_over():
     from bridge_rig import message
 
     with rig_at(START) as rig:
-        rig.ready()
+        rig.free()
         since = rig.bridge.home.set_out()
         refusal = rig.bridge.home.begin(since)
         rig.server.rail.publish(message([(0.5, NEXT := [0.3, *START[1:]])]))
         rig.until(lambda: rig.asked()[-1][0] == "trajectory")
-        glide = rig.bridge.home.glide(since)
+        glide = rig.bridge.home.glide(since, lambda reading: "")
         assert refusal is None and glide.generation is None and glide.refused_de == ""
         time.sleep(0.6)
         assert [given[2] for what, given in rig.asked() if what == "trajectory"] == ["program"]
@@ -202,7 +196,7 @@ def test_the_second_try_is_judged_like_the_first(tower):
                                       setattr(rig.link, "state", "hold") if now - rig.link._begun > 1 else None)
         rig.link.position = list(START)
         assert rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation, rig.bridge.readings.stops)[0]
-        said = rig.bridge.home.arrived(rig.bridge.rail.generation)
+        said = rig.bridge.home.arrived(rig.bridge.rail.generation).warning_de
         assert said.startswith("[WARNUNG] Grundstellung nicht erreicht") and "Tischplatte" in said
         assert len([what for what, _ in rig.asked() if what == "trajectory"]) == 1
 
@@ -217,25 +211,6 @@ def stuck_at(rig, position) -> None:
     rig.link._move = ends
 
 
-@pytest.mark.parametrize("arrives", [True, False])
-def test_a_way_home_that_a_service_asked_for_is_checked_in_the_protokoll(monkeypatch, capfd, arrives):
-    """Nobody waits for the service that long, and no card is about it."""
-    from edubotics_robot.arm_bridge import home
-
-    monkeypatch.setattr(driver().build_boot_home, "__defaults__", (0.2, 50.0))
-    monkeypatch.setattr(home, "CHECKED_AFTER_S", 0.4)
-    with rig_at(START) as rig:
-        rig.ready()
-        if not arrives:
-            stuck_at(rig, [0.0, 1.2, *START[2:]])
-        assert ask_for_home(rig).success
-        time.sleep(1.6)
-        from edubotics_robot.arm_bridge import driver as library
-
-        incomplete = library.agent.MSG_HOME_INCOMPLETE
-    assert capfd.readouterr().err.count(incomplete) == (0 if arrives else 1)
-
-
 @pytest.mark.parametrize("second, said", [("latched", "its sentence"), ("overtaken", None)])
 def test_a_second_try_the_board_does_not_take_ends_the_check(monkeypatch, second, said):
     import fake_link
@@ -248,7 +223,8 @@ def test_a_second_try_the_board_does_not_take_ends_the_check(monkeypatch, second
         generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.2, START)], rig.bridge.rail.generation, rig.bridge.readings.stops)
         assert refusal is None
         rig.link.answer("trajectory", second)
-        assert rig.bridge.home.arrived(generation) == (said and fake_link.sentence(second))
+        ended = rig.bridge.home.arrived(generation)
+        assert ended is None if said is None else (ended.refused_de, ended.warning_de) == (fake_link.sentence(second), "")
         assert sum(what == "trajectory" for what, _ in rig.asked()) == 2
 
 
@@ -256,8 +232,8 @@ def test_whoever_takes_the_rail_ends_the_check_of_the_arrival():
     from bridge_rig import message
 
     with rig_at(START) as rig:
-        rig.ready()
-        assert ask_for_home(rig).success
+        rig.free()
+        assert goes_home(rig).generation is not None
         generation = rig.bridge.rail.generation
         ended: list = []
         thread = threading.Thread(target=lambda: ended.append(rig.bridge.home.arrived(generation)))
@@ -309,7 +285,7 @@ def test_an_arm_that_does_not_come_off_its_path_is_sent_nowhere():
         rig.link.answer("stop_on_path", *["ok"] * 1000)            # the board says so and goes on
         before = rig.asked("stop_on_path")
         since = rig.bridge.home.set_out()
-        glide = rig.bridge.home.glide(since)
+        glide = rig.bridge.home.glide(since, lambda reading: "")
         assert glide == way_home.Glide(refused_de=texts_de.MOTION_STAYS_DE) and rig.asked("stop_on_path") == before
         rig.until(lambda: rig.states)
         assert rig.activate().success

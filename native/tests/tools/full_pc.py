@@ -57,7 +57,6 @@ KINDS = {"calm": (),
 TOLD_S, SAMPLED_S = 0.25, 0.05           # a gap is worth a line from here on; how the arm stood, so often
 SETTLES_S = 2.0                          # programs that just started, and the list of them
 MOVES_RAD = 0.004                        # within half a second
-SCANNER = "MsMpEng.exe"                  # Windows' own, named however little it does
 STILL_S = 5.0                            # so long without a movement is standing still; the arm check rests 4 s at a pose and goes on
 
 
@@ -74,7 +73,7 @@ def starts(*given, place: str = "NORMAL", talks: bool = False):
 
 class Beside:
     """What is not the robot's, in a process of its own. ``turns(kind)``: this PC has that much to do from now on (``KINDS``). ``marks()``, and
-    ``worked()``: who has had its processors since then."""
+    ``worked()``: who has had its processors since then. ``during(since, until)``: who had them at a time that is over (``pc_looks``)."""
 
     def __init__(self, folder: Path) -> None:
         self._process = starts(str(Path(__file__).resolve()), str(folder), place="HIGH", talks=True)
@@ -93,6 +92,9 @@ class Beside:
     def worked(self) -> list:
         return self._ask("worked")
 
+    def during(self, since: float, until: float) -> list:
+        return self._ask("during", since, until)
+
     def close(self) -> None:
         self._process.stdin.close()              # the load ends with it
         self._process.wait(60)
@@ -103,7 +105,10 @@ class _Besides:
     """``Beside``'s process."""
 
     def __init__(self, folder: Path) -> None:
+        import pc_looks
+
         self._folder, self._running, self._before = folder, [], {}
+        self.during = pc_looks.Looks().during
 
     def turns(self, kind: str) -> None:
         for process in self._running:
@@ -118,7 +123,7 @@ class _Besides:
 
     def worked(self) -> list:
         """The busiest first: a lesson that is late is late for a reason."""
-        import family
+        import pc_looks
         import psutil
 
         before = self._before
@@ -128,14 +133,8 @@ class _Besides:
         for at, (part, process) in enumerate(busy):
             with contextlib.suppress(psutil.NoSuchProcess):
                 name = process.name()
-                if at >= 12 and name != SCANNER:
-                    continue
-                try:
-                    words = " ".join(word for word in process.cmdline() if word.startswith(("-m", "--type", "edubotics", "--window")))
-                    more = f"priority {int(process.nice())}: {name} {process.pid} {words[:110] or family.command_of(process)[-60:]}"
-                except (psutil.AccessDenied, OSError):       # the system's own, which no student looks into
-                    more = f"the system's: {name} {process.pid}"
-                said.append(f"{100 * part:4.0f} % of one, {more}")
+                if at < 12 or name == pc_looks.SCANNER:
+                    said.append(f"{100 * part:4.0f} % of one, {pc_looks.words_of(process.pid, name)}")
         return said
 
 

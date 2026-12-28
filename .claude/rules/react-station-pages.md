@@ -11,6 +11,9 @@ paths:
   - "physical_ai_tools/physical_ai_manager/src/pages/__tests__/SystemPage.station.test.jsx"
   - "physical_ai_tools/physical_ai_manager/src/pages/__tests__/stationAnswers.fixtures.json"
   - "physical_ai_tools/physical_ai_manager/src/pages/__tests__/stationCalibrations.fixtures.json"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/StationLeaderToggle.jsx"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/__tests__/LeaderToggle.station.test.jsx"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/__tests__/LeaderToggle.hosts.test.jsx"
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "physical_ai_tools/physical_ai_manager/src/components/StationCloseGuard.jsx"
@@ -58,4 +61,6 @@ _Spec C, C4-08b: the page in the native app's window. Which of the four hosts a 
 - **The X of the window is taken by `components/StationCloseGuard.jsx`**, on every page of it and before any login (`native-host.md`).
 - **„Frühere EduBotics-Version" stands above every card** while the station has something to say of the earlier product (`stationModel.js::earlierOf`), in the station's own sentences, each line a paragraph; never on a page of another device, whose „Verstanden" would be for an account that is not its own.
 - **„Handgelenk-Kamera" is the station's** (`POST /wrist-camera`; C5-01): shown only where `/status` names it, frozen for a student's session as the tower's switch is, and the role list follows it. While it is off the page sends no wrist camera along, and the station keeps the one it knows.
-- What is not here yet: the two refusals of „Stoppen" that ask about the tower (C5-04), an update and the firmware (C7-02), a page of another device (C7-03), the leader switch's words (C5-02).
+- **The leader's switch announces a movement and shows it** (`components/Workshop/StationLeaderToggle.jsx`; `LeaderToggle.jsx` takes it for `stationMode`, every other host keeps its own switch, held to a snapshot): five seconds with „Jetzt fahren“ and „Abbrechen“, then the station's own words of the way with „Stopp“, until the station says that the arm follows. **It never counts down to that**: „folgt dem Leader“ is the arm link's word, at once where the way is skipped. A refusal stands beside the switch until the next press.
+- **„Leader prüfen“ reads and moves nothing** (the arms' card; `POST /leader/check`): offered while the arm link has a leader, a broken one too (`stationModel.js::armOf`'s `connected`).
+- What is not here yet: the two refusals of „Stoppen" that ask about the tower (C5-04), an update and the firmware (C7-02), a page of another device (C7-03).

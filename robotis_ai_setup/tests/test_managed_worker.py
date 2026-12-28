@@ -351,6 +351,7 @@ class ManagedTestBase(unittest.TestCase):
         self.world = World()
         self.rpc = Rpc()
         self.lr_mode: dict = {}
+        self.before_lerobot: list = []         # ((dataset, revision), how often LeRobot had started by then)
         orig_spawn = th._spawn_lerobot
 
         def spawn(cmd, env):
@@ -367,6 +368,7 @@ class ManagedTestBase(unittest.TestCase):
             "_spawn_lerobot": spawn,
             "_assert_training_host": lambda **kw: None,
             "_regenerate_train_config": fake_regenerate,
+            "_prepare_statistics": lambda *a: self.before_lerobot.append((a[:2], len(self.lerobot_argv()))),
             "_sleep": fast_sleep,
             "HEARTBEAT_INTERVAL_S": 0.05,
             "UPLOAD_TICK_S": 0.05,
@@ -435,6 +437,11 @@ class HappyPath(ManagedTestBase):
         # The log goes up before finish.
         log_idx = next(i for i, (a, b) in enumerate(self.world.calls) if a == "upload-url" and b["kind"] == "log")
         self.assertLess(log_idx, len(self.world.calls) - 1)
+
+    def test_the_statistics_are_prepared_before_lerobot_starts(self):
+        self.assertEqual(self.run_managed()["outcome"], "succeeded")
+        self.assertEqual(self.before_lerobot, [((DATASET, REVISION), 0)])
+        self.assertEqual(len(self.lerobot_argv()), 1)
 
     def test_lock_hash_and_build_in_start(self):
         self.run_managed()
@@ -763,6 +770,17 @@ class ResumeAndCkptBad(ManagedTestBase):
         uploaded = {b["step"] for b in self.world.bodies("upload-url") if b["kind"] == "ckpt"}
         self.assertTrue(uploaded and min(uploaded) > 4, "never re-upload the step it resumed from")
 
+    def test_a_resume_and_a_continuation_prepare_the_statistics_too(self):
+        # LeRobot takes the scaling from the dataset on a resume, and a pod starts without one.
+        for attempt_no in (1, 0):              # 0: the kept copy a continuation starts from
+            with self.subTest(attempt_no=attempt_no):
+                self.world.resume = self.source_checkpoint(4) | {"attempt_no": attempt_no}
+                self.before_lerobot.clear()
+                self.record.unlink(missing_ok=True)
+                self.assertEqual(self.run_managed()["outcome"], "succeeded")
+                self.assertEqual(self.before_lerobot, [((DATASET, REVISION), 0)])
+                self.assertEqual(self.lerobot_argv()[0]["argv"][0], "--resume=true")
+
     def test_resume_overwrites_train_config_with_the_regenerated_one(self):
         # §4.7 step 6.4 (V1-4 W04): the host's file passes the comparison (it differs only in
         # the four keys LeRobot sets on a resume, and in formatting), and LeRobot must then
@@ -962,6 +980,12 @@ class ResumeAndCkptBad(ManagedTestBase):
             self.run_managed()
         self.assertEqual(self.world.finish(), {"outcome": "host_unfit", "reason": "download",
                                                "detail": "OSError"})
+
+    def test_no_training_starts_without_its_statistics(self):
+        with mock.patch.object(th, "_prepare_statistics", side_effect=OSError("hf down")):
+            self.run_managed()
+        self.assertEqual(self.world.finish(), {"outcome": "host_unfit", "reason": "download", "detail": "OSError"})
+        self.assertEqual(self.lerobot_argv(), [])
 
     def test_a_link_in_the_stage_is_file_list(self):
         stage = self.tmp / "stage"

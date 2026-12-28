@@ -83,7 +83,7 @@ def test_the_numbers_are_the_code_s_own():
     assert "\nREADING_S = 1.2 " in torque
     rail = link_iface.REQUEST_S + 1.2 + link_iface.REQUEST_S
     assert [budget.GROUPS[name].worst_block_s for name in ("bridge:rail", "bridge:svc", "bridge:tick")] == pytest.approx(
-        [rail, budget._POWER_S + 1.2 + 2.25 + 1.2 + 0.6 + rail, budget._POWER_S + rail + link_iface.REQUEST_S])
+        [rail, budget._POWER_S + 1.2 + rail, budget._POWER_S + rail + link_iface.REQUEST_S])
 
 
 @pytest.fixture
@@ -105,8 +105,7 @@ def test_the_bridge_has_the_four_groups_of_the_table(with_the_bridge):
             found.setdefault(entity.callback_group, []).append(name)
         by_kind = sorted((isinstance(group, MutuallyExclusiveCallbackGroup), sorted(names)) for group, names in found.items())
         assert by_kind == [
-            (False, ["/dynamixel_hardware_interface/set_dxl_torque", "/edubotics/activate", "/edubotics/home_arm", "/v1/home",
-                     "/v1/set_torque"]),
+            (False, ["/dynamixel_hardware_interface/set_dxl_torque", "/edubotics/activate", "/v1/set_torque"]),
             (True, ["/leader/joint_trajectory"]),
             (True, ["Activation.attach.<locals>.again", "ArmBridge._tick"]),
             (True, ["Heartbeat.beat"])]
@@ -264,3 +263,25 @@ def test_no_gil_hold_reaches_the_bound(operation, record_property):
     record_property("largest_overshoot_s", round(max(late), 4))
     if sys.platform != "win32":                  # there it is measured: the slow PC's number is the school gate's
         assert max(late) < 0.3, late
+
+
+@pytest.mark.stack
+def test_the_hugging_face_helper_costs_a_worker_what_the_table_says(record_property):
+    """Its start and its end, with the real process and nobody waiting for it: what is left is what the system takes to make one."""
+    import bridge_rig  # noqa: F401  (the shim first)
+
+    if str(SERVER) not in sys.path:
+        sys.path.append(str(SERVER))
+    from physical_ai_server.data_processing.hf_api_worker import HfApiWorker
+
+    took = {"start": [], "end": []}
+    for _ in range(6):
+        helper = HfApiWorker()
+        for what, does in (("start", helper.start), ("end", helper.stop)):
+            begun = time.perf_counter()
+            does()
+            took[what].append(time.perf_counter() - begun)
+    for what, seconds in took.items():
+        record_property(f"{what}_s", " ".join(f"{s:.4f}" for s in seconds))
+    if sys.platform != "win32":                  # there it is measured: the slow PC's number is the school gate's
+        assert sorted(took["start"])[3] + sorted(took["end"])[3] < budget.GROUPS["_hf_worker_cb_group"].worst_block_s, took

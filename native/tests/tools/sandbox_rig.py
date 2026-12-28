@@ -35,6 +35,7 @@ for _root in ("native/sandbox", "native/engine", "native/tests/tools"):
     if str(REPO / _root) not in sys.path:
         sys.path.insert(0, str(REPO / _root))
 import fake_sandbox  # noqa: E402
+import own_computer  # noqa: E402
 
 from edubotics_proc import sandbox  # noqa: E402
 from edubotics_sandbox import broker as product  # noqa: E402
@@ -97,7 +98,8 @@ def _stage(root: Path, change: str):
     code = (f"import sys; sys.path.insert(0, {str(REPO / 'native' / 'packaging')!r}); import stage_sandbox; {change}"
             "sys.exit(stage_sandbox.main(sys.argv[1:]))")
     return subprocess.run([sys.executable, "-X", "utf8", "-c", code, "--destination", str(root / "sandbox"), "--python",
-                           str(Path(sys.executable).parent)], capture_output=True, text=True, errors="replace", timeout=900)
+                           str(Path(sys.executable).parent)], capture_output=True, text=True, errors="replace", timeout=900,
+                          env=own_computer.way_out())        # it downloads the pinned Java
 
 
 @functools.cache

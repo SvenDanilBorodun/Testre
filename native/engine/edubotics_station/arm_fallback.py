@@ -37,13 +37,18 @@ class Session:
         self._states: list = []
         self._reading = self._powered = None
         self._servos = servo_torque.ServoTorque()
+        self.leader_in_part_de = ""              # which servo of a leader does not answer; it follows the link state at once
         self._client = ArmLinkClient.from_connection(connection, on_follower=self._on_follower, on_link_state=self._on_state,
-                                                     on_health=self._on_health)
+                                                     on_health=self._on_health, on_event=self._on_event)
 
     def _on_state(self, *state) -> None:
         with self._came:
             self._states.append(state)
             self._came.notify_all()
+
+    def _on_event(self, event) -> None:
+        if event.code == "leader_fingerprint":
+            self.leader_in_part_de = event.sentence_de
 
     def _on_follower(self, sample) -> None:
         with self._came:

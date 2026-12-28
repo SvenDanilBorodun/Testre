@@ -18,6 +18,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import own_computer  # noqa: E402
 import product_path  # noqa: E402
 import station_children  # noqa: E402
 from edubotics_proc import log_drain, sandbox  # noqa: E402  (station_children put native/engine on the path)
@@ -273,7 +274,7 @@ if board or own_arm_link:                            # the product's own childre
     if pc:                                           # its capture process with the cameras of a simulated PC
         import capture_rig, types
         cameras["capture"] = capture_rig.Adapter(types.SimpleNamespace(folder=Path(pc)))
-    if tier:                                         # its robot tier, and what runs in it first (``lesson_leader``)
+    if tier:                                         # its robot tier, and what runs in it first (``lesson_rig``)
         import product_path
         code = product_path.CODE + f"sys.path.append({tools!r}); {tier}; from edubotics_robot.__main__ import main; sys.exit(main())"
         cameras["tier"] = lambda *given: spawn.python_argv("-c", code, *supervisor.tier_argv(*given)[-(4 + given[2]):])
@@ -388,8 +389,9 @@ class StationProcess:
             pump.start()
 
     def _pump(self, stream) -> None:
-        for line in stream:
-            self.output.append(line.decode("utf-8", "replace").rstrip("\r\n"))
+        for raw in stream:
+            if own_computer.STATION_SAYS not in (line := raw.decode("utf-8", "replace").rstrip("\r\n")):
+                self.output.append(line)
 
     def __enter__(self) -> "StationProcess":
         try:

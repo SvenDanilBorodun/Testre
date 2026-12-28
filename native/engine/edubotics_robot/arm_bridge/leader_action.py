@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
@@ -37,6 +38,7 @@ from edubotics_runtime.logger import Logger
 
 TOPIC, STATE_TOPIC = "/leader/action", "/edubotics/teleop_state"
 _LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+FRESH_S = 0.5
 _LOGGER = Logger("edubotics_arm_bridge")
 
 
@@ -46,6 +48,7 @@ class LeaderAction:
         self.left_out = self._told = 0           # readings with a servo missing: all of them, and those the log knows of
         self._seq = 0
         self._lock = threading.Lock()            # the first word goes out on another thread than all that follow
+        self._newest = self._whole = None        # readings, of which the second has all six servos
         self._say = self._publish = lambda *_: None
 
     def attach(self, node, publish) -> None:
@@ -70,8 +73,22 @@ class LeaderAction:
         """An arm link that is gone says nothing any more of a teleoperation, only that no leader is there."""
         return self._teleop.state == "on" and self._leader == "ok"
 
+    @property
+    def position(self):
+        """Where the leader stands now, or ``None``."""
+        whole = self._whole
+        return whole.position if whole is not None and time.monotonic() - whole.answered_s <= FRESH_S else None
+
+    @property
+    def silent_s(self) -> float:
+        """How long the arm link has asked the leader and not heard all of it. One that did not ask says nothing of a leader."""
+        newest, whole = self._newest, self._whole
+        return 0.0 if newest is None or whole is None else newest.answered_s - whole.answered_s
+
     # ── on the link's thread ───────────────────────────────────────────────
     def on_teleop_state(self, teleop: Teleop) -> None:
+        if teleop.state == "on":
+            self._newest = self._whole = None
         self._teleop = teleop
         _LOGGER.info(f"the teleoperation is {teleop.state} ({teleop.code})")
         self._say()
@@ -84,7 +101,10 @@ class LeaderAction:
     def on_leader(self, reading: LeaderReading) -> None:
         if not self.follows:
             return
-        if not reading.whole:
+        self._newest = reading
+        if reading.whole:
+            self._whole = reading
+        else:
             self.left_out += 1
             return
         message = JointTrajectory()

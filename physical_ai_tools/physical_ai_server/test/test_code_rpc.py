@@ -972,18 +972,124 @@ def test_handles_are_per_run_and_the_table_is_capped(server):
 # the four __ methods
 # ══════════════════════════════════════════════════════════════════════════
 
-def test_line_status_is_throttled_and_carries_the_position(server):
-    statuses = []
-    ctx = _ctx()
-    session = server.open_run(ctx, on_block_change=lambda *a: statuses.append(a))
+def _lit(server, **over):
+    """A run whose lit lines are noted: ``(session, client, [(when, line, phase)])``."""
+    lit = []
+    ctx = _ctx(**over)
+    session = server.open_run(ctx, on_block_change=lambda block, phase, _progress: lit.append((time.monotonic(), block, phase)))
+    return session, _Client(server.socket_path, session.token), lit
+
+
+def _settled(lit) -> list:
+    time.sleep(2 * code_rpc.CODE_STATUS_MIN_INTERVAL_S)
+    return [(block, phase) for _, block, phase in lit]
+
+
+def test_a_long_robot_call_is_the_line_that_stays_lit(server):
+    """„robot.pin(…)" is over at once and „robot.grasp(…)" behind it takes eight seconds: the line of the grasp came too soon after
+    the other, was thrown away, and the pin stayed lit while the arm grasped."""
+    grasps, over = threading.Event(), threading.Event()
+    server.handlers = _fake_handlers(edubotics_open_gripper=lambda c, a: None,
+                                     edubotics_home=lambda c, a: (grasps.set(), over.wait(5)))
+    session, c, lit = _lit(server)
+    c.call('open_gripper', [], f='main.py', l=6)
+    c.send({'id': 99, 'm': 'home', 'a': [], 'f': 'main.py', 'l': 7})
+    assert grasps.wait(5)
+    assert _settled(lit) == [('main.py:L6', 'running'), ('main.py:L7', 'running')]
+    over.set()
+    assert c.recv()['ok'] is True
+    server.close_run(session)
+
+
+def test_a_tight_loop_lights_ten_lines_a_second_and_its_last_one(server):
+    session, c, lit = _lit(server)
+    begun = time.monotonic()
+    line = 0
+    while time.monotonic() - begun < 1.0:
+        line += 1
+        assert c.call('__line', ['main.py', line])['ok'] is True
+    assert _settled(lit)[-1] == (f'main.py:L{line}', 'running'), 'the newest, not one of those between'
+    moments = [when for when, *_ in lit]
+    assert min(b - a for a, b in zip(moments, moments[1:])) >= code_rpc.CODE_STATUS_MIN_INTERVAL_S - 0.005
+    assert line > 3 * len(lit) > 9
+    server.close_run(session)
+
+
+@pytest.mark.parametrize('ends', ['over', 'stopped', 'closed'])
+def test_no_line_is_lit_behind_the_end(server, ends):
+    """The end is told right behind it: a line that waited would light up in a program that has ended, and the page would say that it runs."""
+    stopped = []
+    session, c, lit = _lit(server, should_stop=lambda: bool(stopped))
+    c.call('__line', ['main.py', 3])
+    c.call('__line', ['main.py', 4])
+    {'over': session.mark_over, 'stopped': lambda: stopped.append(True), 'closed': lambda: server.close_run(session)}[ends]()
+    assert _settled(lit) == [('main.py:L3', 'running')]
+    if ends != 'closed':
+        c.call('__line', ['main.py', 5])
+        assert _settled(lit) == [('main.py:L3', 'running')]
+        server.close_run(session)
+
+
+def test_the_end_waits_for_a_line_that_is_just_going_out(server):
+    """Whoever ends the run tells the page so next. A line that has begun to go out is there before that."""
+    told, begins, goes_on = [], threading.Event(), threading.Event()
+
+    def slowly(block, _phase, _progress):
+        if block.endswith('L4'):
+            begins.set()
+            goes_on.wait(5)
+        told.append(block)
+    session = server.open_run(_ctx(), on_block_change=slowly)
     c = _Client(server.socket_path, session.token)
-    assert c.call('__line', ['main.py', 3])['ok'] is True
-    assert c.call('__line', ['main.py', 4])['ok'] is True
-    assert statuses == [('main.py:L3', 'running', 0.0)]
-    time.sleep(code_rpc.CODE_STATUS_MIN_INTERVAL_S + 0.05)
-    assert c.call('__line', ['utils/helfer.py', 9])['ok'] is True
-    assert statuses[-1] == ('utils/helfer.py:L9', 'running', 0.0)
-    assert ctx.code_status_last_emit > 0.0
+    c.call('__line', ['main.py', 3])
+    c.call('__line', ['main.py', 4])
+    assert begins.wait(5)
+    ender = threading.Thread(target=lambda: (session.mark_over(), told.append('the end')))
+    ender.start()
+    time.sleep(0.05)
+    goes_on.set()
+    ender.join(5)
+    assert told == ['main.py:L3', 'main.py:L4', 'the end']
+    server.close_run(session)
+
+
+def test_two_programs_share_no_line(server):
+    first, c, lit = _lit(server)
+    c.call('__line', ['main.py', 3])
+    c.call('__line', ['main.py', 4])
+    server.close_run(first)
+    second, d, lit_then = _lit(server)
+    d.call('__line', ['main.py', 8])
+    assert [(block, phase) for _, block, phase in lit_then] == [('main.py:L8', 'running')], 'at once'
+    assert _settled(lit) == [('main.py:L3', 'running')] and _settled(lit_then) == [('main.py:L8', 'running')]
+    server.close_run(second)
+
+
+def test_a_breakpoint_lights_its_own_line_at_once_and_nothing_after_it(server):
+    resumed = threading.Event()
+    session, c, lit = _lit(server, wait_for_resume=lambda: resumed.wait(5), set_paused=lambda value: None, is_paused=lambda: False)
+    c.call('__line', ['main.py', 3])
+    c.call('__line', ['main.py', 4])
+    c.send({'id': 99, 'm': '__paused', 'a': ['main.py', 5, {}]})
+    assert _settled(lit) == [('main.py:L3', 'running'), ('main.py:L5', 'paused')]
+    resumed.set()
+    assert c.recv()['ok'] is True
+    server.close_run(session)
+
+
+def test_pause_shows_the_command_the_program_stands_at(server):
+    """„Pause" holds the program at its next robot command. „running" from there would tell the page that it goes on."""
+    held, goes_on = [True], threading.Event()
+    server.handlers = _fake_handlers(edubotics_home=lambda c, a: None)
+    session, c, lit = _lit(server, is_paused=lambda: bool(held), wait_if_paused=lambda: goes_on.wait(5) if held else None)
+    c.call('__line', ['main.py', 3])
+    c.send({'id': 99, 'm': 'home', 'a': [], 'f': 'main.py', 'l': 6})
+    assert _settled(lit) == [('main.py:L3', 'paused'), ('main.py:L6', 'paused')]
+    held.clear()
+    goes_on.set()
+    assert c.recv()['ok'] is True
+    c.call('home', [], f='main.py', l=7)
+    assert _settled(lit)[-1] == ('main.py:L7', 'running')
     server.close_run(session)
 
 

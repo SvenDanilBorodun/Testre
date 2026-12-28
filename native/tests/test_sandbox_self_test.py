@@ -19,6 +19,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import fake_sandbox  # noqa: E402
+import own_computer  # noqa: E402
 import sandbox_rig  # noqa: E402
 from sandbox_rig import WINDOWS, product  # noqa: E402
 
@@ -247,7 +248,8 @@ def test_the_far_address_lets_the_account_itself_wait(record_property):
     import socket
     began = time.monotonic()
     try:
-        socket.create_connection(REAL_OUTSIDE.far, timeout=2.0).close()
+        with own_computer.on_purpose():
+            socket.create_connection(REAL_OUTSIDE.far, timeout=2.0).close()
         said = "somebody answers"
     except OSError as error:
         said = repr(error)

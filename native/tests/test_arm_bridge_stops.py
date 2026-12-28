@@ -116,7 +116,7 @@ def test_a_stop_between_the_look_at_the_rail_and_the_request(quick, what):  # no
         new = rail._new
         rail._new = lambda *given, **how: (new(*given, **how), stops_and_heals())[0]
         since = quick.bridge.home.set_out()
-        assert quick.bridge.home.glide(since) == (None, "")
+        assert quick.bridge.home.glide(since, lambda reading: "") == (None, "")
         rail._new = new
     else:
         from std_srvs.srv import SetBool
@@ -541,14 +541,13 @@ def test_a_stand_still_of_this_process_just_after_the_reading_has_come_costs_no_
     assert quick.bridge._row()["torqued"] is True
 
 
-def test_a_way_home_does_not_end_a_run_that_is_on(quick):  # noqa: F811
-    from std_srvs.srv import Trigger
+def test_a_press_does_not_end_a_run_that_is_on(quick):  # noqa: F811
     from test_arm_bridge_interrupted import row
 
     quick.server.start_a_run()
     quick.server.rail.publish(row())
     quick.until(lambda: quick.link.state == "setpoint" and quick.bridge.readings.newest.state == "setpoint")
-    assert not quick.call(Trigger, "/v1/home").success
+    assert not quick.activate().success
     assert quick.link.state == "setpoint" and ("mode", ("hold",)) not in quick.asked() and quick.server.ends == []
 
 

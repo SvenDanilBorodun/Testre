@@ -36,6 +36,7 @@ from test_robot_tier_boot import product_python  # noqa: F401  (a fixture)
 from edubotics_proc import channel, net, spawn
 from edubotics_station import ports, settings
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import own_computer  # noqa: E402
 from station_rig import NoChildren  # noqa: E402
 
 SID = "S-1-5-21-1004336348-1177238915-682003330-1001"
@@ -274,7 +275,8 @@ class Station:
 
     def _pump(self, stream) -> None:
         for raw in iter(stream.readline, b""):
-            self.output.append(raw.decode("utf-8", "replace").rstrip("\r\n"))
+            if own_computer.STATION_SAYS not in (line := raw.decode("utf-8", "replace").rstrip("\r\n")):
+                self.output.append(line)
 
     def event(self) -> dict:
         event = self.channel.receive(START_S)
@@ -531,7 +533,7 @@ def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch, code)
     from edubotics_station import __main__ as station, school_proxy
 
     monkeypatch.setattr(station.net_trust, "trust_the_system_store", lambda: None)        # this process keeps its own
-    monkeypatch.setattr(school_proxy.SchoolProxy, "look_up", lambda self: None)
+    monkeypatch.setattr(school_proxy.SCHOOL_PROXY, "look_up", lambda: None)
     written: list[str] = []
 
     def slowly(line):

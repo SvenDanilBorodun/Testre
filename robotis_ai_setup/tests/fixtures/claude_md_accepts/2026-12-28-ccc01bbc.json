@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-28",
+ "reason": "C5-09: the V1's pictures and its leader's glyph, and the tool that makes them",
+ "changes": [
+  ".claude/rules/react-app-core.md: paths added ['tools/frontend-harness/**']",
+  ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/react-home-record.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -37,13 +37,15 @@ class Client:
 
     made: list = []
 
-    def __init__(self, connection, on_follower, on_link_state, on_health) -> None:
+    def __init__(self, connection, on_follower, on_link_state, on_health, on_event) -> None:
         self.connection, self.on_follower, self.on_link_state, self.on_health = connection, on_follower, on_link_state, on_health
+        self.on_event = on_event
         self.asked: list = []
         self.gone = False
         Client.made.append(self)
 
     states: list = [("ok", "absent", "ok")]
+    events: tuple = ()
     info = client.FirmwareInfo(OK, fw_version="1.2.3", probe_code=200, servos=())
     connects = OK
     pose = HOME
@@ -54,6 +56,8 @@ class Client:
         self.asked.append("connect")
         for state in self.states:
             self.on_link_state(*state)
+        for event in self.events:
+            self.on_event(event)
         self._over = threading.Event()
         threading.Thread(target=self._read, daemon=True).start()
         return self.connects
@@ -154,6 +158,14 @@ def test_a_leader_that_is_wrong_is_no_reason_to_stay_down(scripted):
     verdict = look()
     assert (verdict.follower_code, verdict.leader_code) == ("ok", "leader_lost")
     assert verdict.leader_message == texts_de.sentence("leader_lost")
+
+
+def test_a_leader_with_a_servo_that_is_silent_is_named(scripted):
+    """The arm link says it in an event behind the link state."""
+    scripted(states=[("ok", "absent", "ok")], events=[SimpleNamespace(code="leader_fingerprint", sentence_de="Servo 13 …")])
+    verdict = look()
+    assert (verdict.follower_code, verdict.leader_code, verdict.leader_state, verdict.leader_message) == (
+        "ok", "leader_fingerprint", "absent", "Servo 13 …")
 
 
 def servos(finding: str) -> tuple:

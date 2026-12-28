@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-28",
+ "reason": "managed-training: the worker measures where the recordings begin; two trainers during the change",
+ "changes": [
+  ".claude/rules/managed-training.md: paths added ['robotis_ai_setup/cloud_training_api/app/services/model_start.py', 'native/tests/fence/test_start_of_a_run.py']",
+  ".claude/rules/managed-training.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/rule-3-image-reflects-repo.md: paths added ['robotis_ai_setup/cloud_training_api/app/routes/training_worker.py']",
+  ".claude/rules/rule-3-image-reflects-repo.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/rule-5-lerobot-pins.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

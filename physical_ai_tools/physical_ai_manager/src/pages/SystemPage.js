@@ -199,6 +199,7 @@ export default function SystemPage() {
   const [savingSceneProfile, setSavingSceneProfile] = useState(false);
   const [pendingSceneProfile, setPendingSceneProfile] = useState(null);
   const [pendingWristCamera, setPendingWristCamera] = useState(null);
+  const [checkingLeader, setCheckingLeader] = useState(false);
   const [savingNotice, setSavingNotice] = useState(false);
 
   const [startingEnv, setStartingEnv] = useState(false);
@@ -466,6 +467,21 @@ export default function SystemPage() {
     },
     [refreshAgentStatus, refuse, saidBy, unreachableDe]
   );
+
+  // ── Schritt A — „Leader prüfen“ (a station's, C5-02): reads, and moves nothing ──
+  const handleCheckLeader = useCallback(async () => {
+    setCheckingLeader(true);
+    setRefusal(null);
+    try {
+      const { ok, data } = await sysFetch('/leader/check', { method: 'POST' });
+      if (ok) toast.success(saidBy(data, 'Der Leader-Arm ist richtig eingestellt.'));
+      else refuse('leader', data.message || STATION_DE.unreachable);
+    } catch {
+      refuse('leader', unreachableDe);
+    } finally {
+      setCheckingLeader(false);
+    }
+  }, [refuse, saidBy, unreachableDe]);
 
   // „Verstanden“ on what the station tells of the earlier product (C7-05): the
   // station keeps it for this Windows account, and the next /status takes the card away.
@@ -1112,6 +1128,17 @@ export default function SystemPage() {
                   {scanMsg}
                 </p>
               )}
+              {station?.leader.connected && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <p className="min-w-0 flex-1 text-sm text-[var(--ink-2)]">
+                    {station.up ? STATION_DE.leaderCheck : `${STATION_DE.leaderCheck} ${STATION_DE.leaderCheckNeeds}`}
+                  </p>
+                  <Btn size="sm" variant="secondary" onClick={handleCheckLeader} disabled={!station.up || checkingLeader}>
+                    {checkingLeader ? STATION_DE.leaderChecking : STATION_DE.leaderCheckButton}
+                  </Btn>
+                </div>
+              )}
+              {refusal?.text !== station?.leader.message && refusedAt('leader')}
               {!(station?.swapped && refusal?.text === station.swapped) && refusedAt('arms')}
               {station?.swapped && (
                 <Refusal>{station.active ? station.swapped : `${station.swapped}\n${STATION_DE.swappedAgain}`}</Refusal>

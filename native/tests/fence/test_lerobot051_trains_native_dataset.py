@@ -11,7 +11,7 @@ CPython 3.12 with ``native/packaging/requirements-reference-lerobot051.linux.loc
 
 The training is the trainer image's own check, ``runpod_training/ci_train_smoke.py``, on the V1 dataset instead of its
 0.5.1 one: the command a pod runs (``training_handler._fresh_args``: ACT, batch 8, 4 steps, on the CPU), judged by the
-worker's reader, resume check and regenerated ``train_config.json`` and by the API's artifact rules.
+worker's reader, resume check, statistics (a claw that stands still) and regenerated ``train_config.json`` and by the API's artifact rules.
 """
 
 from __future__ import annotations
@@ -27,6 +27,9 @@ import sys
 import pytest
 
 REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "native" / "tests" / "tools"))
+import own_computer  # noqa: E402
+
 LOCK = REPO / "native" / "packaging" / "requirements-reference-lerobot051.linux.lock"
 FIXTURE = REPO / "native" / "tests" / "fixtures" / "v1_dataset_061"
 RAS = REPO / "robotis_ai_setup"
@@ -46,7 +49,8 @@ finally:                                    # the pod's fixed output directory, 
 sys.exit(code)
 """
 # Measured: 34 s on a workstation (Apple M5 Pro), 103 s in the trainer's base image with this lock, amd64 emulated
-# there on 4 CPUs, resnet18's weights (45 MB) fetched first.
+# there on 4 CPUs, resnet18's weights (45 MB) fetched first; since it also resumes a checkpoint, 183 s on that workstation
+# under a load of 40.
 BOUND_S = 600
 
 
@@ -65,7 +69,7 @@ def test_the_environment_is_the_trainers():
 def test_the_051_trainer_trains_what_the_native_recorder_wrote(tmp_path):
     argv = [sys.executable, "-c", JUDGE, RAS / "runpod_training", RAS / "modal_training", FIXTURE,
             RAS / "cloud_training_api" / "app" / "services" / "artifact_validation.py", tmp_path / "lerobot"]
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("HF_", "EDUBOTICS_"))}
+    env = {k: v for k, v in own_computer.way_out().items() if not k.startswith(("HF_", "EDUBOTICS_"))}
     result = subprocess.run([str(a) for a in argv], cwd=tmp_path, env=dict(env, HF_HOME=str(tmp_path / "hf")),
                             capture_output=True, text=True, timeout=BOUND_S)
     tail = result.stdout[-6000:] + result.stderr[-3000:]

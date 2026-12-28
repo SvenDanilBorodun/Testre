@@ -101,8 +101,8 @@ def _code(status, code):
 
 class _Clean(unittest.TestCase):
     def setUp(self) -> None:
-        svc._reset_scene_cache_for_tests()
-        self.addCleanup(svc._reset_scene_cache_for_tests)
+        svc._reset_dataset_cache_for_tests()
+        self.addCleanup(svc._reset_dataset_cache_for_tests)
 
 
 class TestTheLookup(_Clean):
@@ -113,12 +113,12 @@ class TestTheLookup(_Clean):
 
     def test_a_tower_stamp_at_the_pinned_revision(self) -> None:
         for body in (TOWER, TOWER_PI_NULLS):
-            svc._reset_scene_cache_for_tests()
+            svc._reset_dataset_cache_for_tests()
             result, requests = self.ask(_answer(200, body))
             self.assertEqual(result, "tower_v1")
             self.assertEqual([(r.method, str(r.url)) for r in requests], [("GET", URL)])
         # a stamp naming legacy is a valid stamp too (the robot's reader accepts it)
-        svc._reset_scene_cache_for_tests()
+        svc._reset_dataset_cache_for_tests()
         self.assertEqual(self.ask(_answer(200, LEGACY_STAMP))[0], "legacy")
 
     def test_no_stamp_file_is_legacy(self) -> None:
@@ -168,7 +168,7 @@ class TestTheLookup(_Clean):
         }
         for name, answer in cases.items():
             with self.subTest(case=name):
-                svc._reset_scene_cache_for_tests()
+                svc._reset_dataset_cache_for_tests()
                 result, requests = self.ask(answer)
                 self.assertIsNone(result)
                 self.assertEqual(len(requests), 1)
@@ -183,7 +183,7 @@ class TestTheLookup(_Clean):
         self.assertIsNone(result)
         # the cap is the robot reader's own (scene_provenance.STAMP_MAX_BYTES)
         self.assertEqual(svc.SCENE_STAMP_MAX_BYTES, 4096)
-        svc._reset_scene_cache_for_tests()
+        svc._reset_dataset_cache_for_tests()
         self.assertEqual(self.ask(_answer(200, TOWER + b" " * (4096 - len(TOWER))))[0], "tower_v1")
 
     def test_the_request_carries_no_authorization_and_no_token_reaches_it(self) -> None:
@@ -195,7 +195,7 @@ class TestTheLookup(_Clean):
             env = {"HF_TOKEN": PLATFORM_TOKEN, "HUGGING_FACE_HUB_TOKEN": PLATFORM_TOKEN, "NETRC": netrc}
             with patch.dict(os.environ, env):
                 for answer in (_answer(200, TOWER), _code(404, "EntryNotFound"), _answer(503)):
-                    svc._reset_scene_cache_for_tests()
+                    svc._reset_dataset_cache_for_tests()
                     _, requests = self.ask(answer)
                     (request,) = requests
                     headers = {k.lower(): v for k, v in request.headers.items()}
@@ -209,7 +209,8 @@ class TestTheLookup(_Clean):
     def test_no_credential_is_named_on_the_lookup_path(self) -> None:
         """Structural half of the fence: the lookup functions read no environment and
         no stored credential, and pass no header, auth or cookie to httpx."""
-        for fn in (svc.dataset_scene_profile, svc._fetch_scene_profile, svc._scene_profile_of_stamp):
+        for fn in (svc.dataset_scene_profile, svc._fetch_scene_profile, svc._scene_profile_of_stamp,
+                   svc.dataset_robot, svc._fetch_robot, svc._asked_of_dataset, svc._dataset_file):
             src = textwrap.dedent(inspect.getsource(fn))
             tree = ast.parse(src)
             names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
@@ -228,11 +229,11 @@ class TestTheLookup(_Clean):
                 dict(TRAINING, dataset_name=DATASET)]
         for row in rows:
             with self.subTest(params=row.get("training_params")):
-                svc._reset_scene_cache_for_tests()
+                svc._reset_dataset_cache_for_tests()
                 result, requests = self.ask(_answer(200, TOWER), row)
                 self.assertEqual(result, "tower_v1")
                 self.assertEqual([str(r.url) for r in requests], [tag_url])
-        self.assertEqual(svc.SCENE_STAMP_TAG, dataset_preflight.EXPECTED_CODEBASE_VERSION)
+        self.assertEqual(svc.DATASET_TAG, dataset_preflight.EXPECTED_CODEBASE_VERSION)
 
     def test_a_row_without_a_usable_dataset_name_asks_nothing(self) -> None:
         for name in (None, "", "noslash", "a/b/c", "../x", "a/..", "a/b?x=1", "a/b#c", "/a/b", "a /b", 7,
@@ -255,7 +256,7 @@ class TestTheLookup(_Clean):
 class TestTheCache(_Clean):
     def test_a_definite_answer_at_a_pinned_revision_is_asked_once(self) -> None:
         for answer, expected in ((_answer(200, TOWER), "tower_v1"), (_code(404, "EntryNotFound"), "legacy")):
-            svc._reset_scene_cache_for_tests()
+            svc._reset_dataset_cache_for_tests()
             with _Hub(answer) as hub:
                 first = svc.dataset_scene_profile(_row())
                 with patch.object(svc.time, "monotonic", return_value=time.monotonic() + 10 * 365 * 86400):
@@ -284,18 +285,18 @@ class TestTheCache(_Clean):
         self.assertEqual(svc.MODEL_CACHE_TTL_S, 60.0)
 
     def test_the_cache_is_a_bounded_lru(self) -> None:
-        self.assertEqual(svc.SCENE_CACHE_MAX, 512)
-        rows = [_row(revision=f"{i:040x}") for i in range(svc.SCENE_CACHE_MAX + 1)]
+        self.assertEqual(svc.DATASET_CACHE_MAX, 512)
+        rows = [_row(revision=f"{i:040x}") for i in range(svc.DATASET_CACHE_MAX + 1)]
         with _Hub(_answer(200, TOWER)) as hub:
             for row in rows[:-1]:
                 svc.dataset_scene_profile(row)
             svc.dataset_scene_profile(rows[0])          # used again: now the newest
-            self.assertEqual(len(hub.requests), svc.SCENE_CACHE_MAX)
+            self.assertEqual(len(hub.requests), svc.DATASET_CACHE_MAX)
             svc.dataset_scene_profile(rows[-1])         # one more: the least recently used goes
             svc.dataset_scene_profile(rows[0])
-            self.assertEqual(len(hub.requests), svc.SCENE_CACHE_MAX + 1)
+            self.assertEqual(len(hub.requests), svc.DATASET_CACHE_MAX + 1)
             svc.dataset_scene_profile(rows[1])
-            self.assertEqual(len(hub.requests), svc.SCENE_CACHE_MAX + 2)
+            self.assertEqual(len(hub.requests), svc.DATASET_CACHE_MAX + 2)
 
 
 # ------------------------------------------------------------------ the route
@@ -326,13 +327,14 @@ class _Lookup:
 class _RouteCase(_Case):
     def setUp(self) -> None:
         super().setUp()
-        svc._reset_scene_cache_for_tests()
-        self.addCleanup(svc._reset_scene_cache_for_tests)
-        self.visible = _row()
+        svc._reset_dataset_cache_for_tests()
+        self.addCleanup(svc._reset_dataset_cache_for_tests)
+        # Which names its robot itself, so the scene camera is all that is looked up.
+        self.visible = _row(dataset_robot_type="omx_f", dataset_joint_names=["joint1", "gripper_joint_1"])
 
     async def settle(self, lookup=None):
         for _ in range(1500):
-            if not route._SCENE_LOOKUPS and not edge._TASKS and (lookup is None or lookup.finished.is_set()):
+            if not route._DATASET_LOOKUPS and not edge._TASKS and (lookup is None or lookup.finished.is_set()):
                 break
             await asyncio.sleep(0.01)
         for _ in range(3):
@@ -343,12 +345,12 @@ class TestTheReserveAnswer(_RouteCase):
     def test_the_answer_carries_the_profile(self) -> None:
         for answer, expected in ((_answer(200, TOWER), "tower_v1"), (_code(404, "EntryNotFound"), "legacy"),
                                  (_answer(503), None), (_code(401, "RepoNotFound"), None)):
-            svc._reset_scene_cache_for_tests()
+            svc._reset_dataset_cache_for_tests()
             with _Hub(answer) as hub:
                 body = self.assertAnswer(self.reserve(), 200)
             self.assertEqual(body["scene_camera_profile"], expected)
             self.assertEqual(set(body), {"session_id", "summary", "session_s", "remaining_today_s", "reserve_s",
-                                         "scene_camera_profile"})
+                                         "scene_camera_profile", "dataset_robot_type", "dataset_joint_names"})
             (request,) = hub.requests
             self.assertEqual(str(request.url), URL)
             self.assertNotIn("authorization", {k.lower() for k in request.headers})
@@ -384,7 +386,7 @@ class TestTheLookupRunsBesideTheStart(_RouteCase):
         self.lookup_running_at_gpu_start = []
 
         def start():
-            self.lookup_running_at_gpu_start.append(bool(route._SCENE_LOOKUPS))
+            self.lookup_running_at_gpu_start.append(bool(route._DATASET_LOOKUPS))
             self.events.append("gpu")
             time.sleep(self.GPU_S)
             return SimpleNamespace(session_id=MSID, token=EDGE_TOK)
@@ -419,7 +421,7 @@ class TestTheLookupRunsBesideTheStart(_RouteCase):
         # it was running when the GPU start began, and it finished in the background
         self.assertEqual(self.lookup_running_at_gpu_start, [True])
         self.assertTrue(lookup.finished.is_set())
-        self.assertEqual(route._SCENE_LOOKUPS, set())
+        self.assertEqual(route._DATASET_LOOKUPS, set())
 
     def test_a_lookup_faster_than_the_start_answers_its_value_without_waiting(self) -> None:
         lookup = _Lookup(value="legacy", delay_s=1.0)
@@ -432,7 +434,7 @@ class TestTheLookupRunsBesideTheStart(_RouteCase):
 
     def test_the_lookup_starts_before_the_reservation(self) -> None:
         # The lookup is held until the reservation is asked for. An instant lookup could finish, and so
-        # leave _SCENE_LOOKUPS, before create_reservation runs in its worker thread; the set would then
+        # leave _DATASET_LOOKUPS, before create_reservation runs in its worker thread; the set would then
         # read empty although the lookup had started first (seen on a CI runner, never locally).
         lookup = _Lookup(delay_s=10.0)
         real_create = svc.create_reservation
@@ -440,7 +442,7 @@ class TestTheLookupRunsBesideTheStart(_RouteCase):
         started_at_create = []
 
         def create(*a):
-            started_at_create.append(bool(route._SCENE_LOOKUPS) and not lookup.finished.is_set())
+            started_at_create.append(bool(route._DATASET_LOOKUPS) and not lookup.finished.is_set())
             lookup.release.set()
             return real_create(*a)
 
@@ -574,7 +576,7 @@ class TestEveryExitRetrievesTheLookup(_RouteCase):
                 p.stop()
         self.assertAnswer(resp, status)
         self.assertTrue(lookup.finished.is_set())
-        self.assertEqual(route._SCENE_LOOKUPS, set())
+        self.assertEqual(route._DATASET_LOOKUPS, set())
         return handled
 
     def test_no_exit_leaves_a_raising_lookup_unretrieved(self) -> None:

@@ -90,7 +90,8 @@ function withoutSecrets(text, secrets) {
  * On a remote robot both tokens are encrypted first (VC-06, module comment); a
  * key that cannot be had is a refusal with our German sentence and sends nothing.
  *
- * @param {{task_info: object, session_token: string, edge_token: string}} request
+ * @param {{task_info: object, session_token: string, edge_token: string, model_robot_type: string,
+ *   model_joint_names: string[]}} request
  * @returns {Promise<{success: boolean, message: string, oldImage: boolean, timedOut: boolean}>}
  */
 export function startCloudInference(request) {
@@ -156,6 +157,8 @@ function callStart(request, original) {
           task_info: request.task_info,
           session_token: request.session_token,
           edge_token: request.edge_token,
+          model_robot_type: request.model_robot_type,
+          model_joint_names: request.model_joint_names,
         }),
         (res) => {
           const ok = res?.success === true;

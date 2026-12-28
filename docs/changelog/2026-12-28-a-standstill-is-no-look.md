@@ -1,0 +1,5 @@
+# 2026-12-28 — A standstill is no look
+
+- **The arm check said that the target is not to be seen, and it was on.** At its first pose it looks for the target for three seconds and then stops with „Das Kalibrier-Ziel ist nicht zu sehen. Bitte das Ziel auf den Greifer klipsen …“. The robot program stood still for five seconds there, half a second after the arm had come to rest, and all of them counted. Seen in 2 of 8 whole lessons on GitHub's Windows (run 52232052790), both on slow machines beside other programs, where nobody had looked for the target before the standstill.
+- **Now it wants pictures, not only time**: as many new ones at that pose as every pose needs (`service.py::_identity_check`, `CAPTURE_LOOKS`). What the student reads is the sentence that was there beside the wrong one, that the connection to the arm was interrupted. Nothing was lost by it, and the arm stood.
+- A camera that sends nothing more at the first pose is no missing target either: the arm check goes on and says at its end that the pictures came late.

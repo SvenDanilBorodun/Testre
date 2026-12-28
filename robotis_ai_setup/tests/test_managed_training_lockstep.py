@@ -919,6 +919,13 @@ class TheCheckpointContractIsOneOnBothSides(unittest.TestCase):
             self.assertIn("OUTPUT_DIR", consts, f"{side}: no OUTPUT_DIR constant (§3.9)")
             self.assertEqual(_decode(consts["OUTPUT_DIR"]), OUTPUT_DIR, side)
 
+    def test_the_statistics_that_say_where_the_recordings_begin(self):
+        # The worker writes them among the dataset's statistics, the API finds them by name in the checkpoint; a name that moved
+        # alone would leave every model without a start. What LeRobot carries: native/tests/fence/test_still_joint.py.
+        reader = _load_by_path("model_start", SERVICES / "model_start.py")
+        worker = _worker_constants(self)
+        self.assertEqual((_decode(worker["START_MIDDLE"]), _decode(worker["START_SPREAD"])), (reader.MIDDLE, reader.SPREAD))
+
     def test_lerobots_default_log_freq(self):
         # The worker's exact-step cadence without a spec log_freq (data-pipeline review m1) is
         # the log_freq the API's train_config check expects then.

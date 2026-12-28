@@ -452,6 +452,11 @@ class Verdict(NamedTuple):
     firmware_version: Optional[str] = None
     firmware_protocol: Optional[int] = None
     board: Optional[str] = None              # which arm it is, by its board's number (``board_finding.number_of``)
+    # Only a tier says more than this of its leader: whether it leads or the next activation lets it, whether that is being
+    # changed or the leader is looked at, and what a student reads meanwhile.
+    follower_only: bool = True
+    leader_busy: bool = False
+    leader_says: str = ""
 
 
 class Prepared(NamedTuple):
@@ -569,11 +574,13 @@ class Supervisor:
                                                              counts while it lives
       ``arm_check``  ``edubotics_robot.kit_state``'s         which calibration it took, before ``ready``, and again when
                      ``word``                                this account measured
+      ``leader_     ``id``, ``ok``, ``message``             C5-02: once for each ``leader`` it was asked, when that is over
+      answer``
       ============== ======================================= ============================================================
 
-      It hears ``shutdown``, and at a logoff ``session_end {budget_s}`` with a ``shutdown`` right behind it, which is what
-      ends the tier of today. One that knows ``session_end`` (C4-12, C5-04) acts on the first and must not begin the long
-      way of a stop on the second.
+      It hears ``leader {id, ask}`` for what a student presses (``enable``, ``disable``, ``check``). It hears ``shutdown``, and at
+      a logoff ``session_end {budget_s}`` with a ``shutdown`` right behind it, which is what ends the tier of today. One that
+      knows ``session_end`` (C4-12, C5-04) acts on the first and must not begin the long way of a stop on the second.
     * A stop's part of the station ends with ``shutdown``, or with the end of the channel, and then with the kill after
       ``ROBOT_TIER_STOP_BUDGET_S``: it says nothing about the board's heartbeats. Whether they go on while an orderly end
       hangs is the tier's own arm link's to decide (C4-09, C5-04); after the kill nobody sends one, and the board's own time
@@ -598,6 +605,8 @@ class Supervisor:
         self._look_child: Optional[_Child] = None
         self._look_over = threading.Event()      # the look that runs has to end
         self._question: Optional[tuple] = None   # (the capture event that answers it, its future, its deadline)
+        self._leader_asks: dict = {}             # what a student pressed: the living tier's answer by its number
+        self._leader_asked = 0
         self._prepared: Optional[Prepared] = None
         self._use = 0                            # of the robot, as its place counts them
         self._bridge: dict = {}
@@ -639,6 +648,13 @@ class Supervisor:
         (there is none, or it said nothing for ``CAPTURE_ANSWER_S`` and was ended)."""
         answer: Future = Future()
         self._events.put(lambda: self._ask_capture(event, answered_by, fields, answer))
+        return answer
+
+    def ask_the_leader(self, ask: str) -> Future:
+        """``enable``, ``disable`` or ``check``: the robot tier's ``leader_answer``, or ``None``: it is not up, or it ended. Several at
+        once, for „Stopp“ is one that comes beside a start."""
+        answer: Future = Future()
+        self._events.put(lambda: self._ask_the_leader(ask, answer))
         return answer
 
     def tell_capture(self, event: str, **fields) -> None:
@@ -718,7 +734,10 @@ class Supervisor:
             self.arm.tier_is_gone()
             if self.verdict is not None:
                 limp = self.verdict.torqued is False         # its last word; what else the arm was nobody knows any more
-                self.verdict = self.verdict._replace(torqued=False if limp else None, partial_samples=0)
+                self.verdict = self.verdict._replace(torqued=False if limp else None, partial_samples=0, follower_only=True,
+                                                     leader_busy=False, leader_says="")
+            while self._leader_asks:
+                _give(self._leader_asks.popitem()[1], None)
         if had_one and not (self._machine.robot_tier or self._machine.arm_link):
             self.arm.pair_is_gone()
         self.stuck = self._machine.stuck and after in (STOPPING, ENDING)
@@ -1004,6 +1023,8 @@ class Supervisor:
                 self.verdict = before._replace(**says)
             elif said == "arm_check":
                 self._place.heard(event)
+            elif said == "leader_answer" and event.get("id") in self._leader_asks:
+                _give(self._leader_asks.pop(event["id"]), event)
         elif name == SANDBOX:
             self.sandbox = event
         elif said == "state":
@@ -1064,6 +1085,14 @@ class Supervisor:
             sink.close()
         threading.Thread(target=self.pictures.read, args=(pictures,), daemon=True, name="capture-pictures").start()
         self.tell_the_cameras()
+
+    def _ask_the_leader(self, ask: str, answer: Future) -> None:
+        if self._machine.phase is not UP:
+            _give(answer, None)
+            return
+        self._leader_asked += 1
+        self._leader_asks[self._leader_asked] = answer
+        self._tell_tier("leader", id=self._leader_asked, ask=ask)
 
     def _ask_capture(self, event: str, answered_by: str, fields: dict, answer: Future) -> None:
         if CAPTURE not in self._children or self._question is not None:

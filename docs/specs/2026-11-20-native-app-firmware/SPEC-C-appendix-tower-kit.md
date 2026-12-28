@@ -62,8 +62,9 @@ red too. **Where this table and `ROWS` differ, `ROWS` is right.** What had chang
 - **New pieces of T22:** the safety poster `classroom_kit/sicherheit_im_unterricht.pdf` with `tools/generate_safety_page.py`.
   **Of T16 and T17:** `components/ArmFalls/*`, `StationCloseGuard.jsx`. **Of T12:** `kit_calib.py`, `kit_state.py` and the
   station's `calibration.py` (C4-11a).
-- **T13 has two ways home more than it said:** `/v1/home` and `/edubotics/home_arm` are the driver's names; the page's own button
-  is `/workshop/jog` with `mode: home`, which goes through T11's planner.
+- **T13 has one way home more than it said:** the page's own button is `/workshop/jog` with `mode: home`, which goes through T11's
+  planner. The driver's two services, `/v1/home` and `/edubotics/home_arm`, are not in the native app (since 2026-12-27: nobody
+  called them, and they moved the arm before any press); an activation alone begins the driver's glide.
 
 **Rule for the coder:** no piece is re-implemented. A piece is (U) run unchanged, (S) started from its
 existing file by a thin native subclass or caller, or (M) moved with `git mv` at the removal package

@@ -415,6 +415,21 @@ class TestResolveModel(unittest.TestCase):
     def test_no_meta_means_no_fps(self) -> None:
         self.assertIsNone(self._resolve(_fake_httpx(_hub(meta=None)))["trained_fps"])
 
+    def test_where_the_recordings_began_goes_to_the_page(self) -> None:
+        """Only the joints that have one start. What does not read as a pose is a model from before the key."""
+        start = {"joint1": 0.1, "joint2": -1, "RL_joint": None}
+        self.assertEqual(self._resolve(_fake_httpx(_hub(meta={**META, "dataset_start": start})))["start_pose"],
+                         {"joint1": 0.1, "joint2": -1})
+        for wrong in (None, [], "0.1", {}, {"joint1": None}, {"joint1": "0.1"}, {"joint1": True}, {"joint1": float("nan")},
+                      {"joint1": float("inf"), "joint2": 0.1}, {"": 0.1}, {"j" * 65: 0.1}, {f"joint{n}": 0.1 for n in range(65)},
+                      {"joint1": 10 ** 400}, {"joint1": -101}, {"joint\ud83d": 0.1}, {"joint1\n": 0.1}):
+            with self.subTest(wrong=wrong):
+                svc._reset_model_cache_for_tests()
+                self.assertIsNone(self._resolve(_fake_httpx(_hub(meta={**META, "dataset_start": wrong})))["start_pose"])
+        for without in (META, None):
+            svc._reset_model_cache_for_tests()
+            self.assertIsNone(self._resolve(_fake_httpx(_hub(meta=without)))["start_pose"])
+
     def test_cached_for_60_s_per_repo(self) -> None:
         fake = _fake_httpx(_hub())
         clock = [1000.0]

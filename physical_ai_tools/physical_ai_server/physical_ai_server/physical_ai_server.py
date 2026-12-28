@@ -118,6 +118,7 @@ from physical_ai_interfaces.srv import (
 from physical_ai_server import record_rule
 from physical_ai_server import robot_profiles
 from physical_ai_server import ros_shutdown
+from physical_ai_server import may_move
 from physical_ai_server import signal_status
 from physical_ai_server.communication.capture_timeline import GridSampler, SlotSampler, TakeIntegrity
 from physical_ai_server.communication.communicator import Communicator
@@ -130,6 +131,7 @@ from physical_ai_server.data_processing import record_texts_de
 from physical_ai_server.data_processing import recording_shutdown
 from physical_ai_server.data_processing.data_manager import DataManager, EARLY_SAVE_MIN_S, SYNC_UNCHECKED
 from physical_ai_server.data_processing.hf_api_worker import HfApiWorker
+from physical_ai_server.guarded_glide import GuardedGlideMixin
 from physical_ai_server.inference import cloud_client, cloud_contract, cloud_protocol, cloud_schedule, cloud_texts_de
 from physical_ai_server.safety.collision_monitor import CollisionMonitorMixin
 from physical_ai_server.timer.timer_manager import TimerManager
@@ -280,7 +282,7 @@ class _SlotConvertError(Exception):
     sensor-data error stop, not the add_frame one)."""
 
 
-class PhysicalAIServer(CollisionMonitorMixin, Node):
+class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
     # Define operation modes (constants taken from Communicator)
 
     # Derived from dataset_paths so the node, the edit subprocess and the file
@@ -457,6 +459,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # (a watchdog False can never race the trip), and no longer queued
         # behind /task/command callbacks in the default group.
         self._collision_cb_group = MutuallyExclusiveCallbackGroup()
+        # The Hugging Face helper's callbacks: its status timer and /huggingface/control. One at a
+        # time, as they read the helper more than once; never in the default group, where the cloud
+        # tick and „Stoppen“ would wait with them. They start and end a process and wait for none.
+        self._hf_worker_cb_group = MutuallyExclusiveCallbackGroup()
         # The sensor-ingest node + its supervised executor (_ensure_sensor_executor).
         self._sensor_node = None
         self._sensor_executor = None
@@ -1372,7 +1378,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 GetModelWeightList,
                 self.get_model_weight_list_callback
             ),
-            ('/huggingface/control', ControlHfServer, self.control_hf_server_callback),
+            ('/huggingface/control', ControlHfServer, self.control_hf_server_callback, self._hf_worker_cb_group),
             ('/calibration/start', StartCalibration, self.calibration_start_callback),
             (
                 '/calibration/cancel',
@@ -2671,8 +2677,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 'fps': float(task_info.fps)}
 
     def start_cloud_inference_callback(self, request, response):
-        """/edubotics/cloud_inference/start (StartCloudInference). Claims the arm as mode
-        'inference', refuses a live leader, runs the summary-free pre-flight, then starts the
+        """/edubotics/cloud_inference/start (StartCloudInference). Refuses another robot's model,
+        an arm that may not move and a start beside a source that sends nothing, claims the arm as
+        mode 'inference', refuses a live leader, runs the summary-free pre-flight, then starts the
         cloud client and drives the 'inference' timer with the cloud tick."""
         if self.communicator is None:
             response.success = False
@@ -2683,6 +2690,30 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if not profile or not profile.capabilities.inferable:
             response.success = False
             response.message = cloud_texts_de.NOT_INFERABLE_DE
+            return response
+        refusal = cloud_contract.model_robot_refusal(
+            self.robot_type, self.total_joint_order, request.model_robot_type, request.model_joint_names)
+        if refusal is not None:                  # before the envelopes: each opens once
+            self.get_logger().warning(f'Cloud inference refused ({refusal}): the model is of '
+                                      f'{request.model_robot_type!r} {list(request.model_joint_names)!r}')
+            response.success = False
+            response.message = cloud_texts_de.MODEL_ROBOT_DE[refusal]
+            return response
+        if why_de := may_move.refusal_de():
+            self.get_logger().warning(f'Cloud inference refused: the arm may not move ({why_de})')
+            response.success = False
+            response.message = why_de
+            return response
+        # Every configured source, also a camera the model does not use: get_latest_data has nothing without it.
+        silent = cloud_schedule.silent_at_a_start(
+            time.monotonic(), {(c['kind'], c['name']): c['new_mono'] for c in self.communicator.source_counters()
+                               if c['kind'] != 'leader'},
+            boot=self._signal_status_boot_mono, stopped_s=signal_status.SOURCE_STOPPED_S)
+        if silent is not None:
+            self.get_logger().warning(f'Cloud inference refused: {silent[0]} {silent[1]!r} sends nothing')
+            response.success = False
+            response.message = cloud_texts_de.source_silent_de(
+                silent[0], record_texts_de.source_subject_de(*silent))
             return response
         token, edge = request.session_token, request.edge_token      # D24: connect + Modal edge token
         # VC-06: a remote page sends both in the robot envelope; open them first.
@@ -3018,6 +3049,13 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             stats = run.schedule.facts(time.monotonic()) if run.schedule is not None else None
         except Exception:  # noqa: BLE001
             stats = None
+        sent = ''
+        try:
+            if run.client is not None:
+                snap = run.client.snapshot()
+                sent = f': {snap.sent_bytes} bytes of observations sent, {snap.made_smaller} pictures made smaller for it'
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warning(f'cloud client facts failed: {type(e).__name__}')
         try:
             if run.client is not None:
                 run.client.close(end_reason, stats)
@@ -3033,7 +3071,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             except Exception as e:  # noqa: BLE001
                 self.get_logger().warning(f'cloud inference end status failed: {type(e).__name__}')
         self._cloud_last_end_text = reason_de or None
-        self.get_logger().info(f'Cloud inference ended ({end_reason or "server"})')
+        self.get_logger().info(f'Cloud inference ended ({end_reason or "server"}){sent}')
         self._publish_cloud_state()
         return True
 
@@ -3520,7 +3558,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                     self.hf_status_timer.set_timer(
                         timer_name='hf_status',
                         timer_frequency=2.0,
-                        callback_function=self._hf_status_timer_callback
+                        callback_function=self._hf_status_timer_callback,
+                        callback_group=self._hf_worker_cb_group,
                     )
                     self.hf_status_timer.start(timer_name='hf_status')
                 else:
@@ -3758,7 +3797,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 # silent empty success.
                 try:
                     self.hf_cancel_on_progress = True
-                    self._cleanup_hf_api_worker_with_threading()
+                    self._cancel_hf_api_worker()
                     response.success = True
                     response.message = 'Wird abgebrochen …'
                 except Exception as e:
@@ -5243,7 +5282,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                         0, self._manual_transient_ops - 1)
                     self._recompute_on_manual_locked()
 
-    def _plan_manual_home_legs(self, joints, quiet=False):
+    def _plan_manual_home_legs(self, joints, quiet=False, target=None):
         """Legs ``[(q_from, q_to, duration), …]`` from the live pose ``joints``
         (n arm joints + gripper) to the profile HOME, gripper CARRIED (a held
         object stays held — the `home` block's rule).
@@ -5261,7 +5300,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         The camera tower (spec 40 WP-12): the manual guard is the planner's rung
         condition, so a rung it refuses is not taken and, with none left, the
         planner refuses with ``home_planner.TowerRefusal``. ``quiet`` drops the
-        route's notes (the home-glide state plans the same route at 2 Hz)."""
+        route's notes (the home-glide state plans the same route at 2 Hz).
+        ``target``: another end than HOME, with its claw
+        (``guarded_glide.py``: where the native app's leader stands)."""
         from types import SimpleNamespace
         from physical_ai_server.workflow import home_planner
         from physical_ai_server.workflow.handlers import motion as _motion
@@ -5301,7 +5342,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             observe_pose_joints=getattr(profile, 'observe_pose_joints', None),
         )
         q_start = _motion.start_pose(shim, [float(v) for v in joints[:n + 1]])
-        q_home = [float(v) for v in home] + [q_start[n]]
+        q_home = [float(v) for v in (target[:n + 1] if target is not None else [*home, q_start[n]])]
         fixture_guard = getattr(self, '_fixture_guard', None)
         guard = fixture_guard() if callable(fixture_guard) else None
         if guard is None:
@@ -8199,51 +8240,25 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             # Snapshot publish must never crash the timer thread.
             pass
 
-    def _cleanup_hf_api_worker_with_threading(self):
-        """
-        Non-blocking cleanup of HF API Worker using threading.
-
-        The node lets go of the worker first, so a request that comes while a
-        separate thread stops it starts a new one.
-        """
+    def _cancel_hf_api_worker(self):
+        """„Abbrechen“: the helper is over, whatever it does, and the page is told that nothing is worked on."""
         timer, worker = self._take_hf_api_worker()
-        try:
-            if timer is None and worker is None:
-                self.get_logger().info('No HF API components to cleanup')
-                return
-
-            self.get_logger().info('Starting non-blocking HF API Worker cleanup...')
-
-            # Start cleanup thread
-            cleanup_thread = threading.Thread(target=self._stop_hf_api_worker, args=(timer, worker), daemon=True)
-            cleanup_thread.start()
-
-            self.get_logger().info('HF API Worker cleanup thread started')
-
-            # Publish cancel status messages
-            for i in range(3):
-                self._publish_hf_operation_status_msg({
-                    'status': 'Idle',
-                    'operation': 'stop',
-                    'repo_id': '',
-                    'local_path': '',
-                    'message': 'Canceled by stop command',
-                    'progress': {
-                        'current': 0,
-                        'total': 0,
-                        'percentage': 0.0,
-                    }
-                })
-                time.sleep(0.5)
-
-        except Exception as e:
-            self.get_logger().error(
-                f'Error starting non-blocking HF API Worker cleanup: {str(e)}'
-            )
-            # Fallback to blocking cleanup if threading fails
-            self._stop_hf_api_worker(timer, worker)
-        finally:
-            self.hf_cancel_on_progress = False
+        if timer is None and worker is None:
+            self.get_logger().info('No HF API components to cleanup')
+            return
+        self._stop_hf_api_worker(timer, worker)
+        self._publish_hf_operation_status_msg({
+            'status': 'Idle',
+            'operation': 'stop',
+            'repo_id': '',
+            'local_path': '',
+            'message': 'Canceled by stop command',
+            'progress': {
+                'current': 0,
+                'total': 0,
+                'percentage': 0.0,
+            }
+        })
 
     def _take_hf_api_worker(self, idle=None):
         """(timer, worker), out of the node in one step: whoever needs a worker from now on starts a new one.
@@ -8258,11 +8273,16 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             return timer, worker
 
     def _cleanup_hf_api_worker(self):
-        """Cleanup HF API Worker and related timers."""
-        self._stop_hf_api_worker(*self._take_hf_api_worker())
+        """The node's end. The one place that waits for the helper's process, so that none is left behind:
+        no callback runs any more that would wait with it."""
+        timer, worker = self._take_hf_api_worker()
+        process = worker.process if worker is not None else None
+        self._stop_hf_api_worker(timer, worker)
+        if process is not None:
+            process.join(2.0)
 
     def _stop_hf_api_worker(self, timer, worker):
-        """Stop what ``_take_hf_api_worker`` took: up to two seconds."""
+        """Stop what ``_take_hf_api_worker`` took. Nobody waits for the process."""
         try:
             if timer is not None:
                 timer.stop(timer_name='hf_status')

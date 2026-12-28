@@ -604,11 +604,10 @@ def _build_training_command(
         # (RandomAffine ±5°/5% translate) at weight 1.0 alongside the photometric
         # jitter; on fixed gripper/scene cameras feeding an absolute-action
         # policy that warps the very image→action geometry the policy must learn.
-        # There is no per-key CLI override on v0.5.1 (the `tfs` dict is parsed
-        # atomically by draccus), so enabling only the photometric subset isn't
-        # reachable from the CLI — we disable augmentation entirely rather than
-        # ship the geometric warp. (Earlier code emitted enable=true with a
-        # comment that wrongly claimed the set was photometric-only.)
+        # Light and colour alone CAN be varied from the command line
+        # (--dataset.image_transforms.tfs={brightness: {…}} replaces the whole
+        # pool, the affine included). Not done: nothing has shown yet that it
+        # helps our models.
     ]
 
     # Audit F64: ACT-specific inference-quality default. With chunk_size=100 at
@@ -720,8 +719,8 @@ def _upload_training_log(
     leLab-comparison PR-5a: error_message keeps only a 2 KB truncated
     blob (the student-facing German path); the complete log is the
     teacher/admin forensics artifact. Reuses the repo + token the model
-    upload already owns — zero new infra, and the repo is private by
-    default. Returns the hf.co blob URL, or None on ANY failure: the log
+    upload already owns — zero new infra; the organisation's default decides
+    whether the repo is public. Returns the hf.co blob URL, or None on ANY failure: the log
     is telemetry and must never change the job outcome.
     """
     try:
@@ -1705,6 +1704,47 @@ def _output_path(model_name: str) -> Path:
     return OUTPUT_DIR / model_name.replace("/", "_")
 
 
+# LeRobot divides state and action by each joint's spread over the dataset (std + 1e-8). A joint nobody moved in the
+# recordings has next to none: at the run one degree of difference is sixty spreads, and the model's answer for EVERY
+# joint is wrong (LeRobot issue 5289). The floor of ACT's authors, for both (tonyzhaozh/act, utils.py::get_norm_stats), in
+# rad like every joint our arms record, the claw included (docs/decisions/D-20261227-still-joint-floor.md).
+MIN_JOINT_SPREAD = 0.01
+# Two statistics of our own, by joint name: where the recordings begin (the middle one of the episodes' first states) and how far
+# nine of ten begin from there. The published model's meta gets them (cloud_training_api, app/services/model_start.py).
+START_MIDDLE, START_SPREAD = "episode_start_middle", "episode_start_spread"
+
+
+def _prepare_statistics(dataset_name: str, revision: str | None, log) -> None:
+    """The dataset's statistics as this training uses them, written into LeRobot's own copy of the dataset on this host.
+
+    LeRobot takes them from there on a fresh start AND on a resume (never from the checkpoint it resumes), and every
+    checkpoint carries all of them to the run. So a model that was trained without the floor gets it with its next step.
+    """
+    import numpy as np
+    from lerobot.datasets.io_utils import write_stats
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+    from lerobot.datasets.utils import STATS_PATH
+
+    data = LeRobotDataset(dataset_name, revision=revision, download_videos=False)
+    stats, names = data.meta.stats, data.meta.features["observation.state"]["names"]
+    for feature in ("observation.state", "action"):
+        spread = stats[feature]["std"]
+        still = {name: round(float(s), 5) for name, s in zip(names, spread) if s < MIN_JOINT_SPREAD}
+        if still:
+            log(f"{feature}: scaled as if it moved by {MIN_JOINT_SPREAD} rad, because it hardly moves in the recordings: {still}")
+            stats[feature]["std"] = np.maximum(spread, MIN_JOINT_SPREAD)
+    first = np.stack(data.hf_dataset.select(data.meta.episodes["dataset_from_index"])["observation.state"])
+    # The one nearest to the middle of them all, whole: joint by joint the middle can be a pose nobody recorded. All joints
+    # together: by the furthest one alone, a claw that begins open in half the takes would choose.
+    middle = first[np.abs(first - np.median(first, axis=0)).sum(axis=1).argmin()]
+    apart = np.quantile(np.abs(first - middle), 0.9, axis=0)
+    names = [name.replace("/", "_") for name in names]      # LeRobot reads a slash in a name as a level of its own
+    stats[START_MIDDLE] = dict(zip(names, middle.tolist()))
+    stats[START_SPREAD] = dict(zip(names, apart.tolist()))
+    (data.root / STATS_PATH).unlink()      # in the Hub's cache a link, whose target stays as it was downloaded
+    write_stats(stats, data.root)
+
+
 def _regenerate_train_config(fresh_args: list[str]) -> dict:
     """LeRobot's own TrainPipelineConfig for these CLI args + the dataset's features (§B.4).
 
@@ -2525,10 +2565,11 @@ class _ManagedRun:
                     self.on_budget(budget_s)
                 except Exception:  # noqa: BLE001
                     pass
-            # 4./5. Workers and the fresh command (its rmtree runs first).
+            # 4./5. Workers, the fresh command (its rmtree runs first) and the dataset's statistics.
             try:
                 n = _num_workers(self.cpu_budget)
                 fresh = _fresh_args(self.spec, n)
+                _prepare_statistics(self.spec["dataset_name"], self.spec.get("dataset_revision"), self.wlog)
                 if resume is None:
                     cmd = fresh
                     break

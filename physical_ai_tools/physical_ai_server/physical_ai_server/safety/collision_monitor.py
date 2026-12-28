@@ -469,7 +469,16 @@ class CollisionMonitorMixin:
         even once the student flips into follower-only Roboter Studio — so
         trusting it refused EVERY toggled-in workflow start (root cause, 2026-06-23).
         The live leader topic is the only signal that actually tracks the toggle.
+
+        A robot whose config names a ``leader_action_topic`` (the native app's V1;
+        spec C, C5-02) says it itself: its arm bridge states on
+        ``/edubotics/teleop_state`` whether the arm follows the leader, and the
+        communicator hears that on the sensor node. Its leader is limp and may be
+        powered all day without leading anything, so freshness proves nothing there.
         """
+        communicator = getattr(self, 'communicator', None)
+        if getattr(communicator, 'leader_action_topic', ''):
+            return (communicator.teleop_state() or {}).get('teleop') is True
         last = self._leader_state_last_mono
         if last is None:
             return False

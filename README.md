@@ -24,12 +24,12 @@ Installationsdateien: [edubotics-releases](https://github.com/SvenDanilBorodun/e
 
 ## Kennzahlen
 
-| | Stand 21.12.2026 |
+| | Stand 28.12.2026 |
 |---|---|
-| Version | 3.0.1 |
-| Entwicklung | 2.068 Commits seit März 2026, 162 gemergte Pull Requests |
-| Tests | 383 Testdateien im React-Frontend, 578 Python-Testdateien |
-| CI | 30 Prüfjobs bei jedem Push und Pull Request |
+| Version | 3.0.2 |
+| Entwicklung | 4.027 Commits seit März 2026, 245 gemergte Pull Requests |
+| Tests | 405 Testdateien im React-Frontend, 845 Python-Testdateien |
+| CI | 33 Prüfjobs bei jedem Push und Pull Request |
 | Datenbank | Postgres-Schema in versionierten Migrationen (aktuell Nr. 060), Row Level Security |
 
 ## Architektur
@@ -86,7 +86,7 @@ flowchart LR
 | Frontend | [`TeacherCreditsModal.js`](physical_ai_tools/physical_ai_manager/src/components/admin/TeacherCreditsModal.js) mit [Test](physical_ai_tools/physical_ai_manager/src/components/admin/__tests__/TeacherCreditsModal.test.jsx) | React-Komponente zur Vergabe von Trainingsstunden. Eine wiederholte Anfrage nach einem Fehler wird nicht doppelt gezählt. |
 | Datenbank | [`052_credit_ledger.sql`](robotis_ai_setup/supabase/migrations/20261028120000_052_credit_ledger.sql) | Das Stundenkonto als Ledger, an das nur angehängt wird: Trigger verhindern nachträgliche Änderungen, geschrieben wird nur über `SECURITY DEFINER`-Funktionen. |
 | Backend | [`hf_token.py`](robotis_ai_setup/cloud_training_api/app/routes/hf_token.py) mit [Test](robotis_ai_setup/cloud_training_api/app/tests/test_hf_token_route.py) | FastAPI-Route für den Hugging-Face-Token eines Schülers: beim Hub geprüft, mit AES-256-GCM verschlüsselt gespeichert und nie geloggt oder in Fehlermeldungen zurückgegeben. |
-| CI | [`ci.yml`](.github/workflows/ci.yml) | Die 30 Prüfjobs: Tests, Linting, Secret-Scan mit gitleaks, Sicherheitsprüfung der Workflows mit zizmor. |
+| CI | [`ci.yml`](.github/workflows/ci.yml) | Die 33 Prüfjobs: Tests, Linting, Secret-Scan mit gitleaks, Sicherheitsprüfung der Workflows mit zizmor. |
 
 ## Arbeitsweise
 
@@ -96,7 +96,7 @@ Qualität verantworte ich selbst. Abgesichert wird das durch einen festen Ablauf
 
 - **Spezifikation vor dem Code:** Features, die mehrere Schichten betreffen, beginnen mit einer
   Spezifikation. Entscheidungen stehen in [`docs/decisions/`](docs/decisions/).
-- **Pull Requests und CI:** Änderungen an `main` laufen über Pull Requests, und alle 30 Prüfjobs
+- **Pull Requests und CI:** Änderungen an `main` laufen über Pull Requests, und alle 33 Prüfjobs
   müssen grün sein.
 - **Tests:** Änderungen kommen mit Tests, im Frontend wie im Backend.
 - **Geprüfte Deploys:** Nach jedem Deploy prüft ein Health-Check, dass wirklich der neue Commit

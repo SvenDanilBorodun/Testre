@@ -38,6 +38,7 @@ INFERENCE = PAS / "inference"
 CONTRACT_PY = INFERENCE / "cloud_contract.py"
 PROTOCOL_PY = INFERENCE / "cloud_protocol.py"
 TEXTS_PY = INFERENCE / "cloud_texts_de.py"
+SCHEDULE_PY = INFERENCE / "cloud_schedule.py"
 NODE_PY = PAS / "physical_ai_server.py"
 PROFILES_PY = PAS / "robot_profiles.py"
 INTERFACES = REPO_ROOT / "physical_ai_tools" / "physical_ai_interfaces"
@@ -49,6 +50,8 @@ CONTRACT_JS = SPA / "robotContract.js"
 CALLS_JS = SPA / "robotCalls.js"
 WIRE_JS = SPA / "taskInfoWire.js"
 GATING_JS = SPA / "gating.js"
+IDENTITY_JS = SPA.parents[1] / "utils" / "robotIdentity.js"
+COPY_JS = SPA.parents[1] / "components" / "CloudInference" / "cloudCopy.js"
 GUI_DOCKER_MANAGER = REPO_ROOT / "robotis_ai_setup" / "gui" / "app" / "docker_manager.py"
 API = REPO_ROOT / "robotis_ai_setup" / "cloud_training_api" / "app" / "services"
 SESSIONS_PY = API / "inference_sessions.py"
@@ -206,7 +209,7 @@ class TheRobotContract(unittest.TestCase):
 
     def test_the_srv_fields_are_the_pages_request_keys(self):
         fields = _srv_request_fields()
-        self.assertEqual(fields, ["task_info", "session_token", "edge_token"])
+        self.assertEqual(fields, ["task_info", "session_token", "edge_token", "model_robot_type", "model_joint_names"])
         self.assertEqual(_js_frozen_list(self.js, "START_REQUEST_KEYS"), fields)
         calls = _text(CALLS_JS)
         m = re.search(r"new ROSLIB\.ServiceRequest\(\{(.*?)\}\)", calls, re.S)
@@ -224,6 +227,40 @@ class TheRobotContract(unittest.TestCase):
         for key in ("task_type", "policy_path", "fps", "record_inference_mode"):
             self.assertIn(f"{key}:", controller)
             self.assertIn(key, keys)
+
+    def test_which_robot_s_model_and_the_words_of_its_refusal(self):
+        """The rule itself is held to one table by both sides' own tests (modelRobotCases.json)."""
+        self.assertEqual(_js_string(self.js, "ROBOT_OF_OLD_MODELS"), self.contract.ROBOT_OF_OLD_MODELS)
+        said = _load_texts(_load("_cloud_lockstep_protocol_robot", PROTOCOL_PY)).MODEL_ROBOT_DE
+        self.assertEqual(_load("_cloud_lockstep_model_robot", REPO_ROOT / "robotis_ai_setup" / "cloud_training_api" / "app" / "services"
+                               / "model_robot.py").REFUSED_DE, said, "the cloud API refuses in the robot's words")
+        table = re.search(r"\n  modelRobot: \{(.*?)\n  \},", _text(COPY_JS), re.S)
+        self.assertEqual(dict(re.findall(r"(\w+): '([^']*)',", table.group(1))), said)
+
+    def test_a_source_that_sends_nothing_at_a_start(self):
+        """The page shuts Start for the same source, after the same time and in the same words as the robot refuses."""
+        self.assertEqual(_js_number(self.js, "FIRST_MESSAGE_S"), ast.literal_eval(_module_assign(SCHEDULE_PY, "FIRST_MESSAGE_S")))
+        texts = _load_texts(_load("_cloud_lockstep_protocol_silent", PROTOCOL_PY))
+        table = dict(re.findall(r"(\w+): '([^']*)',", re.search(r"\n  silent: \{(.*?)\n  \},", _text(COPY_JS), re.S).group(1)))
+        labels = dict(re.findall(r"(\w+): '([^']*)',", re.search(r"CAMERA_ROLE_LABELS_DE = [^{]*\{(.*?)\}", _text(IDENTITY_JS), re.S).group(1)))
+        record = _load("_cloud_lockstep_record_texts", PAS / "data_processing" / "record_texts_de.py")
+        self.assertEqual(set(labels), {"gripper", "scene"})
+        for role, label in labels.items():
+            self.assertEqual(table["camera"].replace("{name}", label), texts.source_silent_de("camera", record.source_subject_de("camera", role)))
+        self.assertEqual(table["follower"], texts.source_silent_de("follower", record.source_subject_de("follower")))
+
+    def test_a_robot_nobody_activated(self):
+        """The page shuts Start in the words in which the native app's robot refuses."""
+        native = _load("_cloud_lockstep_native_texts", REPO_ROOT / "native" / "engine" / "edubotics_robot" / "texts_de.py")
+        table = dict(re.findall(r"(\w+): '([^']*)',", re.search(r"\n  press: \{(.*?)\n  \},", _text(COPY_JS), re.S).group(1)))
+        self.assertEqual(table, {"notActivated": native.NOT_ACTIVATED_DE, "activating": native.NOT_WHILE_ACTIVATING_DE})
+        self.assertIn("„Roboter aktivieren“", table["notActivated"])
+
+    def test_a_leader_that_leads(self):
+        """The same: one sentence, whether the page shuts Start or the robot refuses it."""
+        native = _load("_cloud_lockstep_native_leader", REPO_ROOT / "native" / "engine" / "edubotics_robot" / "texts_de.py")
+        table = dict(re.findall(r"(\w+): '([^']*)',", re.search(r"\n  leader: \{(.*?)\n  \},", _text(COPY_JS), re.S).group(1)))
+        self.assertEqual(table, {"hint": native.LEADER_LEADS_DE})
 
     def test_the_capability_key(self):
         self.assertIn("'cloud_inference': caps.inferable,", _text(PROFILES_PY))

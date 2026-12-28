@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-27",
+ "reason": "C5-02: the claw is judged by its goal at every look of a start, and a start asks for no still leader; two rule lines",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

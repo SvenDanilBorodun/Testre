@@ -268,7 +268,7 @@ def test_the_result_is_json():
 @pytest.mark.parametrize("silent", ["the Hub", "its storage", "every address"])
 def test_a_name_that_is_looked_up_for_ever_does_not_hold_the_answer(monkeypatch, silent):
     """No timeout of a socket covers the look-up of its name, and Windows takes its time for one nobody answers."""
-    over, net = threading.Event(), Net(monkeypatch)
+    over, net, before = threading.Event(), Net(monkeypatch), threading.enumerate()
 
     def ask(url, certifi_alone=False):
         if silent == "every address" or url == (netcheck.SMALL_FILE if silent == "the Hub" else net.location):
@@ -285,3 +285,6 @@ def test_a_name_that_is_looked_up_for_ever_does_not_hold_the_answer(monkeypatch,
         assert checks["tls"] and checks["clock"], "nothing is known against them"
     finally:
         over.set()
+        for thread in threading.enumerate():                     # or one of them asks its next address in earnest, once this test is over
+            if thread not in before:
+                thread.join(30)

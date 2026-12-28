@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-28",
+ "reason": "C5-07: a model whose row names no robot is shut in a V1's list before a GPU is rented",
+ "changes": [
+  ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

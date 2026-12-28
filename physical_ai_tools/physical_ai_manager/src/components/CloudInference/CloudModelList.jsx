@@ -10,12 +10,19 @@
 // its automatic retries, owner round 2) the list is LOCKED: every other row is
 // disabled with the reason, and the chosen row keeps its look but a click on it
 // sends nothing.
+//
+// A model that cannot run on this robot is disabled with the reason before any
+// GPU is rented (spec C, C5-07): its training's row says which robot it is of, or
+// that nobody knows, which is as good as no on every robot but an OMX. A live row
+// comes without the column (useSupabaseTrainings) and stays open until the list is
+// read again; the reserve's answer decides then (controller.js).
 
 import React, { useId } from 'react';
 import clsx from 'clsx';
 
 import Icon from '../icons/Icon';
 import { Led } from '../sucher';
+import { modelRobotOf, modelRobotRefusal } from '../../features/cloudInference/robotContract';
 import { cloudCopy } from './cloudCopy';
 
 const ARCHIVE_PREFIX = 'EduBotics-Solutions/';
@@ -47,9 +54,10 @@ function formatDate(iso) {
  * @param {?number} p.selectedId
  * @param {boolean} p.disabled   a Start or a run is in progress, or a task runs (G-3)
  * @param {?string} [p.lockedReason]  set while the cloud GPU starts: the list is locked
+ * @param {?{type: string, joints: string[]}} [p.robot]  this robot; null while it has not spoken
  * @param {(job: object) => void} p.onSelect
  */
-export default function CloudModelList({ jobs, loading, selectedId, disabled, lockedReason = null, onSelect }) {
+export default function CloudModelList({ jobs, loading, selectedId, disabled, lockedReason = null, robot = null, onSelect }) {
   const rows = cloudModelRows(jobs);
   const locked = Boolean(lockedReason);
   const lockHintId = useId();
@@ -73,10 +81,13 @@ export default function CloudModelList({ jobs, loading, selectedId, disabled, lo
       <ul className="flex flex-col gap-2">
         {rows.map((job) => {
           const isAct = job.model_type === 'act';
+          const refusal = robot !== null && job.training_params !== undefined
+            ? modelRobotRefusal(robot, modelRobotOf(job.training_params)) : null;
+          const runs = isAct && !refusal;
           const selected = job.id === selectedId;
           const lockedOut = locked && !selected; // disabled, with the reason
           const inert = locked && selected; // looks chosen; a click sends nothing
-          const off = disabled || !isAct || lockedOut;
+          const off = disabled || !runs || lockedOut;
           return (
             <li key={job.id}>
               <button
@@ -85,7 +96,7 @@ export default function CloudModelList({ jobs, loading, selectedId, disabled, lo
                 aria-disabled={inert ? 'true' : undefined}
                 aria-describedby={locked && rows.length > 0 ? lockHintId : undefined}
                 disabled={off}
-                title={lockedOut && isAct ? lockedReason : undefined}
+                title={lockedOut && runs ? lockedReason : undefined}
                 onClick={() => { if (!locked) onSelect(job); }}
                 className={clsx(
                   'su-cmodel',
@@ -109,6 +120,7 @@ export default function CloudModelList({ jobs, loading, selectedId, disabled, lo
                   {[job.dataset_name, formatDate(job.terminated_at)].filter(Boolean).join(' · ')}
                 </div>
                 {!isAct && <div className="su-cmodel__meta">{cloudCopy.models.notAct}</div>}
+                {isAct && refusal && <div className="su-cmodel__meta">{cloudCopy.models[refusal]}</div>}
               </button>
             </li>
           );

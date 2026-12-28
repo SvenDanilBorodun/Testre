@@ -221,13 +221,19 @@ def test_the_eight_shapes_with_the_real_libraries(hub_server, label, expected, m
     monkeypatch.delenv('HF_TOKEN', raising=False)
     monkeypatch.setenv('HF_HOME', str(tmp_path))
     monkeypatch.setenv('HF_HUB_DISABLE_IMPLICIT_TOKEN', '1')
+    from huggingface_hub.utils import _detect_agent
+    monkeypatch.setattr(_detect_agent, '_registry', {})         # else asked of huggingface.co, once a day
     _Hub.mode = label
     endpoint = f'http://127.0.0.1:{hub_server}'
     token = 'hf_x'
     if label == 'closedport':
         endpoint = f'http://127.0.0.1:{_free_port()}'
     elif label == 'dns':
+        def nobody_knows_it(*_args, **_kwargs):  # what the system says, without asking a name server (own_computer.py)
+            raise socket.gaierror(socket.EAI_NONAME, 'Name or service not known')
         endpoint = 'http://nonexistent.invalid'
+        monkeypatch.setenv('NO_PROXY', '*')
+        monkeypatch.setattr(socket, 'getaddrinfo', nobody_knows_it)
     elif label == 'notoken':
         token = None
     if label == 'notoken':

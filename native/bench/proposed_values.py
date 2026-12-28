@@ -69,7 +69,7 @@ START_BOUND_TICKS = 195              # 0.30 rad: the step a teleoperation's star
 C1B, C1B_S = [(pose, g) for pose in ("home", "stretched") for g in (0, 20, 50, 100)], 120.0        # the holds, two minutes each
 MOST_OF = 0.8                        # of the time a long run is asked to last: less does not answer for it
 READINGS = int(100 * (x12.REST_S + x12.HAND_S + x12.MOVE_S))      # of the leader in a whole X12, a hundred a second
-IN_TIME_MS, APP_WAITS_S = 20.0, 2.0  # leader_bus.REPLY_TIMEOUT_S, client.REQUEST_TIMEOUT_S (the test holds them)
+IN_TIME_MS, APP_WAITS_S = 20.0, 9.0  # leader_bus.REPLY_TIMEOUT_S, client.PREPARE_TIMEOUT_S (the test holds them)
 
 
 class Proposal(NamedTuple):
@@ -999,7 +999,7 @@ def teleop_age(said, old):
 
 
 def _patience(field, what, of_the_field):
-    """A wait for the leader's answers: twice the latest this computer handed over, and a whole check inside what the app waits for one."""
+    """A wait for the leader's answers: twice the latest this computer handed over, and a whole check inside half of what the app waits for one."""
     def compute(said, old):
         found = []
         for tick in ("timer", "state"):
@@ -1016,9 +1016,9 @@ def _patience(field, what, of_the_field):
         ids, worst, check = tuple(a for *_n, a in found), max(row[0] for row in found), max(row[2] for row in found)
         why = f"{what} {worst * 1000:.0f} ms (the latest answer after {max(row[1] for row in found):.0f} ms)"
         value = old if 2 * worst <= old else math.ceil(round(2 * worst / 0.05, 6)) * 0.05
-        if check + value > APP_WAITS_S:
-            return Proposal(STOP, round(value, 2), f"{why}; the longest check took {check:.1f} s, and with a wait of {value:.2f} s the app, which waits "
-                            f"{APP_WAITS_S:.0f} s, would not hear its end", ids)
+        if 2 * (check + value) > APP_WAITS_S:
+            return Proposal(STOP, round(value, 2), f"{why}; the longest check took {check:.1f} s, and with a wait of {value:.2f} s twice that is longer than "
+                            f"the {APP_WAITS_S:.0f} s for which the app waits", ids)
         return Proposal(KEEP, old, f"{why}: twice that fits", ids) if value == old else Proposal(CHANGE, round(value, 2), f"{why}: twice that", ids)
     return compute
 
@@ -1093,7 +1093,7 @@ RULES = {
                           "a start says that a servo does not answer: once more, on another computer", _patience(
                               "longest_ms", "an answer came late by at most", lambda ms: ms - IN_TIME_MS)),
     "CHECK_PATIENCE_S": Rule(("X12",), "summary.answers: late_within_2_s_ms, prepare_longest_s", "kept when twice the lateness of any two seconds fits, else that, and "
-                             "the whole check stays inside the app's two seconds", "a start says that a servo does not answer: once more, on another computer", _patience(
+                             "the app waits twice as long as the whole check takes", "a start says that a servo does not answer: once more, on another computer", _patience(
                                  "late_within_2_s_ms", "in any two seconds the answers were late by at most", lambda ms: ms)),
     "SETPOINT_V_TICKS_S": Rule(("X3",), "summary.envelope.speed_ticks_s", "99.9 in 100 of the episodes' speeds, times 1.25", "waits for the leader",
                                _envelope("speed_ticks_s", 1.0)),

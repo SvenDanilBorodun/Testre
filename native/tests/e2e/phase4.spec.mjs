@@ -8,7 +8,7 @@
 // asked of the servos, the camera and the disk (lesson_rig.py), never of the page alone.
 //
 //   npx playwright test native/tests/e2e/phase4.spec.mjs        (first: npm ci here and in physical_ai_manager, make_dev_venv.sh)
-import { T_LINK_S, drawnArm, expect, follows, near, shows, test, TOKEN } from './lesson.mjs';
+import { T_LINK_S, areFresh, drawnArm, expect, follows, near, showed, shows, tells, test, TOKEN } from './lesson.mjs';
 
 const HOME = [0, 0.64, 0.64, 0, 0];
 const TO_THE_FRONT = [0.1, 0.95, 1.05, -0.4, 0.1];
@@ -352,14 +352,14 @@ test.describe('a kit that was measured', () => {
     await test.step('the camera shows new pictures on the Startseite', async () => {
       const opened = Date.now();
       await page.getByRole('button', { name: 'Kamera', exact: true }).click();
-      await shows(pc, page.getByRole('img', { name: 'Livebild der Kamera /scene/image_raw' }), 'the Startseite', opened);
+      await shows(pc, page, 'Livebild der Kamera /scene/image_raw', 'the Startseite', opened);
     });
     const opened = Date.now();
     await test.step('the mat is checked at the door of Roboter Studio, and that is all', async () => {
       await goesTo(page, 'Roboter Studio');
       await expect(editor(page)).toBeVisible();
     });
-    await test.step('the camera shows new pictures there', () => shows(pc, page.getByRole('img', { name: '/scene/image_raw/compressed' }), 'Roboter Studio', opened));
+    await test.step('the camera shows new pictures there', () => shows(pc, page, '/scene/image_raw/compressed', 'Roboter Studio', opened));
     await test.step('the panel says what the camera sees now', async () => {
       await page.getByRole('button', { name: 'Kalibrierung', exact: true }).click();
       await expect(calibration(page).getByText('Kalibrierung in Ordnung.')).toBeVisible();
@@ -379,6 +379,131 @@ test.describe('a kit that was measured', () => {
     await test.step('the next program runs', () => theProgramRuns(lesson));
     await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
   });
+});
+
+// ── a class that writes code ─────────────────────────────────────────────────────────────────────────────────
+
+/** What a student writes in place of the last command of the program the editor opens with: a cube is taken and put down. `line`: where that begins.
+ *  `mistakes`: what they get wrong, and the sentence that has to help. `lights`: the editor lights the line the program is at; a Java program does not
+ *  say where it is. */
+const ABLAGE = [0.22, -0.08];
+const CODE = {
+  Python: { lights: true, file: 'main.py', last: 'robot.log("Hallo Roboter!")', line: 6, takes: 'robot.grasp("wuerfel")', puts: 'robot.drop_at("Ablage")',
+    program: [`robot.pin("Ablage", ${ABLAGE.join(', ')}, 0.0)`, 'robot.grasp("wuerfel")', 'robot.drop_at("Ablage")', 'robot.home()'],
+    mistakes: { 'a wrong name': ['robot.grap("wuerfel")', 'Zeile 7 in main.py: robot.grap gibt es nicht.'],
+      'a bracket that is missing': ['robot.grasp("wuerfel"', 'Zeile 7 in main.py: Die Klammer „(“ wird nicht wieder geschlossen.'] } },
+  Java: { lights: false, file: 'Main.java', last: 'Robot.log("Hallo Roboter!");', line: 8, takes: 'Robot.grasp("wuerfel");', puts: 'Robot.dropAt("Ablage");',
+    program: [`Robot.pin("Ablage", ${ABLAGE.join(', ')}, 0.0);`, 'Robot.grasp("wuerfel");', 'Robot.dropAt("Ablage");', 'Robot.home();'],
+    mistakes: { 'a wrong name': ['Robot.grap("wuerfel");', 'Zeile 9 in Main.java: Der Java-Compiler meldet einen Fehler'],
+      'a bracket that is missing': ['Robot.grasp("wuerfel";', 'Zeile 9 in Main.java: Der Java-Compiler meldet einen Fehler'] } },
+};
+const lines = (page) => page.locator('.cm-content .cm-line');
+const text = async (page) => (await lines(page).allTextContents()).join('\n');
+
+/** The student clicks into a line, marks it, and types these in its place. What the editor adds by itself, it adds: brackets, quotes, the indent. */
+async function types(page, there, instead) {
+  await lines(page).filter({ hasText: there }).last().click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Shift+Home');
+  for (const [at, line] of instead.entries()) {
+    await page.keyboard.type(line, { delay: 15 });
+    if (await page.locator('.cm-tooltip-autocomplete').count()) await page.keyboard.press('Escape');
+    for (let extra = (await text(page)).split('\n').find((each) => each.trim().startsWith(line))?.trim().length ?? line.length; extra > line.length; extra -= 1) {
+      await page.keyboard.press('Delete');                             // a bracket of the editor's that the student did not mean
+    }
+    if (at < instead.length - 1) await page.keyboard.press('Enter');
+  }
+}
+
+/** „Neu“, and the language. */
+async function begins(page, language) {
+  await page.getByRole('button', { name: 'Neues Programm anlegen' }).click();
+  await page.getByRole('dialog', { name: 'Neues Programm anlegen' }).getByRole('button', { name: new RegExp(`^${language}`) }).click();
+  await expect(lines(page).filter({ hasText: CODE[language].last })).toBeVisible();
+}
+
+/** The program takes the cube and puts it down where it says. Asked is what the claw did, and which line was lit in the editor then. */
+async function takesTheCube({ pc, page }, { takes, puts, lights }) {
+  const done = page.getByText('Workflow abgeschlossen.');
+  await expect(done, 'the one before').toHaveCount(0);
+  const before = (await pc.ask('cubes')).story.length;
+  await startKey(page).click();
+  await expect(done).toBeVisible({ timeout: 90_000 });
+  const { lie: [[, x, y]], held, story } = await pc.ask('cubes');
+  const [[first, , , took], [second, , , put], ...more] = story.slice(before);
+  expect([first, second, more, held], 'the claw took it once, and let it go once').toEqual(['takes', 'puts', [], null]);
+  const beside = Math.hypot(x - ABLAGE[0], y - ABLAGE[1]) * 1000;
+  test.info().annotations.push({ type: 'the cube lies beside where the program says', description: `${beside.toFixed(1)} mm` });
+  expect(beside).toBeLessThan(NEAR_MM);
+  if (!lights) return;
+  const lit = await page.evaluate(() => window.lesson.lit);
+  const at = (when) => lit.filter((each) => each.at <= when * 1000).at(-1)?.line;
+  expect([at(took), at(put)], `the line that is lit goes along: ${JSON.stringify(lit)}`).toEqual([takes, puts]);
+}
+
+test.describe('a class that writes code', () => {
+  test.use({ flags: [['--measured', '--code'], { option: true }] });
+
+  for (const [language, code] of Object.entries(CODE)) {
+    test(`takes a cube with a program in ${language}`, async ({ lesson }) => {
+      const { pc, page, cloud } = lesson;
+      await test.step('signs in', () => signsIn(lesson));
+      await test.step('starts the environment', () => startsTheEnvironment(lesson));
+      await test.step('activates the arm', () => activates(lesson));
+      await goesTo(page, 'Roboter Studio');
+      await expect(editor(page)).toBeVisible();
+      await page.evaluate(() => {
+        window.lesson.lit = [];
+        new MutationObserver(() => {
+          const line = document.querySelector('.cm-edubotics-run-line')?.textContent.trim() ?? null;
+          if (line !== (window.lesson.lit.at(-1)?.line ?? null)) window.lesson.lit.push({ at: Date.now(), line });
+        }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+      });
+      let written;
+      await test.step('writes a program', async () => {
+        await begins(page, language);
+        const was = await text(page);
+        await types(page, code.last, code.program);
+        const indent = was.split('\n').find((each) => each.includes(code.last)).match(/^ */)[0];
+        written = was.replace(code.last, code.program.join(`\n${indent}`));
+        expect(await text(page), 'what the student meant to write').toBe(written);
+      });
+      await test.step('it takes the cube and puts it down', () => takesTheCube(lesson, code));
+      await test.step('„Stopp“ on the way, and the arm stands', async () => {
+        await startKey(page).click();
+        await expect.poll(() => offHome(pc), { intervals: [30], timeout: 30_000 }).toBeGreaterThan(0.1);
+        const stood = await aPressAndTheArmStands(lesson, page.getByRole('button', { name: 'Stopp', exact: true }).last());
+        test.info().annotations.push({ type: `„Stopp“ of a program in ${language}`, description: `${stood} s` });
+        expect(stood, '„Stopp“ takes too long').toBeLessThan(STOPS_S);
+        expect(await pc.ask('arm')).toMatchObject({ powered: true, held: true });
+      });
+      await test.step('„Start“ again brings the whole of it', () => takesTheCube(lesson, code));
+      for (const [mistake, [line, says]] of Object.entries(code.mistakes)) {
+        await test.step(`${mistake}: a sentence that helps, and the arm stays`, async () => {
+          await types(page, code.takes, [line]);
+          const { story } = await pc.ask('cubes');
+          await startKey(page).click();
+          await expect(page.getByText(says).first()).toBeVisible({ timeout: 60_000 });
+          await expect(page.getByText('Bereit', { exact: true }).or(page.getByText('Fehler', { exact: true })).first()).toBeVisible();
+          expect(await offHome(pc), 'the arm has not gone anywhere').toBeLessThan(0.03);
+          expect((await pc.ask('cubes')).story).toEqual(story);
+          await types(page, line, [code.takes]);
+          expect(await text(page)).toBe(written);
+        });
+      }
+      await test.step('saves it, begins another one, and opens it again', async () => {
+        await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+        await expect(page.getByText('Gespeichert.', { exact: true }).first()).toBeVisible();
+        expect(cloud.programs.map((each) => [each.code_language, each.code_files])).toEqual([[language.toLowerCase(), { [code.file]: written }]]);
+        await begins(page, language);
+        await page.getByRole('button', { name: 'Öffnen', exact: true }).click();
+        await page.getByRole('dialog', { name: 'Öffnen' }).getByRole('listitem').filter({ hasText: 'Neues Programm' }).getByRole('button', { name: 'Öffnen' }).click();
+        await expect.poll(() => text(page)).toBe(written);
+      });
+      await test.step('and it does what it did', () => takesTheCube(lesson, code));
+      await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
+    });
+  }
 });
 
 test.describe('an arm that lies toward the tower', () => {
@@ -430,14 +555,43 @@ test.describe('an arm that lies toward the tower', () => {
   });
 });
 
-/** A take of `seconds`, `takes` of them; the page is where somebody presses „Aufnahme starten“. The arm follows its leader (robot_stand.py). */
+const itFollows = (pc) => expect.poll(() => pc.ask('moves'), 'the arm goes with the hand at its leader').toBe(true);
+
+/** „Roboter aktivieren“ with a leader in its holder: the arm goes home and follows it. Then somebody takes the leader (robot_stand.py). */
+async function isLed({ pc, page }) {
+  await activates({ pc, page });
+  await expect(page.getByText('Der Roboter ist aktiv. Der Follower-Arm folgt dem Leader-Arm.', { exact: true })).toBeVisible();
+  await expect.poll(() => pc.ask('moves', { within_s: 1 }), 'nobody has touched the leader yet').toBe(false);
+  await pc.ask('lead', { on: true });
+  await itFollows(pc);
+}
+
+/** The leader's switch in Roboter Studio, while somebody goes on turning the leader. Off: the arm stands, and is held. On again: the page
+ *  says that the arm will move, it goes to the leader, and follows it. */
+async function switchesTheLeaderOffAndOn({ pc, page }) {
+  const [off, on] = ['Leader abschalten (Roboter Studio)', 'Leader verbinden'].map((name) => page.getByRole('button', { name, exact: true }));
+  await goesTo(page, 'Roboter Studio');
+  await off.click();
+  await expect(on).toBeVisible();
+  await page.waitForTimeout(2000);
+  expect(await pc.ask('moves', { within_s: 1.5 }), 'switched off, and it goes with the hand').toBe(false);
+  expect(await pc.ask('arm')).toMatchObject({ powered: true, held: true });
+  await on.click();
+  const warns = page.getByRole('alertdialog', { name: 'Achtung: Der Follower-Arm fährt gleich los' });
+  await expect(warns).toContainText('Der Follower-Arm fährt gleich langsam in die Stellung des Leader-Arms.');
+  expect(await pc.ask('moves', { within_s: 1.5 }), 'nobody has said yes yet').toBe(false);
+  await warns.getByRole('button', { name: 'Jetzt fahren' }).click();
+  await expect(off).toBeEnabled();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await itFollows(pc);
+}
+
+/** A take of `seconds`, `takes` of them, of an arm that is led; the page is where somebody presses „Aufnahme starten“. */
 async function getsReadyToRecord({ pc, page }, { seconds, takes }) {
   await goesTo(page, 'Start');
   await page.getByLabel('Hugging-Face-Token').fill(TOKEN);
   await page.getByRole('button', { name: 'Token speichern' }).click();
   await expect(page.getByText('auf dem Roboter aktiv')).toBeVisible();
-  await activates({ pc, page });
-  await pc.ask('lead', { on: true });
   await goesTo(page, 'Aufnahme');
   await page.getByLabel('Aufgabenname').fill('Würfel');
   await page.getByLabel('Aufgabenanweisung').fill('Lege den Würfel in die Schale.');
@@ -449,9 +603,9 @@ async function getsReadyToRecord({ pc, page }, { seconds, takes }) {
       expect(await shown.innerText()).toBe(wanted);
     }).toPass({ intervals: [50], timeout: 30_000 });
   }
-  await shows(pc, scene(page), 'the Aufnahme before a take');
+  await shows(pc, page, SCENE, 'the Aufnahme before a take');
 }
-const scene = (page) => page.getByRole('img', { name: '/scene/image_raw', exact: true });
+const SCENE = '/scene/image_raw';
 const DATASET = 'lena-schmidt/v1_studio_Wuerfel';
 
 /** What a take of the led arm has to hold: its length, every picture after the one before, and an arm that went where it was led. */
@@ -463,18 +617,26 @@ function isWhole(take, seconds) {
 }
 
 test.describe('an arm that somebody leads', () => {
-  test.use({ flags: [['--leader'], { option: true }] });
+  test.use({ flags: [['--leader', '--measured'], { option: true }] });
 
   test('is recorded, and the takes are in „Daten“', async ({ lesson }) => {
     const { pc, page, cloud } = lesson;
     await test.step('signs in', () => signsIn(lesson));
     await test.step('starts the environment', () => startsTheEnvironment(lesson));
+    await test.step('activates the arm, and it follows its leader', () => isLed(lesson));
+    await test.step('the leader is switched off and on', () => switchesTheLeaderOffAndOn(lesson));
     await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 2 }));
     await test.step('two takes', async () => {
       await page.getByRole('button', { name: /^Aufnahme starten/ }).click();
-      await expect(page.getByText(/^REC\b/)).toBeVisible();
-      await shows(pc, scene(page), 'the Aufnahme during a take');
       await expect(page.getByRole('heading', { name: 'Dein Datensatz ist bereit' })).toBeVisible({ timeout: 120_000 });
+      const said = await page.evaluate(() => window.lesson.sees.recording);
+      const takes = said.flatMap(([from, rec], at) => (rec ? [[from, said[at + 1][0]]] : []));
+      expect(takes, `„REC“, once for each: ${JSON.stringify(said)}`).toHaveLength(2);
+      for (const [from, to] of takes) {
+        const during = await showed(page, SCENE, from, to);
+        expect(during.pictures.length, `the tile lives: ${JSON.stringify({ from, to, during })}`).toBeGreaterThanOrEqual(6);
+        await areFresh(pc, during, 'the Aufnahme during a take');
+      }
       await pc.ask('lead', { on: false });
     });
     await test.step('they are what the camera and the arm did', async () => {
@@ -518,12 +680,17 @@ test.describe('an arm that somebody leads', () => {
       const { pc, page } = lesson;
       await test.step('signs in', () => signsIn(lesson));
       await test.step('starts the environment', () => startsTheEnvironment(lesson));
-      await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 3 }));
-      await test.step('a take, and the next one has begun', async () => {
+      await test.step('activates the arm, and it follows its leader', () => isLed(lesson));
+      await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 5 }));
+      let saved;
+      await test.step('a take, and a next one runs', async () => {
         await page.getByRole('button', { name: /^Aufnahme starten/ }).click();
-        await expect(page.getByText('1 gespeichert', { exact: true })).toBeVisible({ timeout: 60_000 });       // the count: it stays, the chip goes after a second
-        await expect(page.getByText(/^REC\b/)).toBeVisible();
-        await page.waitForTimeout(2_000);
+        // Whichever take that is by the time the test hears of it: what counts is how many the page has called saved by then.
+        saved = await (await page.waitForFunction(() => {
+          const [since, rec, count] = window.lesson.sees.recording.at(-1);
+          return rec && Date.now() - since > 2_000 && count;
+        }, null, { polling: 100, timeout: 90_000 })).jsonValue();
+        await tells(page);
       });
       await test.step(ends, async () => {
         const began = Date.now();
@@ -534,8 +701,10 @@ test.describe('an arm that somebody leads', () => {
       });
       await test.step('the take is there', async () => {
         const { [DATASET]: takes } = await pc.ask('takes');
-        expect(takes).toHaveLength(1);
-        isWhole(takes[0], 8);
+        expect(takes.length, `the page called ${saved} saved`).toBeGreaterThanOrEqual(saved);
+        expect(takes.length, 'it ended in the middle').toBeLessThan(5);
+        takes.forEach((take) => isWhole(take, 8));
+        test.info().annotations.push({ type: 'takes', description: `${saved} saved by what the page said, ${takes.length} there` });
       });
     });
   }

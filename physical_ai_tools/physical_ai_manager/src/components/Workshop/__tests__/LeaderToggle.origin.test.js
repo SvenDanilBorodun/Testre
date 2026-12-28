@@ -43,23 +43,23 @@ describe('the leader switch always carries an Origin', () => {
 // RC-5 (spec C): in the native app's window the switch belongs to the station that serves the page. :8769 on that PC is the
 // old product's: it would answer with the state of its own robot, and refuse the switch.
 describe('where the leader switch sends its requests', () => {
-  const requests = async (of) => {
+  const requests = async (of, confirm) => {
     page.of = { piModeResolved: true, ...of };
     global.fetch = vi.fn(() => Promise.resolve({
-      ok: true, status: 200, json: () => Promise.resolve({ ok: true, follower_only: true, has_leader: true }),
+      ok: true, status: 200, json: () => Promise.resolve({ ok: true, follower_only: true, ready: true, has_leader: true }),
     }));
     render(<LeaderToggle isActive />);
     fireEvent.click(await screen.findByRole('button', { name: 'Leader verbinden' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Verbinden' }));
-    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
-    return global.fetch.mock.calls.map(([url]) => url);
+    fireEvent.click(screen.getByRole('button', { name: confirm }));
+    await waitFor(() => expect(global.fetch.mock.calls.length).toBeGreaterThanOrEqual(2));
+    return global.fetch.mock.calls.slice(0, 2).map(([url]) => url);
   };
 
   it.each([
-    ['the native app\'s window', { piMode: false, stationMode: true, systemHost: true }, '/api/system'],
-    ['an Orange Pi', { piMode: true, stationMode: false, systemHost: true }, '/api/system'],
-    ['today\'s Windows window', { piMode: false, stationMode: false, systemHost: false }, 'http://localhost:8769'],
-  ])('%s', async (_, of, base) => {
-    expect(await requests(of)).toEqual([`${base}/roboter-studio/status`, `${base}/roboter-studio/leader-enable`]);
+    ['the native app\'s window', { piMode: false, stationMode: true, systemHost: true }, '/api/system', 'Jetzt fahren'],
+    ['an Orange Pi', { piMode: true, stationMode: false, systemHost: true }, '/api/system', 'Verbinden'],
+    ['today\'s Windows window', { piMode: false, stationMode: false, systemHost: false }, 'http://localhost:8769', 'Verbinden'],
+  ])('%s', async (_, of, base, confirm) => {
+    expect(await requests(of, confirm)).toEqual([`${base}/roboter-studio/status`, `${base}/roboter-studio/leader-enable`]);
   });
 });

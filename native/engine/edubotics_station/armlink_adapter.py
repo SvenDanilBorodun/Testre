@@ -43,6 +43,8 @@ class ArmLink:
             if code.startswith("leader_"):
                 verdict = verdict._replace(leader_code=code, leader_message=client.sentence(code))
             firmware = session.firmware()
+            if leader != "ok" and session.leader_in_part_de:         # heard by now: it came before the board's answer
+                verdict = verdict._replace(leader_code="leader_fingerprint", leader_message=session.leader_in_part_de)
             found = board_finding.of(firmware)
             verdict = verdict._replace(
                 board=found.board, firmware_version=firmware.fw_version, firmware_protocol=wire.BP_PROTOCOL_VERSION,

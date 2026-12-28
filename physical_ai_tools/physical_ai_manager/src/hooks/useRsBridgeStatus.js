@@ -64,6 +64,13 @@ export async function probeRsStatus(base) {
   }
 }
 
+// Whoever asks hears at once that somebody knows of a change (the app's leader switch): a program may start
+// the moment the leader leads no more, not up to RS_STATUS_POLL_MS later.
+const askers = new Set();
+export function noteRsStatusChanged() {
+  askers.forEach((ask) => ask());
+}
+
 function sameStatus(a, b) {
   return a.available === b.available && a.followerOnly === b.followerOnly
     && a.hasLeader === b.hasLeader && a.busy === b.busy;
@@ -107,8 +114,10 @@ export default function useRsBridgeStatus({ enabled = true } = {}) {
     };
     tick();
     const intervalId = setInterval(tick, RS_STATUS_POLL_MS);
+    askers.add(tick);
     return () => {
       cancelled = true;
+      askers.delete(tick);
       clearInterval(intervalId);
     };
   }, [enabled, systemHost, piModeResolved]);

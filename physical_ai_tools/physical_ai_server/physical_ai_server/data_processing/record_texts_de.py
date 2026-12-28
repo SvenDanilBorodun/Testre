@@ -76,8 +76,8 @@ def source_stop_de(kind: str, name=None, take_dropped: bool = True) -> str:
 
 # START on a robot whose arm bridge says whether the arm follows a leader. The first in
 # the words of the page (components/Record/model/recordCopy.js::leaderOff).
-TELEOP_OFF_START_DE = ('Zum Aufnehmen muss der Leader-Arm den Roboterarm führen, und er ist gerade '
-                       'ausgeschaltet. Schalte ihn im Roboter Studio ein, dann kannst du aufnehmen.')
+TELEOP_OFF_START_DE = ('Zum Aufnehmen muss der Leader-Arm den Roboterarm führen, und das tut er gerade '
+                       'nicht. Schalte ihn im Roboter Studio ein, dann kannst du aufnehmen.')
 LEADER_MISSING_START_DE = ('Zum Aufnehmen brauchst du einen Leader-Arm. An diesem Roboter ist '
                            'keiner angeschlossen.')
 

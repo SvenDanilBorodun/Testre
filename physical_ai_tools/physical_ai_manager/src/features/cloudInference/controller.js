@@ -47,6 +47,12 @@
 // `scene_camera_profile` ('legacy' | 'tower_v1'; null when unknown or from an
 // API without the key), set and cleared together with `summary`. The view warns
 // when it differs from the robot's stated camera; nothing here decides on it.
+//
+// THE MODEL'S ROBOT (spec C, C5-07): the reserve's answer names the robot the
+// model was trained for (`modelRobot`, set and cleared with `summary`). When this
+// robot may not run it, the reservation is let go at once and the row is refused
+// like one the API refused; else the start hands both values to the robot, which
+// asks the same question itself.
 
 import TaskPhase from '../../constants/taskPhases';
 import {
@@ -59,6 +65,7 @@ import {
 import { cloudCopy } from '../../components/CloudInference/cloudCopy';
 import { sceneCameraProfileOf } from '../../hooks/useSceneCameraProfile';
 import { startCloudInference, stopCloudInference } from './robotCalls';
+import { modelRobotOf, modelRobotRefusal } from './robotContract';
 import { taskInfoWire } from './taskInfoWire';
 
 export const SELECT_DEBOUNCE_MS = 800;
@@ -81,6 +88,7 @@ const INITIAL = Object.freeze({
   trainingId: null,
   summary: null,
   sceneCameraProfile: null,
+  modelRobot: null,
   sessionS: null,
   message: '',
   modelRefused: false,
@@ -97,6 +105,7 @@ const listeners = new Set();
 
 let tokenGetter = () => null;
 let taskRunningGetter = () => false;
+let robotGetter = () => null;
 let selectionTimer = null;
 let heartbeatTimer = null;
 let retryTimer = null;
@@ -261,7 +270,7 @@ async function requestReservation(my, trainingId) {
   for (let attempt = 1; attempt <= RESERVE_ATTEMPTS; attempt += 1) {
     try {
       // eslint-disable-next-line no-await-in-loop
-      const res = await reserveInferenceSession(accessToken(), trainingId);
+      const res = await reserveInferenceSession(accessToken(), trainingId, robotGetter()?.type);
       return { ok: true, res };
     } catch (err) {
       if (my !== state.seq) return null;
@@ -286,6 +295,7 @@ async function reserve(trainingId) {
     sessionId: null,
     summary: null,
     sceneCameraProfile: null,
+    modelRobot: null,
     message: '',
     modelRefused: false,
     reserveAttempt: 1,
@@ -308,11 +318,20 @@ async function reserve(trainingId) {
     if (res && res.session_id) endInferenceSessionKeepalive(accessToken(), res.session_id);
     return;
   }
+  const modelRobot = modelRobotOf(res);
+  const robot = robotGetter();
+  const refusal = robot && modelRobotRefusal(robot, modelRobot);
+  if (refusal) {
+    set({ phase: 'idle', sessionId: null, message: cloudCopy.modelRobot[refusal], modelRefused: true, ...NOT_STARTING });
+    await endQuietly(res?.session_id);
+    return;
+  }
   set({
     phase: 'reserved',
     sessionId: res?.session_id || null,
     summary: res?.summary || null,
     sceneCameraProfile: sceneCameraProfileOf(res?.scene_camera_profile),
+    modelRobot,
     sessionS: res?.session_s ?? null,
     message: '',
     modelRefused: false,
@@ -330,10 +349,12 @@ async function reserve(trainingId) {
  * @param {() => ?string} getAccessToken
  * @param {number} trainingId
  * @param {() => boolean} [isTaskRunning]  taskStatus.running, read when needed
+ * @param {() => ?{type: string, joints: string[]}} [getRobot]  this robot, null while it has not spoken
  */
-export function selectModel(getAccessToken, trainingId, isTaskRunning) {
+export function selectModel(getAccessToken, trainingId, isTaskRunning, getRobot) {
   if (typeof getAccessToken === 'function') tokenGetter = getAccessToken;
   if (typeof isTaskRunning === 'function') taskRunningGetter = isTaskRunning;
+  if (typeof getRobot === 'function') robotGetter = getRobot;
   // Round 2: while the GPU starts (a reserve or its retry), a click sends nothing.
   if (BUSY_PHASES.has(state.phase) || isStartingGpu() || taskRunning()) return;
   clearSelectionTimer();
@@ -381,12 +402,14 @@ export async function start({ getAccessToken, getTaskInfo, trainingId }) {
   }
   set({ phase: 'arming', message: '' });
   let armed = await arm();
+  if (state.phase !== 'arming') return; // a sign-out came meanwhile, and has ended the session
   if (!armed.ok && armed.status === 410) {
     // The reservation ended (expired, the page was gone): reserve again ONCE.
     await reserve(trainingId);
     if (state.phase !== 'reserved' || state.trainingId !== trainingId) return;
     set({ phase: 'arming', message: '' });
     armed = await arm();
+    if (state.phase !== 'arming') return;
     if (!armed.ok) {
       await dropToIdle(armed.message);
       return;
@@ -416,7 +439,10 @@ export async function start({ getAccessToken, getTaskInfo, trainingId }) {
       fps: Math.round(summary.trained_fps) || 30,
       record_inference_mode: false,
     });
-    result = await startCloudInference({ task_info: taskInfo, session_token: token, edge_token: edge });
+    const { type, joints } = state.modelRobot;
+    result = await startCloudInference({
+      task_info: taskInfo, session_token: token, edge_token: edge, model_robot_type: type, model_joint_names: joints,
+    });
   } finally {
     token = null;
     edge = null;
@@ -463,7 +489,7 @@ export function release() {
   const id = state.sessionId;
   clearTimers();
   // seq += 1: a reserve answer still in flight is then ignored and ended.
-  set({ seq: state.seq + 1, phase: 'idle', sessionId: null, summary: null, sceneCameraProfile: null, message: '', modelRefused: false, ...NOT_STARTING });
+  set({ seq: state.seq + 1, phase: 'idle', sessionId: null, summary: null, sceneCameraProfile: null, modelRobot: null, message: '', modelRefused: false, ...NOT_STARTING });
   if (id) endInferenceSessionKeepalive(accessToken(), id);
 }
 
@@ -512,6 +538,7 @@ export function endCloudInferenceOnLogout(accessTokenAtLogout) {
   clearTimers();
   tokenGetter = () => null;
   taskRunningGetter = () => false;
+  robotGetter = () => null;
   sawRobotInside = false;
   set({ ...INITIAL, seq: state.seq + 1 });
 }
@@ -521,6 +548,7 @@ export function _resetForTests() {
   clearTimers();
   tokenGetter = () => null;
   taskRunningGetter = () => false;
+  robotGetter = () => null;
   sawRobotInside = false;
   state = INITIAL;
   listeners.clear();

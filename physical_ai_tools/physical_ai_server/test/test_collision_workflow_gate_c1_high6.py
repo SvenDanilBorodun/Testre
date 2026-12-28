@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import time
 import types
 import unittest
 from pathlib import Path
@@ -413,6 +414,33 @@ class LeaderActiveTest(unittest.TestCase):
             name=['joint1', 'joint2'], position=[0.0, 0.0])
         host._collision_leader_state_cb(msg)
         self.assertIsNotNone(host._leader_state_last_mono)
+
+
+class TheNativeV1SaysItItself(unittest.TestCase):
+    """Spec C, C5-02: where the robot's config names a leader action topic, the arm bridge's word is the one signal."""
+
+    def _host(self, said, topic='/leader/action'):
+        with _EnvGuard(EDUBOTICS_FOLLOWER_ONLY=None):
+            host = _Host()
+        host.communicator = types.SimpleNamespace(leader_action_topic=topic, teleop_state=lambda: said)
+        return host
+
+    def test_it_leads_while_the_arm_follows_and_at_no_other_time(self):
+        for said, leads in (({'teleop': True, 'leader': 'ok'}, True), ({'teleop': False, 'leader': 'ok'}, False),
+                            ({'teleop': False, 'leader': 'absent'}, False), ({'teleop': False, 'leader': 'lost'}, False),
+                            ({'teleop': 'yes'}, False), (None, False)):
+            self.assertIs(self._host(said).leader_appears_active(), leads, said)
+
+    def test_a_leader_that_is_powered_and_leads_nothing_holds_nobody_up(self):
+        host = self._host({'teleop': False, 'leader': 'ok'})
+        host._leader_state_last_mono = time.monotonic()
+        self.assertFalse(host.leader_appears_active())
+
+    def test_a_robot_without_that_topic_is_judged_as_before(self):
+        host = self._host({'teleop': True}, topic='')
+        self.assertFalse(host.leader_appears_active())
+        host._leader_state_last_mono = time.monotonic()
+        self.assertTrue(host.leader_appears_active())
 
 
 if __name__ == '__main__':

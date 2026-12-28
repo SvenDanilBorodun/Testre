@@ -30,6 +30,7 @@ fake writer and clock:
 ``data_manager`` is loaded by path with the record-FSM test's stubs (A18).
 """
 
+import io
 import os
 import json
 import pathlib
@@ -88,7 +89,7 @@ class _Dataset(F._FakeDataset):
         assert self.finalized, 'reopen() before finalize()'
         self.events.append(('reopen', F._TICK_NO[0]))
         if self.reopen_raises:
-            raise RuntimeError('meta/episodes unreadable')
+            raise self.reopen_raises if isinstance(self.reopen_raises, Exception) else RuntimeError('meta/episodes unreadable')
         F._Clock.t += self.reopen_cost_s
         return _Dataset(self.chain, self.events, self.reopen_cost_s)
 
@@ -282,6 +283,18 @@ class AFailedCheckpointEndsTheSession(F._FsmTestCase):
         self.assertEqual(chain[0].committed, 1)
         self.assertEqual(uploads, [])
         self.assertTrue(dm._session_marker_path().exists())
+
+    def test_the_log_names_the_file_that_could_not_be_opened(self):
+        # Windows' „too long“ alone took a day to read: which path, and how long, is the answer.
+        path = 'c' * 300
+        for error, says in ((FileNotFoundError(2, 'too long.', path), f"'{path}' (300 characters), winerror"),
+                            (RuntimeError('unreadable'), "failed (RuntimeError('unreadable'));")):
+            dm, _uploads, chain = make(n=3)
+            chain[0].reopen_raises = error
+            latched_save(dm)
+            with mock.patch('sys.stderr', new_callable=io.StringIO) as log:
+                self._warnings_until_done(dm)
+            self.assertIn(says, next(line for line in log.getvalue().splitlines() if 'reopen failed' in line))
 
     def test_a_finalize_that_fails_once_is_not_believed_the_second_time(self):
         # The verifier's probe (fix round 1, m2): the checkpoint's finalize

@@ -1107,7 +1107,9 @@ class DataManager:
             if self._held_for_now(e):
                 self._checkpoint_pending = True
                 return False
-            print(f'[FEHLER] checkpoint after episode {episode}: reopen failed ({e!r}); '
+            file = getattr(e, 'filename', None)      # Windows counts to 259 characters, and its sentence does not say of what
+            which = f', {file!r} ({len(str(file))} characters), winerror {getattr(e, "winerror", None)}' if file else ''
+            print(f'[FEHLER] checkpoint after episode {episode}: reopen failed ({e!r}{which}); '
                   f'the session ends', file=sys.stderr, flush=True)
             self._last_warning_message = record_texts_de.checkpoint_failed_de(episode)
             self._in_doubt = not self._is_as_noted()

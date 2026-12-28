@@ -227,7 +227,6 @@ sys.argv[1:] = sys.argv[4:]
 sys.path.insert(0, tools)
 import station_children
 from edubotics_station import __main__ as station, arm_watch, netcheck, policy, static, supervisor, system_api
-policy.long_paths = lambda: True                     # a test's own folder has a long name
 values = json.loads(values)
 if values.pop("HANGS", False):                       # what reads the network or empties a disk, for a minute
     netcheck.run = lambda: (print("it checks", file=sys.stderr, flush=True), time.sleep(60))
@@ -250,6 +249,8 @@ if account := values.pop("ACCOUNT", None):           # one of this PC's: its num
     alone = policy.read
     policy.read = lambda *given: alone(*given)._replace(kit_root=Path(account[2]))
 board, own_arm_link, pc, tier = (values.pop(name, None) for name in ("BOARD", "ARM_LINK", "CAMERAS", "TIER"))
+if not (board or own_arm_link):                      # stand-ins record nothing, and a test's own folder has a long name; the product's robot tier
+    policy.long_paths = lambda: True                 # would lose a recording there after its first take, and the station refuses it (``home_of``)
 if values.pop("THREADS", False):                     # which ones there are at the start of each child
     spawned = supervisor.spawn.spawn_child
     def noted(*given, **more):
@@ -350,13 +351,30 @@ def a_port_of_its_own() -> int:
     raise AssertionError("nothing may listen here at all")
 
 
+def home_of(folder: Path) -> Path:
+    """An account's ``LOCALAPPDATA``, always the same for a ``folder``. On Windows as short as a real one, for the product's own robot tier: below
+    a longer one no recording fits (``robot_env.ROOT_MAX``)."""
+    import atexit
+    import hashlib
+    import shutil
+
+    if sys.platform != "win32":
+        return folder / "local"
+    home = Path(os.path.realpath(os.environ["LOCALAPPDATA"]), hashlib.blake2s(str(folder).encode(), digest_size=4).hexdigest())
+    if not home.exists():
+        home.mkdir()
+        atexit.register(shutil.rmtree, home, ignore_errors=True)
+    return home
+
+
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
     is stopped, killed or left alone. ``values`` replace constants of ``supervisor`` or ``arm_watch``; ``HANGS``, ``REFUSED``
     and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD``, ``ARM_LINK``, ``CAMERAS`` and ``TIER``; without ``reads`` the
-    host lives and reads nothing the station says. ``python``: the interpreter it and its children run on. ``web``: a build of the page."""
+    host lives and reads nothing the station says. ``python``: the interpreter it and its children run on. ``web``: a build of the page.
+    ``home``: the account's ``LOCALAPPDATA``."""
 
-    def __init__(self, folder: Path, values=None, reads: bool = True, python=None, web=None, **orders) -> None:
+    def __init__(self, folder: Path, values=None, reads: bool = True, python=None, web=None, home=None, **orders) -> None:
         import json
         import secrets
         import threading
@@ -366,7 +384,8 @@ class StationProcess:
 
         self.stage = station_children.Stage(folder / "stage")
         self.stage.order(**orders)
-        self.root = folder / "local" / "EduBoticsStation"
+        home = home or folder / "local"
+        self.root = home / "EduBoticsStation"
         port = a_port_of_its_own()
         settings_file = Path((values or {}).get("DATA_ROOT", self.root), "settings.json")
         settings_file.parent.mkdir(parents=True, exist_ok=True)
@@ -379,7 +398,7 @@ class StationProcess:
         environment = {name: value for name, value in os.environ.items() if not name.startswith(("EDUBOTICS_", "HF_"))}
         self.key = secrets.token_urlsafe(32)
         self.process = spawn.spawn_child(argv, inherit_handles=[end.number], stdin_lines=(self.key,), kill_on_close=False,
-                                         env={**environment, "LOCALAPPDATA": str(folder / "local")})
+                                         env={**environment, "LOCALAPPDATA": str(home)})
         end.close()
         self._cookie = ""
         self.output: list = []

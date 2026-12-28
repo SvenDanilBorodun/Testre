@@ -352,7 +352,7 @@ class Station(station_rig.StationProcess):
         if leader is not None:
             values["ARM_LINK"] = arm_link_at(robot.url, leader.line.port)
         super().__init__(folder, {"BOARD": robot.url, "ACCOUNT": [*account, str(shared)],
-                                  "CAMERAS": cameras and str(cameras), **values}, python=python, web=web)
+                                  "CAMERAS": cameras and str(cameras), **values}, python=python, web=web, home=station_rig.home_of(folder))
         self.warnings: list = []                 # (when it was asked, what the page showed)
         self._closed = threading.Event()
         self._tab = threading.Thread(target=self._watches, daemon=True, name="tab")

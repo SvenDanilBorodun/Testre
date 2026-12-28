@@ -20,6 +20,7 @@ import json
 import os
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from app.tests.test_dataset_identity_routes import _ensure_stubs
@@ -315,6 +316,68 @@ class Start(WorkerBase):
         self.db.row(self.tid)["requested_at"] = self.clock.iso(self.clock.t - (D.WALL_CAP_S - 100))
         status, body = await self.call("start", {"lock_sha256": LOCK, "build": "b"})
         self.assertEqual((status, self.db.row(self.tid)["error_message"]), (409, T.S6))
+
+
+class TheChangeOfTheTrainerImage(WorkerBase):
+    """While a release brings a new trainer image, pods of the earlier one and of the new one ask the same API
+    (EARLIER_HANDLER_SHA256): whole attempts of both, and one training that begins on the one and ends on the other."""
+
+    async def _starts(self, handler, attempt=1):
+        return await self.call("start", {"lock_sha256": LOCK, "handler_sha256": handler, "build": "b"}, attempt=str(attempt))
+
+    async def _hands_in(self, step, attempt=1, *, final=False):
+        files = checkpoint_files(self.db.row(self.tid), step, final=final)
+        status, answer = await self.call("upload-url", {"kind": "ckpt", "step": step, "files": manifest_of(files)}, attempt=str(attempt))
+        self.assertEqual((status, set(answer["urls"])), (200, set(files)))
+        self.upload(step, files, attempt=attempt)
+        self.assertEqual(await self.call("ckpt-done", {"step": step}, attempt=str(attempt)), (200, {"state": "ready"}))
+
+    async def _whole_attempt(self, handler):
+        status, answer = await self._starts(handler)
+        self.assertEqual((status, answer["finished"], answer["resume"]), (200, False, None))
+        await self._hands_in(2500)
+        await self._hands_in(50000, final=True)
+        self.assertEqual(await self.call("finish", {"outcome": "succeeded"}), (200, {"status": "publishing"}))
+        self.assertEqual(self.published, [(self.tid, 1)])
+
+    async def test_a_pod_of_the_earlier_image_trains_to_the_end(self):
+        await self._whole_attempt(route.EARLIER_HANDLER_SHA256)
+
+    async def test_a_pod_of_the_new_image_trains_to_the_end(self):
+        await self._whole_attempt(HANDLER)
+
+    async def _goes_on_after_a_loss(self, first, then):
+        await self._starts(first)
+        await self._hands_in(2500)
+        self.assertEqual(await self.call("finish", {"outcome": "host_unfit", "reason": "lerobot_crash"}), (200, {"status": "requeued"}))
+        self.db.row(self.tid).update(status="running", current_attempt=2, worker_token=TOKEN)
+        self.db.add_attempt(self.tid, 2, state="running", backend="runpod_community", cloud_ref="pod2",
+                            first_heartbeat_at=self.clock.iso())
+        status, answer = await self._starts(then, attempt=2)
+        self.assertEqual((status, answer["resume"]["step"], answer["resume"]["attempt_no"]), (200, 2500, 1))
+        await self._hands_in(50000, 2, final=True)
+        self.assertEqual(await self.call("finish", {"outcome": "succeeded"}, attempt="2"), (200, {"status": "publishing"}))
+
+    async def test_a_training_of_the_earlier_image_goes_on_on_the_new_one(self):
+        await self._goes_on_after_a_loss(route.EARLIER_HANDLER_SHA256, HANDLER)
+
+    async def test_and_on_the_way_back_the_other_way_round(self):
+        await self._goes_on_after_a_loss(HANDLER, route.EARLIER_HANDLER_SHA256)
+
+    async def test_no_third_handler_trains_and_neither_does_the_earlier_one_with_another_lock(self):
+        for lock, handler in ((LOCK, "f" * 64), ("d" * 64, route.EARLIER_HANDLER_SHA256)):
+            with self.subTest(lock=lock[:4], handler=handler[:4]), self.assertLogs("app.routes.training_worker", level="ERROR"):
+                self.att.update(state="running", end_reason=None)
+                self.db.row(self.tid).update(status="running", current_attempt=1, worker_token=TOKEN)
+                status, answer = await self.call("start", {"lock_sha256": lock, "handler_sha256": handler, "build": "b"})
+                self.assertEqual((status, answer["code"], self.att["end_reason"]), (409, "wrong_image", "host_unfit:wrong_image"))
+
+    def test_the_earlier_trainer_goes_again(self):
+        """Its last step (docs/decisions/D-20261227-two-trainers-during-the-change.md): red at the version bump AFTER the release
+        that brings the new image. Then take EARLIER_HANDLER_SHA256 and this class out. If that first release got another
+        number than 3.0.2, name it here instead."""
+        version = (Path(__file__).resolve().parents[4] / "VERSION").read_text(encoding="utf-8").strip()
+        self.assertIn(version, ("3.0.1", "3.0.2"), "the change of the trainer image is over: the earlier handler goes")
 
 
 class UploadUrl(WorkerBase):

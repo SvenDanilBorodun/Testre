@@ -33,6 +33,7 @@ from app.services import r2_client  # noqa: E402
 from app.services import training_dispatch as D  # noqa: E402
 from app.services import training_texts_de as T  # noqa: E402
 from app.tests._managed_fakes import SHA, Clock, FakeDB, FakeR2, checkpoint_files, manifest_of  # noqa: E402
+from app.tests.test_model_start import statistics  # noqa: E402
 from app.tests.test_training_dispatch import settings  # noqa: E402
 
 LFS_THRESHOLD = 10 * 1024
@@ -150,6 +151,19 @@ class Publish(PublishBase):
         self.assertEqual(self.db.attempt(self.tid, 1)["publish_owner"], D.BOOT_ID)
         self.assertEqual(self.db.checkpoint(self.tid, 1, 50000)["state"], "deleted")
         self.assertEqual(self.r2.objects, {}, "the janitor removed every object")
+
+    def test_the_meta_says_where_the_recordings_begin_after_the_three_old_keys(self):
+        """The first three keys are byte for byte what the legacy worker wrote (the test above: a checkpoint without a start)."""
+        rel = f"pretrained_model/{AV.PRE_STATE_FILE}"
+        data = statistics({"episode_start_middle.joint1": 0.5, "episode_start_spread.joint1": 0.02})
+        self.r2.objects[r2_client.ckpt_key(self.tid, 1, 50000, rel)] = data
+        self.ckpt["manifest"][rel] = manifest_of({rel: data})[rel]
+        self.assertEqual(P.publish_sync(self.tid, 1), "succeeded")
+        meta = self.hub.files[("EduBotics-Solutions/m-act-ds-abc", "edubotics_model_meta.json")]
+        old = json.dumps({"dataset_repo_id": "u/ds", "dataset_fps": 30, "policy_type": "act"}, indent=2).encode()
+        self.assertTrue(meta.startswith(old[:-2] + b","), meta)
+        self.assertEqual({k: v for k, v in json.loads(meta).items() if k.startswith("dataset_start")},
+                         {"dataset_start": {"joint1": 0.5}, "dataset_start_spread": {"joint1": 0.02}})
 
     def test_without_a_log(self):
         self.r2.objects.pop(r2_client.log_key(self.tid, 1))

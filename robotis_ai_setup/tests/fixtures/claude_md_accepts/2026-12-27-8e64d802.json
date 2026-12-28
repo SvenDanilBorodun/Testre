@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-27",
+ "reason": "managed-training: the worker prepares the dataset's statistics (the still-joint floor, the start of a run)",
+ "changes": [
+  ".claude/rules/managed-training.md: paths added ['robotis_ai_setup/cloud_training_api/app/services/model_start.py', 'native/tests/fence/test_still_joint.py']",
+  ".claude/rules/managed-training.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

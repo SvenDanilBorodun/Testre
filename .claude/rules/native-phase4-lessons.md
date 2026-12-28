@@ -3,6 +3,7 @@ paths:
   - "native/tests/e2e/**"
   - "native/tests/test_phase4_*.py"
   - "native/tests/test_full_pc_judges.py"
+  - "native/tests/tools/beat_path.py"
   - "native/tests/tools/full_pc.py"
   - "native/tests/tools/kit_camera.py"
   - "native/tests/tools/lesson_code.py"
@@ -52,7 +53,8 @@ _Spec C, C4-12b: whole lessons through the real page, station, robot tier, arm l
 ## Measuring a gap
 
 - **After every lesson the board is asked for its longest time without a heartbeat, and one second is red** (`lesson.mjs`, `lesson_rig.py::does_alone`), also when the window went in the middle. **It counts up to now**: a heartbeat that never comes back is no small gap. Whoever tells the app to let go of the arm („Stoppen“, the end of the window) asks `lesson_rig.py::does_lets_go` right before it, which is red when nobody was there any more; a lesson that forgets it is red. What the rig itself froze is taken off, and nothing else.
-- **Every lesson, a green one too, notes who had the processors and the disk in its longest gap, and in all of it** (`pc_looks.py`, `lesson_rig.py::does_worked`), and how late the test itself was woken: a gap of 0.96 s in a green one could not be explained afterwards, because nothing was left of it.
+- **Every lesson, a green one too, notes who had the processors and the disk in its longest gap, and in all of it** (`pc_looks.py`, `lesson_rig.py::does_worked`), how late the test itself was woken, and **on which part of a heartbeat's way that gap arose** (`beat_path.py`: five hands in two processes, and in each a thread that only sleeps): a gap of 0.96 s in a green one could not be explained afterwards, because nothing was left of it. The notes are hooked in before the two processes' own start and write a line only after a gap.
+- **The test's own programs go above the load** (`lesson.mjs`, `lesson_rig.py::main`): whoever looks and clicks is no program of this PC. At the ordinary priority they were woken up to 3.4 s late beside an ordinary load, and the page waited with them: because the lesson plays the cloud, the browser holds each of the page's requests, those to the station too, until the test lets it go. The page then said „EduBotics antwortet nicht mehr“ and did not take the X; in a school nothing sits in between. On the same five PCs 16 of 50 lessons were red without it and 1 of 50 with it (run 52249769063).
 - **A lesson counts when it was held**: Playwright ends well with `test.skip(true, …)` and with `test.fail()`, `lessons.held` does not.
 - **A measuring is shown gaps that somebody makes before it is believed**: a read that blocks, Python's lock held, the process stopped from outside, everything stopped. If two of them look alike in what it prints, it cannot say which it saw. A watch in the arm link (`faulthandler`, armed anew ten times a second) made hangs itself and was read as a finding.
 - **A stack does not say whether a thread waits in a call or for Python's lock behind it**: the line is the same. The JSON of the program py-spy says who has the lock; its readable words do not when that thread waits.

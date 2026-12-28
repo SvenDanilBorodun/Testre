@@ -112,7 +112,7 @@ def _alone(beats: list, *, let_go=None, held_still=()) -> float:
 
     now = time.monotonic()
     asked = []
-    said = lesson_rig.Lesson.does_alone(types.SimpleNamespace(
+    said = lesson_rig.Lesson.does_alone(types.SimpleNamespace(beats=Path("nobody noted anything"),
         robot=types.SimpleNamespace(beats=[now + at for at in beats]), let_go=let_go and now + let_go, held_still=[(now + a, now + b) for a, b in held_still],
         beside=types.SimpleNamespace(during=lambda *when: asked.append(when) or ["somebody"])))
     ((since, until),) = asked

@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync } from 'node:fs';
+import { constants, setPriority } from 'node:os';
 import { dirname, join } from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +18,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const given = (name, otherwise) => process.env[`EDUBOTICS_E2E_${name}`] || otherwise;
 const REPO = given('REPO', join(HERE, '..', '..', '..'));
 export const TOKEN = `hf_${'a'.repeat(34)}`;          // no account's; the Hub on this PC knows it as lena-schmidt's
+// Whoever looks and clicks is no program of this PC. At the ordinary priority Windows woke this one up to 3.4 s late beside an ordinary load; and the page
+// with it, for each request of the page, those to the station too, waits for this process (`context.route` makes the browser hold them all).
+if (process.platform === 'win32') setPriority(constants.priority.PRIORITY_HIGH);
 const RIG_S = 300;                                    // above the rig's own wait for a window, or nobody hears why there was none
 
 /** One PC: `ask` puts a question to `does_…` of lesson_rig.py. */
@@ -125,7 +129,7 @@ export async function aCloud(context) {
  *  what the policy refused. `drawn`: the joints of the arm in the last picture of it, taken when three.js has drawn that and not before. `sees`: what
  *  whoever sits in front of the page has seen, and when. The page writes it down itself, because a test on a full PC hears of it many seconds later. */
 function lookIn() {
-  const sees = { tiles: {}, recording: [], still: [] };
+  const sees = { tiles: {}, recording: [], still: [], arrived: [], asked: [] };
   window.lesson = { drawn: null, refused: [], sees };
   // Of each tile two pictures a second (kit_camera.py's number: 20 squares of 40 px from (560, 12) of the 1080p picture; the tile has its middle 1440
   // columns, 640 wide), and every time it had none for two seconds.
@@ -147,6 +151,22 @@ function lookIn() {
     }
     tile.pictures.push([now, number]);
   }, true);
+  // Where a picture was lost that did not come: each time the page got none for two seconds, whatever it showed, and each time it asked for a stream.
+  let arrived = null;
+  const [makes, asks] = [URL.createObjectURL, window.fetch];
+  URL.createObjectURL = function createObjectURL(what) {
+    if (what?.type?.startsWith('image/')) {
+      const now = Date.now();
+      if (arrived && now - arrived > 2_000) sees.arrived.push([now, now - arrived]);
+      arrived = now;
+    }
+    return makes.call(URL, what);
+  };
+  window.fetch = function fetch(what, ...more) {
+    const url = String(what?.url ?? what);
+    if (url.includes('stream')) sees.asked.push([Date.now(), url.slice(0, 120)]);
+    return asks.call(window, what, ...more);
+  };
   // What the Aufnahme says: `[when, whether „REC“ stands there, how many are „gespeichert“]`, at each change. And when the page did nothing for half
   // a second and more, which whoever clicks feels.
   let before = Date.now();
@@ -204,12 +224,13 @@ export const showed = (page, name, since, until = Infinity) => page.evaluate(([a
   const [now, tile] = [Date.now(), window.lesson.sees.tiles[alt] ?? { pictures: [], dark: [], last: NaN }];
   const within = ([at]) => at >= from && at <= to;
   const never = Math.min(now, to) - tile.last;                        // none came after that one
-  return { now, pictures: tile.pictures.filter(within), dark: [...tile.dark.filter(within), ...(never > 2_000 ? [[now, never]] : [])] };
+  const { arrived, asked } = window.lesson.sees;
+  return { now, arrived: arrived.filter(within), asked: asked.filter(within), pictures: tile.pictures.filter(within), dark: [...tile.dark.filter(within), ...(never > 2_000 ? [[now, never]] : [])] };
 }, [name, since, until === Infinity ? Number.MAX_SAFE_INTEGER : until]);
 
-export async function areFresh(pc, { pictures, dark }, what, firstAtMost = null) {
+export async function areFresh(pc, { pictures, dark, arrived, asked }, what, firstAtMost = null) {
   const ages = await pc.ask('ages', { shown: pictures });
-  const told = `${what}: ${JSON.stringify({ pictures, ages, dark })}`;
+  const told = `${what}: ${JSON.stringify({ pictures, ages, dark, arrived, asked })}`;
   const [first, ...later] = ages;
   test.info().annotations.push({ type: `age of the pictures, ${what}`, description: `the first ${first.toFixed(2)} s, then ${Math.max(...later).toFixed(2)} s at the most` });
   pictures.forEach(([, number], at) => expect(number, `each newer than the last, ${told}`).toBeGreaterThan(at ? pictures[at - 1][1] : -1));
@@ -297,6 +318,7 @@ export const test = base.extend({
       if (!lesson.closed) await tells(page).catch((why) => info.annotations.push({ type: 'how long the page stood still', description: `it does not answer: ${why.message}` }));
       const alone = await pc.ask('alone');
       info.annotations.push({ type: 'longest without a heartbeat', description: `${alone.seconds.toFixed(2)} s` });
+      info.annotations.push({ type: 'where it arose', description: alone.where.join('; ') });
       info.annotations.push({ type: 'who had the processors then', description: `at ${alone.at}, ${alone.then.join('; ')}` });
       info.annotations.push({ type: 'who had them in the whole lesson', description: (await pc.ask('worked')).join('; ') });
       expect(alone.seconds, `so long nobody of the app was there for the arm: ${JSON.stringify(alone)}`).toBeLessThan(T_LINK_S);

@@ -29,6 +29,7 @@ import time
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import product_path  # noqa: E402,F401
+import beat_path  # noqa: E402
 import capture_rig  # noqa: E402
 import family  # noqa: E402
 import full_pc  # noqa: E402
@@ -222,13 +223,17 @@ class Lesson:
         if measured:
             self._was_measured(self.home / "EduBoticsStation" / "kit")
         self._hub = contextlib.nullcontext()
-        values = {"ARM_LINK": robot_stand.arm_link_at(self.robot.url, self.robot.leader), "CAMERAS": str(folder / "pc")}
+        self.beats = folder / "beats"            # what each hand on a heartbeat's way noted (``beat_path``)
+        self.beats.mkdir()
+        tools, notes = str(Path(__file__).resolve().parent), f"import beat_path; beat_path.in_the_{{}}({str(self.beats)!r})"
+        values = {"ARM_LINK": robot_stand.arm_link_at(self.robot.url, self.robot.leader, f"sys.path.append({tools!r}); {notes.format('arm_link')}"),
+                  "CAMERAS": str(folder / "pc"), "TIER": notes.format("tier")}
         if leader:
             (folder / "hub").mkdir()
             self._hub = loopback_hub.server(folder / "hub")
             self.hub = self._hub.__enter__()
             # The station hands no such name on, or a school's variable would get the students' tokens.
-            values["TIER"] = f"import os; os.environ.update(HF_ENDPOINT={self.hub.endpoint!r}, HF_HUB_DISABLE_XET='1')"
+            values["TIER"] += f"; import os; os.environ.update(HF_ENDPOINT={self.hub.endpoint!r}, HF_HUB_DISABLE_XET='1')"
         if code:
             import sandbox_rig
 
@@ -236,7 +241,7 @@ class Lesson:
                 sandbox_rig.granted_window_station()
                 values["SANDBOX_FOLDER"] = str(sandbox_rig.windows_runtime())
             else:
-                values["TIER"] = f"import lesson_code; lesson_code.serves({str(folder / 'programs')!r}, {sandbox_rig.java_home()!r})"
+                values["TIER"] += f"; import lesson_code; lesson_code.serves({str(folder / 'programs')!r}, {sandbox_rig.java_home()!r})"
         self.app = Window(folder / "anna", self.home, values, python, web, parts) if parts else Station(folder / "anna", values, python=python, web=web)
 
     def _was_measured(self, kit_root: Path) -> None:
@@ -441,14 +446,14 @@ class Lesson:
     def does_alone(self) -> dict:
         """The longest the board was without a heartbeat, in seconds: at 1.0 it stops the arm. It counts up to now, or up to where the app was told to
         let go: one that never came back is no small gap. For as long as we kept the tier from it, it is not the app's. ``at``: when that was, on the
-        clock the logs have, and ``then``: who had the PC's processors."""
+        clock the logs have, ``where``: on which part of its way (``beat_path``), and ``then``: who had the PC's processors."""
         until = self.let_go or time.monotonic()
         beats = [at for at in list(self.robot.beats) if at < until]
         assert beats, "the board has never heard anybody"
         seconds, before, after = max((after - before - sum(max(0.0, min(after, woke) - max(before, froze)) for froze, woke in self.held_still), before, after)
                                      for before, after in zip(beats, [*beats[1:], until]))
         return {"seconds": seconds, "at": time.strftime("%H:%M:%S", time.localtime(time.time() - time.monotonic() + before)),
-                "then": self.beside.during(before, after)}
+                "where": beat_path.where(self.beats, before, after), "then": self.beside.during(before, after)}
 
 
 def _child(word: str):
@@ -481,6 +486,9 @@ def who_is_left(mark: Path) -> list:
 
 
 def main() -> None:
+    from edubotics_proc import spawn
+
+    spawn.this_process_goes(spawn.HIGH)          # nor is this one a program of this PC (``lesson.mjs``)
     asked = argparse.ArgumentParser()
     asked.add_argument("folder", type=Path)
     asked.add_argument("--web", type=Path, help="without it the student build is made here")

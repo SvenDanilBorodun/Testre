@@ -241,11 +241,11 @@ class Hand:
         return [lies[0] + turned, *lies[1:]]
 
 
-def arm_link_at(port: str, leader: str = "none") -> str:
-    """``STATION``'s ``ARM_LINK``: the product's own, told where the board is, and its leader."""
+def arm_link_at(port: str, leader: str = "none", first: str = "") -> str:
+    """``STATION``'s ``ARM_LINK``: the product's own, told where the board is, and its leader. ``first``: what runs in it before that."""
     from edubotics_devboard import serial_line
 
-    return (f"{product_path.CODE}sys.path.append({DEVBOARD!r})\n{serial_line.SETUP}\nsys.argv += ['--follower', {port!r}, '--leader', {leader!r}]\n"
+    return (f"{product_path.CODE}sys.path.append({DEVBOARD!r})\n{serial_line.SETUP}\nsys.argv += ['--follower', {port!r}, '--leader', {leader!r}]\n{first}\n"
             "import edubotics_armlink.__main__ as arm_link; arm_link.entry()")
 
 

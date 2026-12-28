@@ -21,7 +21,8 @@ EVERY_S = 0.25
 SHARE = 0.1                              # of a processor, for looking
 KEPT = 8000                              # looks: more than half an hour
 TOLD = 12                                # of the busiest
-SCANNER = "MsMpEng.exe"                  # Windows' own, named however little it does
+SCANNER = "MsMpEng.exe"                  # Windows' own, named however little it does; so are the robot tier and the arm link
+HOLD_THE_ARM = ("--arm-link", "--ipc-handle")
 MIB = 1 << 20
 Spent = collections.namedtuple("Spent", "name processor_s hard_faults read written")
 
@@ -64,7 +65,7 @@ class Looks:
                 f"{sum(each.hard_faults for each in did.values())} pages from the disk, {sum(each.read for each in did.values()) // MIB} MiB read, "
                 f"{sum(each.written for each in did.values()) // MIB} MiB written"]
         return said + [f"{100 * did[who].processor_s / seconds:.0f} % of one, {did[who].hard_faults} pages: {self._words[who]}"
-                       for at, who in enumerate(busy) if at < TOLD or did[who].name == SCANNER]
+                       for at, who in enumerate(busy) if at < TOLD or did[who].name == SCANNER or any(word in self._words[who] for word in HOLD_THE_ARM)]
 
 
 def _less(now: Spent, before) -> Spent:

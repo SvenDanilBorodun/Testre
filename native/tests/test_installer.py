@@ -198,6 +198,11 @@ def test_an_update_beside_a_running_app(pc):
     assert pc.starts() == "app-4.0.2"
     pc.install("4.0.1")
     assert (pc.current(), pc.versions()) == ("4.0.1", ["app-4.0.1", "app-4.0.2"]), "one before stays, and an older one can be installed"
+    process = pc.setup("slow")
+    pc.until(lambda: "app-4.0.3" in pc.versions(), "the setup does not unpack")
+    assert pc.versions() == ["app-4.0.1", "app-4.0.3"], "two lie on the disk at the most, also while it unpacks"
+    assert process.wait(WITHIN_S) == 0 and pc.versions() == ["app-4.0.1", "app-4.0.3"]
+    pc.install("4.0.1")
     assert [path.name for path in pc.place.glob("EduBotics*.exe")] == ["EduBotics.exe"], "what had to step aside stays for ever"
     assert pc.starts() == "app-4.0.1"
 
@@ -294,7 +299,7 @@ def test_a_setup_window_that_is_closed_leaves_the_old_version(pc):
 
 
 def test_a_full_disk_leaves_the_old_version(pc):
-    """On a volume of its own (native-build.yml makes it), with room for one version and no second."""
+    """On a volume of its own (native-build.yml makes it): once there is no room before it begins, and once it gets full in the middle."""
     volume = Path(os.environ["EDUBOTICS_SMALL_DISK"])
     ours = Pc(volume / "EduBotics Station")
     ours.install("4.0.0")
@@ -303,8 +308,15 @@ def test_a_full_disk_leaves_the_old_version(pc):
         while shutil.disk_usage(volume).free > size // 2:
             file.write(bytes(1 << 20))
             file.flush()
+    said = ours.install("4.0.1", ends_with=7)
+    assert texts_de.INSTALLER_DE["no room"].split(".")[0] in said and BEGINS not in said, "it says so before it begins"
+    assert (ours.current(), ours.versions()) == ("4.0.0", ["app-4.0.0"]) and ours.starts() == "app-4.0.0"
+    (volume / "full").unlink()
     process = ours.setup("4.0.1")
-    assert process.wait(WITHIN_S) != 0
+    ours.until(lambda: process.log.exists() and BEGINS in process.log.read_text("utf-8-sig", "replace"), "the setup does not begin")
+    with open(volume / "full", "wb") as file:                                  # another program takes the rest, at once
+        file.truncate(shutil.disk_usage(volume).free - (1 << 20))
+    assert process.wait(WITHIN_S) not in (0, 7), process.log.read_text("utf-8-sig", "replace")[-3000:]
     assert (ours.current(), ours.versions()) == ("4.0.0", ["app-4.0.0"]) and ours.starts() == "app-4.0.0"
     (volume / "full").unlink()
     ours.install("4.0.1")

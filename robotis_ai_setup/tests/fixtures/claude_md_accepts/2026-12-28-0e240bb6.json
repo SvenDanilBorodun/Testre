@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-28",
+ "reason": "C7-01: two versions on the disk at the most, and no room is said before anything is written",
+ "changes": [
+  ".claude/rules/native-packaging.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

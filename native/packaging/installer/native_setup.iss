@@ -10,7 +10,7 @@
 ;   Machine   given, or it is the one for an account   Signed     given when signing is on: „edubotics“ is then the tool
 ;   Output    where the installer goes               HandedOn   the folder of handed_on.iss: names and German
 ;   Fast      given for a test's: packed badly and quickly
-;   InnoSetup the version of the compiler innosetup.pin names
+;   InnoSetup the version of the compiler innosetup.pin names            NeedsMB    what the app takes on a disk
 ;
 ; What it does, in this order, and why an installation that is cut off anywhere leaves the old version starting:
 ;
@@ -19,7 +19,8 @@
 ;   2. for a PC: the robot's common folder gets its access list (edubotics_proc.kit_calib), the sandbox's folder the container's
 ;   3. the new version tests itself on this PC (edubotics_host.selftest), and where it fails it goes again, and says why
 ;   4. EduBotics.exe and then current.txt are replaced, each in one step: from here on the new version starts
-;   5. every other version goes but the one before, unless something of it runs
+;   5. every other version goes but the one before, unless something of it runs. The next installation begins with taking that away, so
+;      two versions lie on the disk at the most
 ;
 ; Nothing of a running app is ever replaced, so nobody has to close it. To go back by hand: write the other folder's name, without
 ; „app-“, into current.txt.
@@ -239,6 +240,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Name: String;
+  Free, Total: Int64;
 begin
   Result := '';
 #ifndef Signed
@@ -266,8 +268,13 @@ begin
   { What an installation left that was cut off, or the version before this one, which a lesson may still run on. }
   if Runs(Name) or not DelTree(ExpandConstant('{app}\app-') + Name, True, True, True) and DirExists(ExpandConstant('{app}\app-') + Name) then
     Result := '{#RUNS_DE}'
-  else
-    NewFolder := Name;                  { from here on it is ours, and DeinitializeSetup may take it away }
+  else begin
+    OthersRun(CurrentName, Name, True);
+    if GetSpaceOnDisk64(ExtractFileDrive(ExpandConstant('{app}')) + '\', Free, Total) and (Free div 1048576 < {#NeedsMB}) then
+      Result := '{#NO_ROOM_DE} {#NeedsMB}. {#FREE_ROOM_DE} ' + IntToStr(Free div 1048576) + '.'
+    else
+      NewFolder := Name;                { from here on it is ours, and DeinitializeSetup may take it away }
+  end;
 end;
 
 { ── after everything is unpacked ── }

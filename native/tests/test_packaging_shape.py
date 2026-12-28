@@ -125,7 +125,7 @@ GIVEN = handed_on.definitions("4.0.0")
 
 
 def test_every_name_the_installer_and_the_launcher_use_is_handed_to_them():
-    own = set(re.findall(r"(?m)^#define (\w+)", OURS)) | {"App", "Launcher", "Output"}
+    own = set(re.findall(r"(?m)^#define (\w+)", OURS)) | {"App", "Launcher", "Output", "NeedsMB"}
     used = set(re.findall(r"\{#(\w+)\}", OURS))
     assert used - own <= set(GIVEN), used - own - set(GIVEN)
     words = set(re.findall(r"\b(?:[A-Z]+_)+DE\b|\bAPP_(?:NAME|ID)\b", re.sub(r"(?s)/\*.*?\*/", "", LAUNCHER)))

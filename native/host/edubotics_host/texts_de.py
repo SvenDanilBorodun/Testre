@@ -123,6 +123,9 @@ INSTALLER_DE = {
     "for one is there": ("Auf diesem PC haben einzelne Konten " + APP_DE + " schon nur für sich installiert. Dort startet weiter diese eigene Version, mit "
                          "eigener Kalibrierung. Bitte sie dort unter „Installierte Apps“ entfernen. Jetzt trotzdem für alle installieren?"),
     "runs": APP_DE + " läuft gerade auf diesem PC. Bitte es zuerst schließen, auch in anderen angemeldeten Konten.",
+    "no room": ("Auf diesem PC ist zu wenig Speicherplatz frei. Bitte Platz schaffen und dann " + APP_DE + " noch einmal installieren. Gebraucht werden "
+                "in MB:"),
+    "free room": "Frei sind:",
     "delete data": ("Sollen auch die Aufnahmen, Modelle und Einstellungen dieses Windows-Kontos gelöscht werden? Sie lassen sich nicht wiederherstellen. "
                     "„Nein“ lässt sie auf diesem PC."),
     "not all deleted": "Es ließ sich nicht alles löschen. Ein anderes Programm benutzt noch etwas davon. Bitte diesen Ordner später von Hand löschen:",

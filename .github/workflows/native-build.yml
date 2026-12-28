@@ -193,6 +193,16 @@ jobs:
           python -X utf8 -I native\ci\read_setup_log.py C:\Users\Public\setup-user.log
           exit $code
 
+      - name: The same once more, beside the one that is there, as an update is
+        if: ${{ !cancelled() }}
+        run: |
+          & native\ci\run_as_pupil.ps1 -Program "$env:OUT\EduBotics_Setup_User.exe" -Arguments '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=C:\Users\Public\setup-again.log" -Log "$env:LOGS\setup-again.txt" -TimeoutSeconds 1800 -Keep
+          $code = $LASTEXITCODE
+          Copy-Item C:\Users\Public\setup-again.log $env:LOGS -ErrorAction SilentlyContinue
+          python -X utf8 -I native\ci\read_setup_log.py C:\Users\Public\setup-again.log
+          Get-ChildItem C:\Users\ebpupil\AppData\Local\Programs\*\app-* | ForEach-Object { "{0}: {1} MB" -f $_.Name, [math]::Round((Get-ChildItem -Recurse -File -Force $_.FullName | Measure-Object -Property Length -Sum).Sum / 1e6) }
+          exit $code
+
       - name: The installed app, as that pupil
         if: ${{ !cancelled() }}
         run: |

@@ -52,7 +52,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "the launcher does not compile ($LASTEXITCODE)" }
     $launcher = Join-Path $work 'EduBotics.exe'
 
-    $given = @("/DInnoSetup=$inno", "/DApp=$App", "/DLauncher=$launcher", "/DOutput=$Output", "/DHandedOn=$work")
+    $files = @(Get-ChildItem -Recurse -File -Force -LiteralPath $App)
+    $needs = 10 + [math]::Ceiling((($files | Measure-Object -Property Length -Sum).Sum + 4096 * $files.Count) / 1MB)        # a file ends in a cluster of its own
+    $given = @("/DInnoSetup=$inno", "/DNeedsMB=$needs", "/DApp=$App", "/DLauncher=$launcher", "/DOutput=$Output", "/DHandedOn=$work")
     if ($Fast) { $given += '/DFast' }
     if ($env:EDUBOTICS_SIGN_CMD) {
         & (Join-Path $Packaging 'sign.ps1') -Folder $work

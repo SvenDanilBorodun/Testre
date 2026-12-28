@@ -34,7 +34,7 @@
 [Setup]
 AppId={{B7E3F2A1-8C4D-4E5F-9A6B-1D2E3F4A5B6C}
 AppName=EduBotics
-AppVersion=2.41.17
+AppVersion=2.41.18
 AppPublisher=EduBotics
 ; Shown in the .exe's file properties (VersionInfoCopyright defaults to it).
 AppCopyright=© 2025–2026 [Anbieter – wird nach Klärung der Rechtsform ergänzt] (EduBotics)
@@ -231,28 +231,15 @@ Filename: "powershell.exe"; \
   Flags: runhidden; \
   RunOnceId: "StopContainers"
 
-; EduBotics WSL2-Distro deregistrieren — NUR mit Zustimmung (Check:).
-; `wsl --unregister` zerstört die VHDX und damit ALLE Docker-Volumes
-; (ai_workspace, huggingface_cache, edubotics_calib). Bis 2026-06-07 lief
-; das ohne Rückfrage — der Upgrade-Pfad bekam mit v2.6.1 die ROOTFS_VERSION-
-; Schutzabfrage, die Deinstallation wischte weiter stumm. Der Dialog in
-; ConfirmDistroWipe() fragt mit Default NEIN (Daten behalten), damit auch
-; /SUPPRESSMSGBOXES niemals stumm löscht.
-;
-; Since 2.41.5 (Phase 0) the uninstaller never runs `wsl.exe --unregister`
-; itself: it runs elevated, and WSL deletes a registration's disk under the
-; caller's token, so a registration pointing at another Windows account's disk
-; would have deleted that account's datasets. uninstall_unregister_distro.ps1
-; unregisters only a disk proven missing or proven this account's (the
-; importer's Resolve-UnregisterPermission), logs every other case and always
-; exits 0. Same RunOnceId and Check: as the entry it replaces. It runs from
-; {app}\scripts, which [UninstallRun] runs before the files are removed
-; (Inno Setup's documented order; recorded on a test PC by S0-10).
-Filename: "powershell.exe"; \
-  Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\scripts\uninstall_unregister_distro.ps1"""; \
+; Keep this entry, and give no entry here a Check:. Setup asks a Check: while
+; INSTALLING, and old entries stay in a PC's uninstall log. Those of every version
+; up to 2.41.17 delete the data and carry this RunOnceId, of which the uninstaller
+; runs only the newest: this one, which does nothing. The question whether the
+; data goes too is in CurUninstallStepChanged below.
+Filename: "{cmd}"; \
+  Parameters: "/c exit 0"; \
   Flags: runhidden; \
-  RunOnceId: "UnregisterDistro"; \
-  Check: ConfirmDistroWipe
+  RunOnceId: "UnregisterDistro"
 
 [UninstallDelete]
 ; Legacy cleanup: the retired offline bundle staged multi-GB tarballs here.
@@ -450,7 +437,7 @@ end;
 //                    (a) a distro from an installer <= 2.6.0 genuinely carries no
 //                        /etc/edubotics-rootfs-version. Step 4 then prompted for
 //                        a destructive rebuild whose default is Nein
-//                        (MB_DEFBUTTON2, and /SUPPRESSMSGBOXES takes the default),
+//                        (MB_DEFBUTTON2),
 //                        and Step 5 refused the image pull behind a German modal
 //                        claiming the new images "do not fit" — while the GUI's
 //                        own _rootfs_rebuild_required fails OPEN on that same
@@ -485,16 +472,15 @@ end;
 // the distro's Docker volumes (recorded datasets, HF cache, Roboter-Studio
 // calibration), so the student must explicitly confirm.
 //
-// MB_DEFBUTTON2 makes "Nein" the default — /SUPPRESSMSGBOXES takes the default
-// button, and a silent classroom mass-redeploy must never wipe every PC's
-// datasets with no human in the loop. Declining merely postpones the rebuild:
+// MB_DEFBUTTON2 makes "Nein" the default. A silent installation shows this box
+// too and waits: /SUPPRESSMSGBOXES does not suppress MsgBox
+// (docs/KNOWN-ISSUES.md). Declining merely postpones the rebuild:
 // on a PROVABLE mismatch Step 5's pull is skipped too, so images and rootfs stay
 // consistent, and the GUI re-offers the rebuild with the same consent dialog at
 // runtime; wiping is irreversible. (On an UNREADABLE stamp the pull is no longer
 // skipped — see RootfsReimportNeeded; that refusal was cosmetic, because the GUI
 // fails open on the same empty stamp and pulls minutes later regardless.) Same
-// reasoning — and the same default — as ConfirmDistroWipe below, which got this
-// right first.
+// reasoning — and the same default — as ConfirmDistroWipe below.
 //
 // The ANSWER is cached, not the whole result: Inno may evaluate a Check: more
 // than once and the data-loss dialog must not repeat, but the cheap pre-checks
@@ -584,29 +570,22 @@ begin
   Result := RootfsRebuildConfirmed;
 end;
 
-// Uninstall consent for the destructive distro wipe. Mirrors the upgrade
-// dialog in ShouldImportDistro, but with the OPPOSITE default: declining an
-// upgrade re-import merely postpones it, declining the uninstall wipe is the
-// safe choice forever — a kept distro costs disk space, a wiped one costs a
-// student their only copy of every dataset. MB_DEFBUTTON2 makes "Nein" the
-// default, so silent uninstalls (/SUPPRESSMSGBOXES takes the default button)
-// PRESERVE the data. Cached: Inno may evaluate Check: more than once.
-var
-  DistroWipeAsked: Boolean;
-  DistroWipeConfirmed: Boolean;
-
+// The uninstaller's question whether this account's data goes too: declining
+// costs disk space, a wiped distro costs a student the only copy of every
+// dataset. So "Nein" is the default, and a silent uninstall keeps the data
+// without asking (MsgBox would show its box there too, and wait).
 function ConfirmDistroWipe(): Boolean;
 begin
-  if DistroWipeAsked then
+  Result := False;
+  if UninstallSilent() then
   begin
-    Result := DistroWipeConfirmed;
+    Log('Uninstall: silent - EduBotics distro + data preserved.');
     exit;
   end;
-  DistroWipeAsked := True;
   // Names the account whose environment the guarded script may remove; other
   // accounts' environments are never touched (uninstall_unregister_distro.ps1).
-  DistroWipeConfirmed := MsgBox(
-    'Sollen auch alle EduBotics-Daten des Windows-Kontos ' + ExpandConstant('{username}') + ' gelöscht werden?'
+  Result := MsgBox(
+    'Sollen auch die EduBotics-Daten des Windows-Kontos ' + ExpandConstant('{username}') + ' gelöscht werden?'
     + #13#10 + #13#10
     + 'Dabei werden unwiderruflich entfernt:'
     + #13#10 + '  - aufgenommene Datensätze (falls nicht zu Hugging Face hochgeladen)'
@@ -620,11 +599,54 @@ begin
     + #13#10 + #13#10
     + 'Die EduBotics-Umgebungen anderer Windows-Konten bleiben unverändert.',
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
-  if DistroWipeConfirmed then
+  if Result then
     Log('Uninstall: user confirmed the distro wipe - Docker volumes will be deleted.')
   else
     Log('Uninstall: distro wipe declined/defaulted - EduBotics distro + data preserved.');
-  Result := DistroWipeConfirmed;
+end;
+
+// Run one of the shipped scripts, the way an [UninstallRun] entry would. True when
+// it ran and answered 0.
+function RunUninstallScript(Name: String): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec('powershell.exe', '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\') + Name + '"',
+                 '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Log('Uninstall: ' + Name + ' answered ' + IntToStr(ResultCode));
+  Result := Result and (ResultCode = 0);
+end;
+
+// usUninstall comes after "wirklich entfernen?" and before the [UninstallRun]
+// entries and the removal of the files, so {app}\scripts is still there. The
+// containers stop before their distro goes: a "docker compose down" lets go of
+// the arm, a WSL that ends under it does not.
+//
+// uninstall_unregister_distro.ps1 decides what may go: the uninstaller runs
+// elevated, and WSL deletes a registration's disk under the caller's token, so a
+// registration that points at another Windows account's disk would cost that
+// account its datasets. The script removes only a disk proven missing or proven
+// this account's and answers 0 only when it did. Else the box says so: often the
+// account at the UAC prompt is not the one that used EduBotics. The command in it,
+// typed in an ordinary prompt, deletes only the environment of the account that types
+// it: WSL reads that account's registry and deletes the disk with the rights of that
+// prompt.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usUninstall) and ConfirmDistroWipe() then
+  begin
+    RunUninstallScript('uninstall_stop_containers.ps1');
+    if not RunUninstallScript('uninstall_unregister_distro.ps1') then
+      MsgBox(
+        'Es wurden keine EduBotics-Daten gelöscht.'
+        + #13#10 + 'Auf diesem PC können noch welche sein.'
+        + #13#10 + #13#10
+        + 'Zum Löschen melden Sie sich mit dem Windows-Konto an, das EduBotics benutzt hat, und geben in der Eingabeaufforderung ein:'
+        + #13#10 + 'wsl --unregister EduBotics'
+        + #13#10 + #13#10
+        + 'Protokoll: ' + ExpandConstant('{commonappdata}\EduBotics\logs\install_diagnostics.log'),
+        mbInformation, MB_OK);
+  end;
 end;
 
 // Shown at most once even though Inno may evaluate a Check: more than once.

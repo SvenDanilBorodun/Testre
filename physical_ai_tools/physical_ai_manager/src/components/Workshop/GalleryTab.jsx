@@ -32,8 +32,9 @@ function fmtDate(iso) {
  */
 // `lockedReason` (a program runs, R2-O3): a clone would replace the open
 // document, so every clone button is disabled and says why — and a clone that
-// finishes after a run started is created but not opened.
-function GalleryTab({ onPicked, lockedReason = null }) {
+// finishes after a run started is created but not opened. `mayReplace` asks
+// about a program that is not saved, before anything is cloned.
+function GalleryTab({ onPicked, lockedReason = null, mayReplace = () => true }) {
   const dispatch = useDispatch();
   const accessToken = useSelector((s) => s.auth?.session?.access_token);
   // Audit fix: the Supabase user lives under `session.user`, not under
@@ -77,7 +78,7 @@ function GalleryTab({ onPicked, lockedReason = null }) {
 
   const handleClone = useCallback(
     async (wf) => {
-      if (!accessToken || lockRef.current) return;
+      if (!accessToken || lockRef.current || !mayReplace()) return;
       setCloning((m) => ({ ...m, [wf.id]: true }));
       try {
         const created = await cloneWorkflow(accessToken, wf.id);
@@ -102,7 +103,7 @@ function GalleryTab({ onPicked, lockedReason = null }) {
         });
       }
     },
-    [accessToken, dispatch, onPicked]
+    [accessToken, dispatch, onPicked, mayReplace]
   );
 
   return (

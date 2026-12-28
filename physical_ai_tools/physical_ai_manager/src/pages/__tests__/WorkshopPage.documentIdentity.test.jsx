@@ -511,7 +511,9 @@ test('a „Neu" document opened while the unsaved one is being created does not 
   mockApi.createWorkflow.mockImplementationOnce(() => new Promise((r) => { created = r; }));
   await act(async () => { pressCtrlS(); await Promise.resolve(); });
   expect(mockApi.createWorkflow).toHaveBeenCalledTimes(1);
-  // Meanwhile the student starts a new Python program — also unsaved.
+  // Meanwhile the student starts a new Python program — also unsaved. The first
+  // one is not in the cloud yet, so the page asks; the student goes on.
+  vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
   await userEvent.click(screen.getByRole('button', { name: /^Neu/ }));
   await userEvent.click(screen.getByRole('button', { name: /Python/ }));
   await screen.findByTestId('code-workspace');

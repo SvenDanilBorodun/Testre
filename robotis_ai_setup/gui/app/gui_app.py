@@ -5501,7 +5501,7 @@ class EduBoticsApp:
 
         Die Distro und das Programm bleiben installiert — gelöscht werden
         nur die persistenten Docker-Volumes. Der Uninstaller hat seinen
-        eigenen (Check:-gesteuerten) Dialog für die komplette Distro.
+        eigenen Dialog für die komplette Distro.
         """
         confirmed = messagebox.askyesno(
             "Daten zurücksetzen",

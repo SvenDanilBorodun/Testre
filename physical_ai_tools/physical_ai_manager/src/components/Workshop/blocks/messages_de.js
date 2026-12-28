@@ -203,6 +203,17 @@ export const DE = {
   TOOLBAR_SAVE: 'Speichern',
   TOOLBAR_EXPORT: 'Exportieren',
   TOOLBAR_IMPORT: 'Importieren',
+  // loadProgram.js: what is wrong with a chosen file (%1 its name, %2 the block type nobody here knows).
+  IMPORT_NO_PROGRAM: 'In „%1“ ist kein Programm. Importieren kannst du eine Datei, die mit „Exportieren“ gespeichert wurde.',
+  IMPORT_UNKNOWN_BLOCK:
+    '„%1“ wurde nicht geöffnet: Diese EduBotics-Version kennt den Block „%2“ nicht. Kommt die Datei aus einer neueren '
+    + 'Version, bitte EduBotics auf diesem PC aktualisieren.',
+  IMPORT_DAMAGED: '„%1“ ist beschädigt und wurde nicht geöffnet.',
+  IMPORT_UNREADABLE: 'Die Datei konnte nicht gelesen werden.',
+  IMPORT_DONE: 'Programm importiert.',
+  // Asked by every way that replaces the open program (WorkshopPage::mayReplaceProgram).
+  UNSAVED_REPLACE_CONFIRM:
+    'Dein Programm hat Änderungen, die nicht gespeichert sind. Sie gehen dabei verloren. Trotzdem weitermachen?',
   TOOLBAR_PDF_EXPORT: 'Als PDF exportieren',
   TOOLBAR_THEME: 'Farbschema',
   TOOLBAR_SETTINGS: 'Einstellungen',

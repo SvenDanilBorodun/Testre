@@ -29,7 +29,7 @@ import usePopoverDismiss, { movePopoverFocus, usePopoverListFocus } from './useP
 // Every choice in the picker is a button.
 const CHOICE = 'button';
 
-export default function OpenWorkflowPopover({ onPicked, lockedReason = null }) {
+export default function OpenWorkflowPopover({ onPicked, lockedReason = null, mayReplace }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const ref = useRef(null);
@@ -104,6 +104,7 @@ export default function OpenWorkflowPopover({ onPicked, lockedReason = null }) {
         >
           <TemplatePicker
             lockedReason={lockedReason}
+            mayReplace={mayReplace}
             onPicked={(wf) => {
               setOpen(false);
               if (onPicked) onPicked(wf);

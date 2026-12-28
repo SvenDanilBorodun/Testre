@@ -13,7 +13,7 @@ import time
 
 import boxes
 
-ACCEPTS, LEADS_ON = "Ich &akzeptiere die Vereinbarung", ("&Weiter >", "&Installieren", "&Fertigstellen")
+ACCEPTS, LEADS_ON = "Ich &akzeptiere die Vereinbarung", ("&Weiter", "&Installieren", "&Fertigstellen")
 BM_GETCHECK, WM_GETTEXT, WM_COMMAND = 0xF0, 0x0D, 0x111
 
 
@@ -87,7 +87,7 @@ def go_through(pids, pictures: Path, within_s: float = 180.0) -> list:
         if accept is not None and not user32.SendMessageW(wintypes.HWND(accept), BM_GETCHECK, 0, 0):
             click(accept)
             continue
-        on = next((child for child, _, text in page if text in LEADS_ON and user32.IsWindowEnabled(wintypes.HWND(child))), None)
+        on = next((child for child, _, text in page if text.removesuffix(" >") in LEADS_ON and user32.IsWindowEnabled(wintypes.HWND(child))), None)
         if on is not None:
             said.append("\n".join(text for _, _, text in page if text))
             picture(windows[0], pictures / f"page-{len(said)}.bmp")

@@ -206,7 +206,7 @@ def who_stays(started: list, within_s=None) -> list:
 class Lesson:
     def __init__(self, folder: Path, web: Path, python: Path, *, parts=None, measured=False, fallen_back=False, leader=False) -> None:
         self.folder = folder
-        self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
+        self.target = False                      # is the clip-on target on the arm
         self.pictures: dict = {}                 # when each was made
         self.held_still: list = []               # from when to when we kept the robot tier from doing anything
         self.let_go = None                       # when the app was told to let go of the arm
@@ -225,7 +225,8 @@ class Lesson:
             (folder / "hub").mkdir()
             self._hub = loopback_hub.server(folder / "hub")
             self.hub = self._hub.__enter__()
-            values["TIER"] = f"import lesson_leader; lesson_leader.presses({self.truth.port}, {self.hub.endpoint!r})"
+            # The station hands no such name on, or a school's variable would get the students' tokens.
+            values["TIER"] = f"import os; os.environ.update(HF_ENDPOINT={self.hub.endpoint!r}, HF_HUB_DISABLE_XET='1')"
         self.app = Window(folder / "anna", self.home, values, python, web, parts) if parts else Station(folder / "anna", values, python=python, web=web)
 
     def _was_measured(self, kit_root: Path) -> None:
@@ -242,7 +243,7 @@ class Lesson:
 
     def _tells(self, number: int) -> dict:
         self.pictures[number] = time.monotonic()
-        return {"joints": self.joints()[:5], "target": self.target, "leads": self.leads}
+        return {"joints": self.joints()[:5], "target": self.target}
 
     def joints(self) -> list:
         return self.robot.poses[-1][1]
@@ -343,13 +344,8 @@ class Lesson:
         time.sleep(CLIPS_S)
 
     def does_lead(self, on: bool) -> None:
-        """Somebody takes the leader, and the arm follows it; or puts it down."""
+        """Somebody takes the leader and turns it to and fro, or lays it down. Whether the arm follows is the app's."""
         self.robot.lead(on)
-        self.leads, end = on, time.monotonic() + STANDS_S
-        while on and not self.does_moves():
-            if time.monotonic() > end:
-                raise TimeoutError("the arm does not follow")
-            time.sleep(0.05)
 
     def does_age(self, number: int) -> float:
         """How old that picture is, in seconds."""
@@ -470,7 +466,7 @@ def main() -> None:
     asked.add_argument("--window", type=Path, metavar="PARTS", help="Windows: the app with its own window; what stage_host.py staged for it")
     asked.add_argument("--measured", action="store_true", help="the arm check was done on another day")
     asked.add_argument("--fallen-back", action="store_true", help="the arm lies toward the tower")
-    asked.add_argument("--leader", action="store_true", help="the arm has a leader, which somebody can take in the hand (robot_stand, lesson_leader)")
+    asked.add_argument("--leader", action="store_true", help="the arm has a leader, which lies in its holder until somebody takes it (robot_stand.py)")
     asked.add_argument("--python", type=Path, default=Path(sys.executable))
     given = asked.parse_args()
     given.folder = given.folder.resolve()

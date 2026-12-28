@@ -425,14 +425,43 @@ test.describe('an arm that lies toward the tower', () => {
   });
 });
 
-/** A take of `seconds`, `takes` of them; the page is where somebody presses „Aufnahme starten“. The arm follows its leader (robot_stand.py). */
+const itFollows = (pc) => expect.poll(() => pc.ask('moves'), 'the arm goes with the hand at its leader').toBe(true);
+
+/** „Roboter aktivieren“ with a leader in its holder: the arm goes home and follows it. Then somebody takes the leader (robot_stand.py). */
+async function isLed({ pc, page }) {
+  await activates({ pc, page });
+  await expect(page.getByText('Der Roboter ist aktiv. Der Follower-Arm folgt dem Leader-Arm.', { exact: true })).toBeVisible();
+  await expect.poll(() => pc.ask('moves', { within_s: 1 }), 'nobody has touched the leader yet').toBe(false);
+  await pc.ask('lead', { on: true });
+  await itFollows(pc);
+}
+
+/** The leader's switch in Roboter Studio, while somebody goes on turning the leader. Off: the arm stands, and is held. On again: the page
+ *  says that the arm will move, it goes to the leader, and follows it. */
+async function switchesTheLeaderOffAndOn({ pc, page }) {
+  const [off, on] = ['Leader abschalten (Roboter Studio)', 'Leader verbinden'].map((name) => page.getByRole('button', { name, exact: true }));
+  await goesTo(page, 'Roboter Studio');
+  await off.click();
+  await expect(on).toBeVisible();
+  await page.waitForTimeout(2000);
+  expect(await pc.ask('moves', { within_s: 1.5 }), 'switched off, and it goes with the hand').toBe(false);
+  expect(await pc.ask('arm')).toMatchObject({ powered: true, held: true });
+  await on.click();
+  const warns = page.getByRole('alertdialog', { name: 'Achtung: Der Follower-Arm fährt gleich los' });
+  await expect(warns).toContainText('Der Follower-Arm fährt gleich langsam in die Stellung des Leader-Arms.');
+  expect(await pc.ask('moves', { within_s: 1.5 }), 'nobody has said yes yet').toBe(false);
+  await warns.getByRole('button', { name: 'Jetzt fahren' }).click();
+  await expect(off).toBeEnabled();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await itFollows(pc);
+}
+
+/** A take of `seconds`, `takes` of them, of an arm that is led; the page is where somebody presses „Aufnahme starten“. */
 async function getsReadyToRecord({ pc, page }, { seconds, takes }) {
   await goesTo(page, 'Start');
   await page.getByLabel('Hugging-Face-Token').fill(TOKEN);
   await page.getByRole('button', { name: 'Token speichern' }).click();
   await expect(page.getByText('auf dem Roboter aktiv')).toBeVisible();
-  await activates({ pc, page });
-  await pc.ask('lead', { on: true });
   await goesTo(page, 'Aufnahme');
   await page.getByLabel('Aufgabenname').fill('Würfel');
   await page.getByLabel('Aufgabenanweisung').fill('Lege den Würfel in die Schale.');
@@ -458,12 +487,14 @@ function isWhole(take, seconds) {
 }
 
 test.describe('an arm that somebody leads', () => {
-  test.use({ flags: [['--leader'], { option: true }] });
+  test.use({ flags: [['--leader', '--measured'], { option: true }] });
 
   test('is recorded, and the takes are in „Daten“', async ({ lesson }) => {
     const { pc, page, cloud } = lesson;
     await test.step('signs in', () => signsIn(lesson));
     await test.step('starts the environment', () => startsTheEnvironment(lesson));
+    await test.step('activates the arm, and it follows its leader', () => isLed(lesson));
+    await test.step('the leader is switched off and on', () => switchesTheLeaderOffAndOn(lesson));
     await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 2 }));
     await test.step('two takes', async () => {
       await page.getByRole('button', { name: /^Aufnahme starten/ }).click();
@@ -513,6 +544,7 @@ test.describe('an arm that somebody leads', () => {
       const { pc, page } = lesson;
       await test.step('signs in', () => signsIn(lesson));
       await test.step('starts the environment', () => startsTheEnvironment(lesson));
+      await test.step('activates the arm, and it follows its leader', () => isLed(lesson));
       await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 3 }));
       await test.step('a take, and the next one has begun', async () => {
         await page.getByRole('button', { name: /^Aufnahme starten/ }).click();

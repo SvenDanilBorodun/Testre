@@ -273,7 +273,7 @@ if board or own_arm_link:                            # the product's own childre
     if pc:                                           # its capture process with the cameras of a simulated PC
         import capture_rig, types
         cameras["capture"] = capture_rig.Adapter(types.SimpleNamespace(folder=Path(pc)))
-    if tier:                                         # its robot tier, and what runs in it first (``lesson_leader``)
+    if tier:                                         # its robot tier, and what runs in it first (``lesson_rig``)
         import product_path
         code = product_path.CODE + f"sys.path.append({tools!r}); {tier}; from edubotics_robot.__main__ import main; sys.exit(main())"
         cameras["tier"] = lambda *given: spawn.python_argv("-c", code, *supervisor.tier_argv(*given)[-(4 + given[2]):])

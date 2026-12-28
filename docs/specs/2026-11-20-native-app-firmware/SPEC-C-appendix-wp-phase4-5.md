@@ -2262,8 +2262,7 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   that needs the tower's kit.
 - **C4-12b as built (2026-12-25; `.claude/rules/native-phase4-lessons.md`).** „The fake link“ of acceptance 6, 8 and 9 is spec B's soft board
   with its simulated servos behind the real arm link, and the arm is asked, not the page. The V1 records since C5-01, from a simulated
-  leader on a line of its own; the page has no switch for it before C5-02, so acceptance 6 and 9 borrow that from `native/tests/tools/lesson_leader.py`;
-  `test_phase4_doubles.py` is red on the day it comes.
+  leader on a line of its own; since C5-02 the lessons press what a student presses (before, a double switched the teleoperation on).
   „This keeps React unchanged“ held for C4-12a; the lessons found sentences that were not true, and those changed (Appendix 2, T16 and T17).
 - **The window is our own, with WebView2 through its COM interface (`docs/decisions/D-20261225-window-through-com.md`; the C# trial the owner approved
   ran as one of three candidates, run 51690425697).** Where this package's text said pywebview, `webview2_native.py`, `load_html`, `requirements-host`

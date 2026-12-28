@@ -1,4 +1,4 @@
-# The line that is lit is the one the arm is at (2026-12-28)
+# 2026-12-28 — The line that is lit is the one the arm is at
 
 - **What a student saw.** Beside `robot.pin("Ablage", …)` and `robot.grasp("wuerfel")` in the next line the editor lit the pin for the eight seconds of the grasp, and the grasp never. The first whole lesson in Python found it (C4-12b), at its first run: it holds the lit line against what the claw does.
 - **Why.** Ten lines a second go to the page and no more. A line that came sooner after the last one was thrown away, and a quick command is followed by the next at once. Nothing sent that line again: the program waits in the slow command. The old test held the throwing away.

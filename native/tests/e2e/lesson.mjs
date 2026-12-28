@@ -207,7 +207,8 @@ async function theWindow(chromium, ready) {
   const browser = await chromium.launch({
     // The browser of whoever runs it: students' WebView2 is this month's Chromium as well. A path names another one.
     ...(given('BROWSER') ? { executablePath: given('BROWSER') } : { channel: 'chrome' }),
-    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],           // the 3D model without a graphics card
+    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader',            // the 3D model without a graphics card
+      '--no-proxy-server'],                  // own_computer.py's is for the app; what the page asks is answered here (`aCloud`)
   });
   const context = await browser.newContext({ viewport: VIEWPORT, locale: 'de-DE', timezoneId: 'Europe/Berlin' });
   const page = await context.newPage();

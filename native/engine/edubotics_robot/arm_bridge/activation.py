@@ -138,6 +138,8 @@ class Activation:
 
     def _on_request(self, _request, response):
         """At once; it waits for the arm's power, for a movement that is just being handed over, and for a PC that stands still."""
+        if self._rail.has_a_run:                 # before the claim, which would end it
+            return self._refuse(response, texts_de.RUN_IS_ON_DE)
         since = self._home.set_out()
         if self.state == agent.STATE_ACTIVATING or not self._press.acquire(blocking=False):
             return self._refuse(response, agent.MSG_BUSY)

@@ -15,8 +15,11 @@ board has left its mode (`Rail.has_a_run`, the activation's word for it too).
 asked the product's address. Both tests that start one have a cloud on this computer now (`a_cloud.Cloud`).
 
 **A start beside a leader that leads** was accepted on the models' branch and ended at once by the arm link, with a sentence that named no
-leader. The robot refuses it now before a GPU is rented, and the page shuts Start with the same sentence, held equal by
+leader. The robot refuses it now before it claims the arm or asks the cloud, and the page shuts Start with the same sentence, held equal by
 `test_cloud_inference_lockstep.py`. The page says it only of an activated robot: before that nobody leads.
+
+**A refused „Roboter aktivieren“ could end a run**: it claimed the arm and looked then. The checker met it once in 12,657 presses, and each
+time when the arm link stood still at the press. It looks first now, as the leader's presses do.
 
 `test_leader_and_model.py` plays the pairs through every process: the refusals and their sentences, the run that goes on beside
 each press, a leader without its cable, „Stopp“ on the way to the leader and what may have the arm after it.

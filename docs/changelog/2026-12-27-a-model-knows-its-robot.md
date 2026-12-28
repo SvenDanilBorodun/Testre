@@ -55,3 +55,9 @@ Two doors were left beside the shut rail. The driver's two services for its own 
 nobody in the native app called them: they are out. And a second press that came to nothing left the rail open from the first one,
 so the page said „nicht aktiviert“ and shut the models while a jog still moved the arm. The card shuts the rail now, whenever it
 says that.
+
+The check of the joined cloud (28 December) found the price of that question for the schools of today: each start of a model from
+before asked Hugging Face for its robot, also for a 2.41.x page, which ignores the answer. With thirty starts at once and a Hugging Face
+that needs ten seconds, a start took 14 seconds instead of 4. Only a page that names its robot is asked for now. And two things in a
+model's start pose failed the reserve instead of reading as no pose: a number of 400 digits, and half a Unicode character in a
+joint's name, the latter after the GPU had begun.

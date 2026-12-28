@@ -251,14 +251,18 @@ def _trained_fps(meta):
     return fps
 
 
+# Further than any joint of an arm turns; a whole number of 400 digits is no float at all.
+START_MAX_RAD = 100
+
+
 def _start_pose(meta) -> dict | None:
     """Where the model's recordings began (`model_start.py`'s `dataset_start`), for a robot that drives there before a run:
     `{joint: radians}` of the joints that have one start. None: nobody knows, or it does not read as a pose. The robot looks
     itself whether its arm has these joints and can go there."""
     start = meta.get("dataset_start") if isinstance(meta, dict) else None
     if not isinstance(start, dict) or not all(
-            isinstance(joint, str) and 0 < len(joint) <= 64
-            and (value is None or type(value) in (int, float) and math.isfinite(value)) for joint, value in start.items()):
+            isinstance(joint, str) and 0 < len(joint) <= 64 and joint.isprintable()      # half a character breaks the answer
+            and (value is None or type(value) in (int, float) and abs(value) <= START_MAX_RAD) for joint, value in start.items()):
         return None
     pose = {joint: value for joint, value in start.items() if value is not None}
     return pose if 0 < len(pose) <= MAX_DIM else None

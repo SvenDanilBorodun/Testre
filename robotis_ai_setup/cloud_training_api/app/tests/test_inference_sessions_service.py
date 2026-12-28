@@ -421,7 +421,8 @@ class TestResolveModel(unittest.TestCase):
         self.assertEqual(self._resolve(_fake_httpx(_hub(meta={**META, "dataset_start": start})))["start_pose"],
                          {"joint1": 0.1, "joint2": -1})
         for wrong in (None, [], "0.1", {}, {"joint1": None}, {"joint1": "0.1"}, {"joint1": True}, {"joint1": float("nan")},
-                      {"joint1": float("inf"), "joint2": 0.1}, {"": 0.1}, {"j" * 65: 0.1}, {f"joint{n}": 0.1 for n in range(65)}):
+                      {"joint1": float("inf"), "joint2": 0.1}, {"": 0.1}, {"j" * 65: 0.1}, {f"joint{n}": 0.1 for n in range(65)},
+                      {"joint1": 10 ** 400}, {"joint1": -101}, {"joint\ud83d": 0.1}, {"joint1\n": 0.1}):
             with self.subTest(wrong=wrong):
                 svc._reset_model_cache_for_tests()
                 self.assertIsNone(self._resolve(_fake_httpx(_hub(meta={**META, "dataset_start": wrong})))["start_pose"])

@@ -67,7 +67,8 @@ Conventions that are easy to undo by accident:
   * The answer names the robot the model was trained for (`dataset_robot_type`,
     `dataset_joint_names`; C5-07), from the training's row, so a private or deleted
     dataset changes nothing. Only a row from before the start stored them is looked
-    up the same way as the scene camera, within the same wait; null: nobody knows.
+    up the same way as the scene camera, within the same wait, and only for a page that
+    names its robot; null: nobody knows, or nobody asked.
 """
 
 from __future__ import annotations
@@ -300,7 +301,8 @@ async def reserve_session(request: Request, profile=Depends(get_current_profile)
         )
     # Run beside everything below; every exit of the route leaves them to their done-callback.
     scene_lookup = _start_lookup(svc.dataset_scene_profile, row)
-    robot_lookup = None if robot else _start_lookup(svc.dataset_robot, row)
+    # A page that names no robot ignores the answer: it costs neither Hugging Face a request nor the database a thread.
+    robot_lookup = None if robot or asks_for is None else _start_lookup(svc.dataset_robot, row)
     if asks_for == model_robot.V1:
         if robot_lookup is not None:
             robot = await _answer_by(robot_lookup, asyncio.get_running_loop().time() + SCENE_LOOKUP_WAIT_S) or {}

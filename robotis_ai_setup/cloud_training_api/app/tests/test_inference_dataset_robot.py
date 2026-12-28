@@ -21,7 +21,7 @@ from unittest.mock import patch
 import httpx
 
 from app.tests.test_inference_routes import STUDENT, _body_request
-from app.tests.test_inference_scene_profile import DATASET, REV, _answer, _code, _Hub, _RouteCase, _row
+from app.tests.test_inference_scene_profile import DATASET, REV, URL, _answer, _code, _Hub, _RouteCase, _row
 from app.tests.test_managed_start import SHA, StartBase, info, request
 from app.routes import inference as route
 from app.services import inference_sessions as svc
@@ -233,6 +233,20 @@ class WhoGetsAV1sModel(_RouteCase):
             self.visible = row
             with _Hub(_answer(503)):
                 self.assertEqual(self.robot_named(self.assertAnswer(self.asks(), 200)), named)
+
+    def test_a_2_41_page_asks_hugging_face_nothing_new(self) -> None:
+        """It ignores the answer, and thirty starts at once would wait for it, each in a thread the database calls need too."""
+        def answers(asked):
+            return httpx.Response(200, content=json.dumps(info_of(OMX) if str(asked.url) == INFO_URL else {}).encode())
+
+        self.visible = _row()
+        for named, status, asked, robot in (({}, 200, {URL}, None), ({"robot_type": None}, 200, {URL}, None),
+                                            ({"robot_type": "omx_f"}, 200, {URL, INFO_URL}, "omx_f"),
+                                            ({"robot_type": "v1_studio"}, 409, {URL, INFO_URL}, None)):
+            svc._reset_dataset_cache_for_tests()
+            with self.subTest(named=named), _Hub(answers) as hub:
+                body = self.assertAnswer(self.asks(**named), status)
+                self.assertEqual((sorted(str(r.url) for r in hub.requests), body.get("dataset_robot_type")), (sorted(asked), robot))
 
     def robot_named(self, body):
         return body["dataset_robot_type"]

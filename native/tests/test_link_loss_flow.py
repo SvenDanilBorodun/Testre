@@ -239,7 +239,7 @@ def test_the_leader_s_cable_comes_out_in_the_middle_of_a_take(environment):
         assert sorted(dict.fromkeys(tier.notices())) == sorted([ended, says]), "what became of the arm, and of the take"
         stood = [pose for at, pose in lesson.follower if at > out + 0.5]
         assert max(led_arm.furthest(stood[0], pose) for pose in stood) < 0.01, "the arm holds"
-        data = led_arm.dataset(environment, "kabel")
+        data = led_arm.Dataset(environment, "kabel")
         assert data.num_episodes == 1
         holds_what_was_done(lesson, data, [0])
 
@@ -254,7 +254,7 @@ def test_the_leader_s_cable_comes_out_in_the_middle_of_a_take(environment):
         assert lesson.starts("kabel", takes=1, seconds=3)["success"]
         lesson.hand.begins()
         assert lesson.ends() == ""
-        data = led_arm.dataset(environment, "kabel")
+        data = led_arm.Dataset(environment, "kabel")
         assert data.num_episodes == 2
         holds_what_was_done(lesson, data, [1])
 

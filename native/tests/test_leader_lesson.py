@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import time
@@ -176,10 +177,9 @@ def test_a_student_leads_the_arm_records_and_switches_the_leader_off_and_on(less
     assert app.records(1) == ""
     assert [said for said in app.notices() if "dasselbe Bild" not in said] == [], "the simulated cameras look at a wall"
 
-    data = led_arm.dataset({"EDUBOTICS_DATA_ROOT": str(app.station.root / "datasets")}, "stunde")
+    data = led_arm.Dataset({**os.environ, "EDUBOTICS_DATA_ROOT": str(app.station.root / "datasets")}, "stunde")
     assert data.num_episodes == 3 and data.num_frames == 3 * 3 * 30
-    for frame in range(5, data.num_frames, 7):   # the arm did what the hand did: the state is the action, some 0.1 s later
-        row = data[frame]
-        assert max(abs(a - b) for a, b in zip(row["action"].tolist(), row["observation.state"].tolist())) < 0.2
+    for row in data.rows[5::7]:                  # the arm did what the hand did: the state is the action, some 0.1 s later
+        assert led_arm.furthest(row["action"], row["observation.state"]) < 0.2
     app.station.stop()
     app.robot.until(beaten=False)

@@ -126,9 +126,9 @@ def _press_verdict(node, joints):
     try:
         node._plan_manual_home_legs(joints)
     except HP.TowerRefusal as e:
-        assert str(e) in (T._HOME_REFUSED_DE, T._UNJUDGEABLE_DE,
+        assert str(e) in (T._HOME_REFUSED_DE, M.TOWER_ARM_STANDS_DE, T._UNJUDGEABLE_DE,
                           T.fg().TOWER_DROOP_UNJUDGEABLE_DE)
-        return 'refused' if str(e) == T._HOME_REFUSED_DE else 'unjudgeable'
+        return 'refused' if str(e) in (T._HOME_REFUSED_DE, M.TOWER_ARM_STANDS_DE) else 'unjudgeable'
     except M.WorkflowError:
         return 'clear'
     return 'clear'

@@ -346,7 +346,7 @@ def judge_replay_tower(guard, path, num_arm_joints: int, notice=None, should_sto
             timer.cancel()
             timer.join(1.0)          # a notice already being said is said before the first chunk
     if verdict is not None:
-        raise tower_refusal(verdict)
+        raise tower_refusal(verdict, guard, path[0], int(num_arm_joints))
 
 
 def _add_finite_diff_velocities(

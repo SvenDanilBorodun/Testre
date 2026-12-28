@@ -29,7 +29,7 @@ sys.path.append(str(product_path.REPO / "native" / "devboard"))
 from edubotics_boardproto import convert, texts_de  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402
 from edubotics_robot.arm_bridge import rail  # noqa: E402
-from test_arm_bridge_interrupted import HOME, a_lesson, pieces, quick, swift  # noqa: E402,F401
+from test_arm_bridge_interrupted import HOME, a_lesson, pieces, quick, sets_out, swift  # noqa: E402,F401
 from physical_ai_server.workflow import trajectory_builder  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -447,7 +447,7 @@ def test_the_end_of_the_environment_in_that_moment_leaves_no_movement_behind(les
 
 def test_stopp_is_asked_for_at_once_and_nothing_else_after_it(swift):  # noqa: F811
     swift.student.starts(("replay",), ("home",), seconds=60)
-    swift.until(lambda: pieces(swift).count("program") == 1)
+    sets_out(swift)
     time.sleep(0.2)
     before = len(swift.asked())
     begun = time.monotonic()
@@ -497,7 +497,7 @@ def test_a_stop_under_the_number_before_ends_the_program_as_stopped_too(swift): 
             rail._braked = 0                     # it was noted for the one before
         return reads()
     swift.link.holds_back("trajectory", 1.0)
-    swift.until(lambda: pieces(swift).count("program") == 2)
+    sets_out(swift, 2)
     swift.link.stop_on_path = late
     assert swift.student.stops().success
     assert swift.until(swift.student.ends) == [("stopped", "")] and swift.notices() == [] and not rail.shut_de
@@ -506,7 +506,7 @@ def test_a_stop_under_the_number_before_ends_the_program_as_stopped_too(swift): 
 def test_a_stop_whose_answers_get_lost_is_asked_for_until_the_arm_stands(swift):  # noqa: F811
     """Three answers in a row, and the student notices nothing of it."""
     swift.student.starts(("replay",), seconds=60)
-    swift.until(lambda: pieces(swift).count("program") == 1)
+    sets_out(swift)
     swift.link.answer("stop_on_path", "busy", "busy", "busy")
     assert swift.student.stops().success and swift.link.state == "hold"
     assert swift.until(swift.student.ends) == [("stopped", "")] and swift.notices() == [] and not swift.bridge.rail.shut_de
@@ -516,7 +516,7 @@ def test_a_stop_whose_answers_get_lost_is_asked_for_until_the_arm_stands(swift):
 def test_nobody_waits_for_the_answer_to_a_movement_to_stop_it(swift, who):  # noqa: F811
     swift.link.holds_back("trajectory", 8.0)
     swift.student.starts(("replay",), ("home",), seconds=60)
-    swift.until(lambda: pieces(swift).count("program") == 1)
+    sets_out(swift)
     pressed = time.monotonic()
     assert (swift.student.stops() if who == "„Stopp“" else swift.activate()).success
     swift.until(lambda: ("stop_on_path", ()) in swift.asked())
@@ -550,7 +550,7 @@ def test_a_servo_that_never_rests_is_no_stop_that_was_lost(lesson):
 def test_a_stop_that_nobody_confirms_ends_as_an_interrupted_motion(swift):  # noqa: F811
     """No stop comes through for three seconds, and the arm goes on. It is told until it stops, and the student what has happened."""
     swift.student.starts(("replay",), seconds=60)
-    swift.until(lambda: pieces(swift).count("program") == 1 and swift.link.state == "moving")       # asked for is not on its way yet
+    sets_out(swift)
     swift.link.answer("stop_on_path", *["busy"] * 100_000)
     assert swift.student.stops().success
     swift.until(lambda: swift.notices() == [ours.over(ours.STOP_LOST_DE)])
@@ -607,7 +607,7 @@ def test_the_board_is_told_as_soon_as_the_cable_is_back(lesson):
 
 def test_an_interrupted_movement_is_stopped_until_it_stands_and_no_way_home_is(swift):  # noqa: F811
     assert swift.student.plays(60).success
-    swift.until(lambda: pieces(swift).count("program") == 1)
+    sets_out(swift)
     swift.link.answer("stop_on_path", *["busy"] * 3)
     swift.link.link_state("lost", "absent", "no_board")
     swift.until(lambda: swift.link.state == "hold")
@@ -622,7 +622,7 @@ def test_a_way_home_never_begins_on_an_arm_that_still_moves(quick, monkeypatch):
     """The cable is just back, and the press comes before the board has heard of the interruption."""
     monkeypatch.setattr(quick.bridge.rail, "watch", lambda: None)
     assert quick.student.plays(60).success
-    quick.until(lambda: pieces(quick).count("program") == 1)
+    sets_out(quick)
     quick.link.link_state("lost", "absent", "no_board")
     quick.link.link_state("ok", "absent", "ok")
     quick.until(lambda: quick.server._manual_replay_thread is None)

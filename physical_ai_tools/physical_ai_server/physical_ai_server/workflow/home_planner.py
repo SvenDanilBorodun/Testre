@@ -99,6 +99,15 @@ TOWER_HOME_REFUSED_DE = ('Von hier würde die Fahrt in die Grundstellung dem Kam
                          'den Arm erst mit „Steuern" nach vorne – dann geht die Grundstellung.')
 
 
+def tower_home_refusal(verdict, guard, stands, n) -> TowerRefusal:
+    """Why the way home is not taken, by hand and as a block: it has no target that somebody could choose otherwise."""
+    from physical_ai_server.workflow.handlers import motion as _m
+    reason = getattr(verdict, 'reason', 'unjudgeable')
+    if reason == 'too_close' and not _m.arm_stands_too_near(verdict, guard, stands, n):
+        return TowerRefusal(TOWER_HOME_REFUSED_DE, reason)
+    return TowerRefusal(str(_m.tower_refusal(verdict, guard, stands, n)), reason)
+
+
 class _TowerRung:
     """The tower guard as a rung condition: ``ok(legs)`` judges every leg of a
     rung, and the first refusal it meets is what the planner says when no rung
@@ -108,11 +117,13 @@ class _TowerRung:
         self.guard = guard
         self.n = n
         self.verdict = None
+        self.stands = None
 
     def ok(self, legs) -> bool:
         if self.guard is None:
             return True
         from physical_ai_server.workflow.handlers import motion as _m
+        self.stands = legs[0][0]                 # every rung begins where the arm stands
         for leg in legs:
             verdict = _m.tower_leg_verdict(self.guard, leg[0], leg[1], self.n)
             if verdict is not None:
@@ -129,11 +140,7 @@ class _TowerRung:
         return self.guard is not None and not self.ok([(list(q_start), list(q_start))])
 
     def refusal(self) -> TowerRefusal:
-        reason = getattr(self.verdict, 'reason', 'unjudgeable')
-        if reason == 'too_close':
-            return TowerRefusal(TOWER_HOME_REFUSED_DE, reason)
-        from physical_ai_server.workflow.handlers import motion as _m
-        return TowerRefusal(str(_m.tower_refusal(self.verdict)), reason)
+        return tower_home_refusal(self.verdict, self.guard, self.stands, self.n)
 
 
 _logger = logging.getLogger(__name__)

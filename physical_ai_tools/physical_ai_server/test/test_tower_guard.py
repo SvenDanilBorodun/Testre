@@ -684,13 +684,17 @@ class _Spy:
 
 
 class _Scripted:
-    """a guard that refuses exactly the legs ``refuse(k, a, b)`` names (k = the 1-based count of judged legs)."""
+    """a guard that refuses exactly the legs ``refuse(k, a, b)`` names (k = the 1-based count of judged legs). ``too_near``: it refuses
+    the pose the arm stands in as well; that question, a leg of no length, comes after a refusal and is not counted."""
 
-    def __init__(self, refuse=lambda k, a, b: False):
+    def __init__(self, refuse=lambda k, a, b: False, too_near=False):
         self.refuse = refuse
+        self.too_near = too_near
         self.legs = 0
 
     def judge_leg(self, a, b, _ga, _gb):
+        if list(a) == list(b):
+            return fg().Verdict(self.too_near, 'too_close' if self.too_near else 'clear', None)
         self.legs += 1
         if self.refuse(self.legs, a, b):
             return fg().Verdict(True, 'too_close', fg().TOWER_TOO_CLOSE_DE, -0.001, 'column')
@@ -1040,7 +1044,7 @@ def test_wiring_a_jog_into_the_block_is_refused(tmp_path, monkeypatch):
     start = [0.82, 0.64, 2.38, -0.14, 0.0, H.GR['v1']['open']]
     with pytest.raises(M.WorkflowError) as excinfo:
         node.jog_joint(start, 2, 0.10)
-    assert str(excinfo.value) == _TOO_CLOSE_DE
+    assert str(excinfo.value) == M.TOWER_ARM_STANDS_DE          # 0.10 rad before the block it stands too near already
 
 
 def _arm_check_record(profile_id, tower_pose=(0.0, 0.0, 0.0)):
@@ -1127,7 +1131,7 @@ def test_wiring_scope_unknown_profile_guards_the_manual_paths_legacy_does_not(ar
             assert g.residual_m == SF.TOWER_RESIDUAL_UNCALIBRATED_M[arm]
         with pytest.raises(M.WorkflowError) as excinfo:
             node.jog_joint(start, 0, delta)
-        assert str(excinfo.value) == _TOO_CLOSE_DE
+        assert str(excinfo.value) == M.TOWER_ARM_STANDS_DE      # without an arm check 0.05 rad more are too near as well
 
 
 def test_wiring_both_managers_ask_the_node_for_their_guard(tmp_path, monkeypatch):
@@ -1220,7 +1224,7 @@ def test_wiring_a_stored_tower_pose_moves_the_jog_refusal_by_the_columns_arc(tmp
             try:
                 node.jog_joint(list(start) + [gripper], 0, 0.02)
             except M.WorkflowError as e:
-                assert str(e) == _TOO_CLOSE_DE
+                assert str(e) in (_TOO_CLOSE_DE, M.TOWER_ARM_STANDS_DE)
                 return True
             return False
         lo, hi = SCOPE_BRACKET[arm]                      # passes at the far end, refused at the near one
@@ -1985,3 +1989,22 @@ def test_the_node_hands_the_guard_the_slopes_the_arm_model_reads():
     src = (_PKG / 'physical_ai_server.py').read_text(encoding='utf-8')
     assert "'tilt': calibration['tilt']" in src
     assert "'tilt': (0.0, 0.0) if simulated else got.data.get('tilt')" in src
+
+
+@pytest.mark.parametrize('too_near', (False, True))
+@pytest.mark.parametrize('what', ('a move', 'a Position', 'the way home', 'the way home by hand'))
+def test_a_refusal_speaks_of_the_arm_when_no_other_target_would_help(what, too_near, monkeypatch):
+    """Led to the tower by a hand, the arm was refused every program and every click with „bitte ein Ziel weiter vorne … wählen“, and the
+    block „Grundstellung“ said so too, which has no target."""
+    from physical_ai_server.workflow import home_planner
+    monkeypatch.setattr(M, 'chunked_publish', _fast_publish)
+    a, b = list(_hover('v1', 0.18, 20.0)) + [0.9], list(_hover('v1', 0.18, -20.0)) + [0.9]
+    guard = _Scripted(lambda _k, _a, _b: True, too_near=too_near)
+    ctx = _Run('v1', a, guard=guard)
+    does = {'a move': lambda: M.safe_move(ctx, a, b, 2.5), 'a Position': lambda: M._move_to_position(ctx, 'Hier', b[:5], None),
+            'the way home': lambda: M.home(ctx, {}),
+            'the way home by hand': lambda: home_planner.plan_floor_checked_home_route(ctx, a, list(H.HOME['v1']) + [0.9], 3.0, tower=guard)}
+    with pytest.raises(M.WorkflowError) as excinfo:
+        does[what]()
+    other = home_planner.TOWER_HOME_REFUSED_DE if 'home' in what else _TOO_CLOSE_DE
+    assert str(excinfo.value) == (M.TOWER_ARM_STANDS_DE if too_near else other) and ctx.published == []

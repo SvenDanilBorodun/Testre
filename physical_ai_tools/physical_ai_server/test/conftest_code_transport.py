@@ -37,7 +37,7 @@ from physical_ai_server.workflow import code_transport
 # The test modules that build unix sockets, themselves or through what they test.
 MODULES = frozenset({
     'test_code_program_stop', 'test_code_rpc', 'test_code_rpc_register_object', 'test_code_rpc_stub_client',
-    'test_code_rpc_zeige_vars', 'test_robot_api_generated', 'test_workflow_manager_code_route',
+    'test_code_rpc_zeige_vars', 'test_ordinary_lesson', 'test_robot_api_generated', 'test_workflow_manager_code_route',
 })
 AF_UNIX = getattr(socket, 'AF_UNIX', 1)
 # A socket's connect waits in the listener's backlog; a pipe's for a free instance, at most this long

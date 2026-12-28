@@ -1141,11 +1141,27 @@ def test_a_windows_path_reaches_the_robot_with_slashes(monkeypatch):
 # the unedited tests (acceptance (2)), off Windows on the model
 # ══════════════════════════════════════════════════════════════════════════
 
+def test_every_module_with_a_unix_socket_is_on_the_list():
+    """One that is not is green everywhere but on Windows. A helper's users count too (``lesson_world``)."""
+    import conftest_code_transport
+    own = {'conftest', 'conftest_code_transport', 'test_code_transport'}
+    source = {path.stem: path.read_text(encoding='utf-8') for path in TEST_DIR.glob('*.py') if path.stem not in own}
+    opens, more = set(), {name for name, text in source.items() if re.search(r'AF_UNIX|\bCodeRpcServer\(', text)}
+    while more - opens:
+        opens |= more
+        users = re.compile(rf'^\s*(?:import|from) (?:{"|".join(opens)})\b', re.MULTILINE)
+        more = {name for name, text in source.items() if users.search(text)}
+    assert {name for name in opens if name.startswith('test_')} <= conftest_code_transport.MODULES
+
+
 @only_the_model
 def test_the_unedited_code_rpc_tests_pass_over_pipes():
     """What the Windows leg runs directly: every test module that builds a unix socket, on pipes."""
     import conftest_code_transport
-    modules = sorted(f'test/{name}.py' for name in conftest_code_transport.MODULES)
+    lessons = 'test_ordinary_lesson'            # minutes long, and only their Python programs open one
+    modules = sorted(f'test/{name}.py' for name in conftest_code_transport.MODULES - {lessons})
+    if importlib.util.find_spec('pupil_apriltags'):             # they look with the real detector
+        modules.append(f'test/{lessons}.py::test_two_threads_of_a_python_program_take_turns')
     code = child_path.with_path(
         'import sys, pytest; sys.exit(pytest.main(sys.argv[1:]))', TEST_DIR, TEST_DIR.parent)
     done = subprocess.run([sys.executable, '-c', code, '-p', 'fake_win_pipes', '-q', '-p', 'no:cacheprovider',

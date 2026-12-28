@@ -59,8 +59,9 @@ def test_what_it_deletes_is_its_own():
     assert len(deletes) >= 10
     for what in deletes:
         assert "{app}" in what or what in ("KitRoot", "Folder", "Aside"), what
-    assert re.findall(r"Ask\('\{#(\w+)\}', (.*?)\);", OURS) == [("DELETE_DATA_DE", r"ExpandConstant('{localappdata}\{#DATA_FOLDER}')"), ("DELETE_KIT_DE", "KitRoot")]
-    assert "if UninstallSilent or not DirExists(Folder) then\n    exit;\n  if MsgBox(Question, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES" in OURS, (
+    assert re.findall(r"Ask\('\{#(\w+)\}', (.*?)\);", OURS) == [("DELETE_DATA_DE", "Own"), ("DELETE_KIT_DE", "KitRoot")]
+    assert r"Own := ExpandConstant('{localappdata}\{#DATA_FOLDER}');" in OURS
+    assert "if UninstallSilent or not DirExists(Folder) then\n    exit;\n  if MsgBox(Question + #13#10#13#10 + Folder, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES" in OURS, (
         "without an answer nothing of a pupil's goes")
     assert "Kalibrierung aller Benutzerkonten dieses PCs wird gelöscht." in texts_de.INSTALLER_DE["delete kit"]
 
@@ -73,7 +74,7 @@ def test_what_it_asks_at_the_end_is_asked_at_the_end():
     section = code[code.index("[UninstallDelete]"):code.index("[Code]")]
     assert "Check:" not in section and all('Name: "{app}' in line for line in section.splitlines() if line.startswith("Type:"))
     body = code[code.index("procedure CurUninstallStepChanged"):]
-    assert code.count("Ask('") == body.count("Ask('") == 2 and "CurUninstallStep = usPostUninstall" in body, "the program is gone before a pupil's work is"
+    assert code.count("Ask('") == body.count("Ask('") == 2 and "if (CurUninstallStep <> usPostUninstall) or UninstallSilent then\n    exit;" in body, "the program is gone before a pupil's work is"
 
 
 # ── the installer ────────────────────────────────────────────────────────────────────────────────────────────

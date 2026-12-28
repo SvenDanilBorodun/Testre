@@ -17,7 +17,8 @@ The last two belong to an account and a desktop. Where there is none (an IT tool
 both would disturb, the station alone is started and ended, and the ordinary start says the rest: the window's panels, and the broker at
 every start of the environment.
 
-Everything the app writes goes into a folder of its own that is deleted again. What is printed holds no name of a person, a PC or a
+Everything the app writes goes into a folder of its own that is deleted again; only where the IT has named the account's folder (``DataRoot``)
+it is that one, as in a lesson, and the self-test sees whether it can be used. What is printed holds no name of a person, a PC or a
 folder of theirs: a teacher sends it on. German, then ``[TECHNIK]`` lines, and last one sentence that stands for itself, which the installer
 shows. Exit 0: it works; 1: it does not.
 """
@@ -50,7 +51,7 @@ STATION_S = 60.0
 WAITING = ("starting", "still looking", "late")          # of machine.Screen.name; the page comes after them
 ASKS = "close question"                                  # the host's own: the page did not take the X
 LEAVING = ("page", "closing", "closing soon")
-TAKEN = "the page takes the X"                           # host.py's
+TAKEN, SAID = "the page takes the X", "the station said: "                   # host.py's
 FOLDER_GONE_S = 20.0            # the browser's last processes still hold their folder for a moment
 
 
@@ -122,8 +123,15 @@ def files(name: str) -> Part:
     if hangs or code != 0:
         last = [line for line in iter(lambda: _next(errors.said, time.monotonic() + 5.0), None)][-1:]
         why = "no end within its time" if hangs else f"exit code {code:#x}"
-        return Part(name, texts_de.INSTALL_DAMAGED_DE.format(at), True, (f"{at}: {why}", *map(_without_folders, last)))
+        return Part(name, _damaged(name, at), True, (f"{at}: {why}", *map(_without_folders, last)))
     return Part(name, says, False, tuple(notes))
+
+
+def _damaged(name: str, at: str) -> str:
+    """The file, or where it is none, the part as the self-test's own lines call it: a step of the child has an English name."""
+    from edubotics_host import texts_de
+
+    return texts_de.INSTALL_DAMAGED_DE.format(at if "/" in at else texts_de.PARTS_DE[name])
 
 
 def _next(lines: queue.Queue, end: float):
@@ -137,6 +145,11 @@ def _without_folders(text: str) -> str:
     """An error's text may name a folder, and that names a person, in as many words as he likes: it goes up to the quote behind it, or the end."""
     text = text.replace(str(HOME), "…").replace(str(HOME).replace("\\", "\\\\"), "…")
     return " ".join(re.sub(r"""(?:[A-Za-z]:|\\)[\\/].*?(?=['"]|$)""", "…", text).split())[:300]
+
+
+def _without_the_name(sentence: str) -> str:
+    """The station may name the account's folder; what stands here is sent on."""
+    return sentence.replace(os.environ.get("USERNAME") or "\0", "%USERNAME%")
 
 
 def station() -> Part:
@@ -164,7 +177,9 @@ def station() -> Part:
         return Part("station")
     if event is None:
         ours.process.kill()
-    return Part("station", texts_de.NOT_STARTED_DE, True, (f"the station said {said} and ended with {event}", *map(_without_folders, list(ours.lines)[-1:])))
+    last = list(ours.lines)[-1:]
+    says = _without_the_name(last[0]) if event == 4 and last else texts_de.NOT_STARTED_DE              # as machine.ended: its last line is for the user
+    return Part("station", says, True, (f"the station said {said} and ended with {event}", *map(_without_folders, last)))
 
 
 def window() -> Part:
@@ -175,13 +190,14 @@ def window() -> Part:
     from edubotics_proc import spawn
 
     app = spawn.spawn_child(spawn.python_argv("-m", "edubotics_host"))
-    lines, begun, screen, taken, shown = Lines(app.stdout, app.stderr), time.monotonic(), "starting", None, None
+    lines, begun, screen, taken, shown, sentence = Lines(app.stdout, app.stderr), time.monotonic(), "starting", None, None, ""
     end = begun + WINDOW_S
     try:
         while (line := _next(lines.said, end)) is not None:
             before, screen = screen, _screen(line, screen)
             if TAKEN in line:
                 taken = time.monotonic()
+            sentence = line.partition(SAID)[2] or sentence
             if screen == before:
                 continue
             if screen == machine.PAGE:
@@ -196,7 +212,8 @@ def window() -> Part:
         if taken and screen in LEAVING and _ends_within(app, max(1.0, end - time.monotonic())) == 0:
             return Part("window", details=(f"the page after {shown - begun:.1f} s; its script heard the X {taken - shown:.1f} s later, asked every "
                                            f"{2 * BETWEEN_S:.0f} s",))
-        says = texts_de.NOT_STARTED_DE if screen in (*WAITING, *LEAVING, ASKS) else _words_of(screen)
+        says = (texts_de.NOT_STARTED_DE if screen in (*WAITING, *LEAVING, ASKS) else _without_the_name(sentence) if screen == "sentence" and sentence
+                else _words_of(screen))
         return Part("window", says, True, (f"the window's last screen: {screen}; its page took the X: {taken is not None}; exit code {app.poll()}",))
     finally:
         app.kill()
@@ -293,14 +310,15 @@ def a_folder_of_its_own():
             time.sleep(0.2)
 
 
-def lock_of_the_app():
-    """This account's (``single_instance.HostLock``), and nothing is made for it: where there is no file nobody runs."""
+def lock_of_the_app() -> tuple:
+    """This account's (``single_instance.HostLock``), and nothing is made for it: where there is no file nobody runs. And whether the account's
+    folder is ``a_folder_of_its_own`` for what is started here. One the IT has named stays the real one: the window we start needs its lock."""
     from edubotics_host.single_instance import HostLock
     from edubotics_station import policy, ports
 
     root = policy.read(Path(__file__).resolve(), os.environ, policy.Account(ports.user_sid(), ports.account_name())).user_root
     path = root / "run" / "host.lock"
-    return HostLock(path) if path.is_file() else None
+    return HostLock(path) if path.is_file() else None, root.is_relative_to(os.environ["LOCALAPPDATA"])
 
 
 def run(desktop: bool) -> list:
@@ -309,19 +327,24 @@ def run(desktop: bool) -> list:
     parts = [files("engine"), files("capture")]
     if any(part.fails for part in parts):
         return parts
-    lock, ours = None, False                     # held while this runs, so that nobody's click comes in between
+    lock, ours, app_runs, apart = None, False, False, True
     try:
-        lock = lock_of_the_app()
-        ours = lock is not None and lock.take()
+        lock, apart = lock_of_the_app()
+        ours = lock is not None and lock.take()  # held while this runs, so that nobody's click comes in between
+        app_runs = lock is not None and not ours
+        if ours and not apart:
+            lock.over()
+            ours = False
     except Exception:   # noqa: BLE001 - the school's policy, a disk: the app meets the same and has the sentence for it
-        lock = None
-    app_runs = lock is not None and not ours or single_instance.somebody_has_the_name()
+        pass
+    app_runs = app_runs or single_instance.somebody_has_the_name()
     try:
         with a_folder_of_its_own():
             if desktop and not app_runs:
                 return [*parts, window(), programs()]
             why = texts_de.APP_RUNS_DE if app_runs else texts_de.NO_DESKTOP_DE
-            return [*parts, station(), Part("window", why), Part("programs", why)]
+            alone = station() if apart or not app_runs else Part("station", why)             # never a second one in the folder of a lesson
+            return [*parts, alone, Part("window", why), Part("programs", why)]
     finally:
         if ours:                                 # what stands in another one's is that one's
             lock.over()

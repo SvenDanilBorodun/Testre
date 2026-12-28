@@ -245,11 +245,18 @@ jobs:
         run: |
           $codes = @()
           function Ask([string]$Test, [switch]$Keep) {
-              & native\ci\run_as_pupil.ps1 -Program C:\eb\tools\Scripts\python.exe -Arguments '-X','utf8','-I','-m','pytest',"$PWD\native\tests\test_a_pc_with_a_fault.py::$Test",'-q','-rfEs','-s','-p','no:cacheprovider' -Log "$env:LOGS\$Test.log" -TimeoutSeconds 1500 -Environment 'EDUBOTICS_INSTALLED=C:\Program Files\EduBotics Station' -Keep:$Keep | ForEach-Object { Write-Host $_ }
+              & native\ci\run_as_pupil.ps1 -Program C:\eb\tools\Scripts\python.exe -Arguments '-X','utf8','-I','-m','pytest',"$PWD\native\tests\test_a_pc_with_a_fault.py::$Test",'-q','-rfEs','-s','-p','no:cacheprovider' -Log "$env:LOGS\$Test.log" -TimeoutSeconds 1500 -Environment 'EDUBOTICS_INSTALLED=C:\Program Files\EduBotics Station','EDUBOTICS_DATA=C:\eb-daten' -Keep:$Keep | ForEach-Object { Write-Host $_ }
               return $LASTEXITCODE
           }
           $app = Get-Item 'C:\Program Files\EduBotics Station\app-*'
           $codes += Ask 'test_the_check_for_a_person_ends_as_a_text_to_send' -Keep
+          Write-Host '--- the IT has named a folder for the recordings, and then one on a disk that is not there'
+          $policies = 'HKLM:\SOFTWARE\Policies\EduBotics'
+          New-ItemProperty -Path $policies -Name DataRoot -Value 'C:\eb-daten\%USERNAME%' -PropertyType String -Force | Out-Null
+          $codes += Ask 'test_where_the_it_has_named_the_folder_everything_works_time_and_again' -Keep
+          New-ItemProperty -Path $policies -Name DataRoot -Value 'Q:\eb-daten\%USERNAME%' -PropertyType String -Force | Out-Null
+          $codes += Ask 'test_where_the_it_has_named_a_disk_that_is_not_there_the_reason_is_said' -Keep
+          Remove-ItemProperty -Path $policies -Name DataRoot
           Write-Host '--- Smart App Control on, by the number Windows 11 writes; this build is unsigned'
           $policy = 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy'
           New-ItemProperty -Path $policy -Name VerifiedAndReputablePolicyState -Value 1 -PropertyType DWord -Force | Out-Null

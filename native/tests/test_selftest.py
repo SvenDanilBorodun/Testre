@@ -52,6 +52,14 @@ def test_a_library_that_ends_the_process_has_its_name_said(child):
     assert part.fails and part.says == texts_de.INSTALL_DAMAGED_DE.format("site/av/_core.pyd") and part.details == ("site/av/_core.pyd: exit code 0x5",)
 
 
+def test_a_step_without_a_file_is_called_by_its_part(child):
+    child("sys.exit(1)")
+    assert selftest.files("engine").says == texts_de.INSTALL_DAMAGED_DE.format("Roboter, Aufnahme und Modelle")
+    child("say(at=\"the robot's node\")\nsys.exit(1)")
+    part = selftest.files("engine")
+    assert part.says == texts_de.INSTALL_DAMAGED_DE.format("Roboter, Aufnahme und Modelle") and "the robot's node" in part.details[0]
+
+
 def test_an_error_of_the_use_is_said_without_a_name_of_anybody(child):
     child(r"say(at='a film, written and read')" "\n" r"""sys.exit("OSError: 'C:\\Users\\Jörg Müller\\x.mp4' is broken")""")
     part = selftest.files("capture")
@@ -92,7 +100,7 @@ def app(monkeypatch, tmp_path):
     def writes(before: list, *answers: list, code: int = 0) -> list:
         script = f"""
 import pathlib, sys, time
-said = lambda line: print('12:00:00 [host] ' + ('' if line.startswith('the page') else 'the window: ') + line, file=sys.stderr, flush=True)
+said = lambda line: print('12:00:00 [host] ' + ('' if line.startswith(('the page', 'the station')) else 'the window: ') + line, file=sys.stderr, flush=True)
 for line in {before!r}: said(line)
 for number, answer in enumerate({answers!r}, 1):
     end = time.monotonic() + 30
@@ -149,6 +157,15 @@ def test_every_other_end_of_the_window_is_said_in_its_own_words(app, before, aft
     assert part.fails and part.says == says
 
 
+def test_what_the_station_says_of_this_pc_is_said_and_names_nobody(app, monkeypatch):
+    monkeypatch.setenv("USERNAME", "Jörg Müller")
+    app([selftest.SAID + "Traceback", selftest.SAID + r"EduBotics kann nicht starten: Der Ordner D:\Schule\Jörg Müller ist belegt.", "starting -> sentence"])
+    part = selftest.window()
+    assert part.fails and part.says == r"EduBotics kann nicht starten: Der Ordner D:\Schule\%USERNAME% ist belegt."
+    log = (REPO / "native/host/edubotics_host/host.py").read_text("utf-8")
+    assert f'self.log(f"{selftest.SAID}{{line}}")' in log, "what the self-test reads is what the host writes"
+
+
 def test_nobody_is_sent_to_a_button_that_is_not_there():
     """The installer's last page told a teacher to click „Erneut versuchen“ (trial 10)."""
     for panel in texts_de.PANELS_DE:
@@ -190,7 +207,7 @@ def steps(monkeypatch):
     for name in ("station", "window", "programs"):
         monkeypatch.setattr(selftest, name, lambda name=name: did.append((name, selftest.os.environ["LOCALAPPDATA"])) or selftest.Part(name))
     monkeypatch.setattr(selftest, "files", lambda name: did.append((name, "")) or selftest.Part(name))
-    monkeypatch.setattr(selftest, "lock_of_the_app", lambda: None)
+    monkeypatch.setattr(selftest, "lock_of_the_app", lambda: (None, True))
     monkeypatch.setenv("LOCALAPPDATA", "the account's own")
     return did
 
@@ -212,14 +229,43 @@ def test_without_a_desktop_the_station_is_tried_and_the_rest_is_said_to_be_left_
 def test_a_lesson_that_runs_under_this_account_is_not_disturbed(steps, monkeypatch):
     """A second broker empties the one folder of the account, and a second window brings the first one to the front."""
     lock = Lock(False)
-    monkeypatch.setattr(selftest, "lock_of_the_app", lambda: lock)
+    monkeypatch.setattr(selftest, "lock_of_the_app", lambda: (lock, True))
     parts = selftest.run(True)
     assert [name for name, _ in steps] == ["engine", "capture", "station"] and lock.did == ["take"]
     assert [part.says for part in parts[3:]] == [texts_de.APP_RUNS_DE] * 2
     free = Lock(True)
-    monkeypatch.setattr(selftest, "lock_of_the_app", lambda: free)
+    monkeypatch.setattr(selftest, "lock_of_the_app", lambda: (free, True))
     selftest.run(True)
     assert free.did == ["take", "over"], "held while it tries, and given back"
+
+
+def test_where_the_it_has_named_the_folder_the_window_gets_its_lock(steps, monkeypatch):
+    """The real folder is used then, and its lock with it: held here, the window found itself „in another session“ (the check of 2026-12-28)."""
+    lock = Lock(True)
+    monkeypatch.setattr(selftest, "lock_of_the_app", lambda: (lock, False))
+    monkeypatch.setattr(selftest, "window", lambda: lock.did.append("window") or selftest.Part("window"))
+    selftest.run(True)
+    assert lock.did == ["take", "over", "window"]
+    busy = Lock(False)
+    monkeypatch.setattr(selftest, "lock_of_the_app", lambda: (busy, False))
+    del steps[:]
+    parts = selftest.run(True)
+    assert [name for name, _ in steps] == ["engine", "capture"] and busy.did == ["take"], "no second station in the folder of a lesson"
+    assert [part.says for part in parts[2:]] == [texts_de.APP_RUNS_DE] * 3
+
+
+def test_whose_folder_is_moved_and_whose_is_not(tmp_path, monkeypatch):
+    from edubotics_station import policy
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    for root, moved in ((tmp_path / "Local" / "EduBoticsStation", True), (tmp_path / "eb-daten" / "anna", False)):
+        monkeypatch.setattr(policy, "read", lambda *_, root=root, **__: policy.Policy(True, False, "managed", root, root, root))
+        assert selftest.lock_of_the_app() == (None, moved)
+        (root / "run").mkdir(parents=True)
+        (root / "run" / "host.lock").touch()
+        lock, is_moved = selftest.lock_of_the_app()
+        assert is_moved is moved and lock.take()
+        lock.over()
 
 
 def test_an_app_of_another_account_in_this_windows_session_is_not_brought_to_the_front(steps, monkeypatch):

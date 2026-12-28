@@ -75,6 +75,18 @@ def answer(pids, button: int, within_s: float = 60.0, enter=None) -> str:
     return said
 
 
+def answer_all(pids, choose, within_s: float = 180.0) -> list:
+    """Every box of ``pids()`` until none of them lives, each answered with ``choose(text)``; what stood in them."""
+    said, end = [], time.monotonic() + within_s
+    while living := pids():
+        assert time.monotonic() < end, f"it does not end: {said}"
+        if (found := windows_of(living, BOX)) and "\n" in (text := text_of(found[0])):
+            said.append(" ".join(text.split()))
+            answer(lambda: living, choose(said[-1]))
+        time.sleep(0.05)
+    return said
+
+
 def press(handle, number: int) -> None:
     """A button of a window that is no box."""
     _user32().PostMessageW(handle, WM_COMMAND, number, 0)

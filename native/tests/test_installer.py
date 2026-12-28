@@ -243,6 +243,57 @@ def test_a_version_that_still_runs_is_not_unpacked_over(pc):
     assert lesson.wait(WITHIN_S) == 0 and pc.starts() == "app-4.0.1"
 
 
+def held_by_nobody_else(path: Path):
+    """The file as a scanner or a backup has it for a moment: nobody else may open it. What is returned lets go."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel32.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)              # GENERIC_READ, shared with nobody, OPEN_EXISTING
+    assert handle and handle != wintypes.HANDLE(-1).value, ctypes.get_last_error()
+    return lambda: kernel32.CloseHandle(handle)
+
+
+@pytest.mark.parametrize("held_from, seconds, ends_with", [("the start", None, 7), ("the start", 2.0, 10), ("it unpacks", None, 10)])
+def test_a_line_that_cannot_be_read_for_a_while_costs_no_version(pc, held_from, seconds, ends_with):
+    """„No line“ and „a line nobody can read“ were one answer, and the version that starts was deleted (the check of 2026-12-28)."""
+    pc.install("4.0.0")
+    pc.install("4.0.1")
+    let_go = held_by_nobody_else(pc.place / "current.txt") if held_from == "the start" else None
+    process = pc.setup("broken")
+    if let_go is None:
+        pc.until(lambda: "app-4.0.9" in pc.versions(), "the setup does not unpack")
+        let_go = held_by_nobody_else(pc.place / "current.txt")
+    elif seconds:
+        time.sleep(seconds)
+        let_go()
+    assert process.wait(WITHIN_S) == ends_with
+    if not seconds:
+        let_go()
+    if ends_with == 7:
+        assert texts_de.INSTALLER_DE["in use"].split(".")[0] in process.log.read_text("utf-8-sig", "replace")
+    assert pc.current() == "4.0.1" and "app-4.0.1" in pc.versions() and pc.value("DisplayVersion") == "4.0.1" and pc.starts() == "app-4.0.1"
+    pc.install("4.0.2")
+    assert pc.starts() == "app-4.0.2"
+
+
+@pytest.mark.parametrize("there, apart", [(there, apart) for there in ("", "4.0.0") for apart in (0.0, 0.5, 2.0)])
+def test_of_three_setups_at_once_one_goes_through(pc, there, apart):
+    """Three clicks of somebody who waits. All three ended without the app (the check of 2026-12-28)."""
+    if there:
+        pc.install(there)
+    setups = []
+    for _ in range(3):
+        setups.append(pc.setup("slow"))
+        time.sleep(apart)
+    codes = [setup.wait(WITHIN_S) for setup in setups]
+    assert codes.count(0) == 1, codes
+    assert pc.current() == "4.0.3" and pc.starts() == "app-4.0.3"
+
+
 # ── cut off ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 CUTS = 12                # while it unpacks, and as many from there to its end

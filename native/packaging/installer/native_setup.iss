@@ -72,6 +72,8 @@ SetupIconFile={#App}\host\EduBotics.ico
 LicenseFile={#App}\licences\LICENSE.txt
 SetupLogging=yes
 TimeStampsInUTC=yes
+; Two setups at once would write into one folder, and each would take the other for a lesson that runs.
+SetupMutex=EduBoticsStationSetup,Global\EduBoticsStationSetup
 ; The app closes through the app, and nobody has to (see above). The Restart Manager would end a lesson.
 CloseApplications=no
 RestartApplications=no
@@ -120,9 +122,8 @@ const
   REPLACE_AND_WAIT = $9;                { MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH }
 
 var
-  NewFolder: String;                    { without „app-“ }
-  Works: Boolean;
-  KitWasThere: Boolean;
+  Old, NewFolder: String;               { the version that starts and the new one, without „app-“ }
+  WasHere, KitWasThere, Works: Boolean;
   Reason: String;
 
 function CreateFile(Name: String; Access, Share, Security, Disposition, Flags: DWORD; Template: THandle): THandle;
@@ -149,13 +150,19 @@ begin
   Result := Works;
 end;
 
-function CurrentName: String;
+{ False: the line is there, and nobody can read it now. That is another answer than no line: whoever took it for one would delete the
+  version that starts. }
+function ReadCurrent(var Name: String): Boolean;
 var
   Lines: TArrayOfString;
 begin
-  Result := '';
-  if LoadStringsFromFile(ExpandConstant('{app}\current.txt'), Lines) and (GetArrayLength(Lines) > 0) then
-    Result := Trim(Lines[0]);
+  Name := '';
+  Result := not FileExists(ExpandConstant('{app}\current.txt'));
+  if Result then
+    exit;
+  Result := LoadStringsFromFile(ExpandConstant('{app}\current.txt'), Lines);
+  if Result and (GetArrayLength(Lines) > 0) then
+    Name := Trim(Lines[0]);
 end;
 
 { Windows lets nobody write into a program that runs, in whatever session. }
@@ -213,18 +220,20 @@ end;
 #endif
 
 #ifdef Machine
-function SomebodyHasItForHimself: Boolean;
+{ Where the accounts of this PC have it, a line each. }
+function OfTheAccounts(Name: String): String;
 var
   Found: TFindRec;
-  Profiles: String;
+  Profiles, Path: String;
 begin
-  Result := False;
+  Result := '';
   Profiles := ExtractFileDir(ExpandConstant('{%PUBLIC}'));
   if FindFirst(Profiles + '\*', Found) then
     try
       repeat
-        if FileExists(Profiles + '\' + Found.Name + '\{#PlaceInAProfile}\current.txt') then
-          Result := True;
+        Path := Profiles + '\' + Found.Name + '\' + Name;
+        if FileOrDirExists(Path) then
+          Result := Result + #13#10 + Path;
       until not FindNext(Found);
     finally
       FindClose(Found);
@@ -241,6 +250,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Name: String;
   Free, Total: Int64;
+  Tries: Integer;
 begin
   Result := '';
 #ifndef Signed
@@ -250,7 +260,7 @@ begin
   end;
 #endif
 #ifdef Machine
-  if SomebodyHasItForHimself then
+  if OfTheAccounts('{#PlaceInAProfile}\current.txt') <> '' then
     if SuppressibleMsgBox('{#FOR_ONE_IS_THERE_DE}', mbConfirmation, MB_YESNO, IDYES) <> IDYES then begin
       Result := '{#APP_NAME} {#NOT_INSTALLED_DE}.';
       exit;
@@ -261,15 +271,30 @@ begin
     Result := '{#FOR_ALL_IS_THERE_DE}';
     exit;
   end;
+  if Pos(Lowercase(ExpandConstant('{win}') + '\'), Lowercase(ExpandConstant('{localappdata}'))) = 1 then begin
+    Result := '{#NO_PERSON_DE}';        { SYSTEM and Windows' other accounts for services: nobody would ever see the icon }
+    exit;
+  end;
 #endif
+  Tries := 0;
+  while not ReadCurrent(Old) do begin   { a scanner or a backup has it, for a moment }
+    Tries := Tries + 1;
+    if Tries > 50 then begin
+      Result := '{#IN_USE_DE}';
+      exit;
+    end;
+    Sleep(100);
+  end;
+  WasHere := RegKeyExists(HKA, '{#UninstallKey}');
   Name := '{#APP_VERSION}';
-  if CurrentName = Name then
+  if Old = Name then
     Name := Name + 'b';
   { What an installation left that was cut off, or the version before this one, which a lesson may still run on. }
   if Runs(Name) or not DelTree(ExpandConstant('{app}\app-') + Name, True, True, True) and DirExists(ExpandConstant('{app}\app-') + Name) then
     Result := '{#RUNS_DE}'
   else begin
-    OthersRun(CurrentName, Name, True);
+    if Old <> '' then
+      OthersRun(Old, Name, True);
     if GetSpaceOnDisk64(ExtractFileDrive(ExpandConstant('{app}')) + '\', Free, Total) and (Free div 1048576 < {#NeedsMB}) then
       Result := '{#NO_ROOM_DE} {#NeedsMB}. {#FREE_ROOM_DE} ' + IntToStr(Free div 1048576) + '.'
     else
@@ -332,6 +357,7 @@ var
   Line: AnsiString;
   Written: DWORD;
   Beside: String;
+  Tries: Integer;
 begin
   Beside := ExpandConstant('{app}\current.new.txt');
   Line := AnsiString(Name) + #13#10;
@@ -342,7 +368,10 @@ begin
   Result := WriteFile(Target, Line, Length(Line), Written, 0) <> 0;
   Result := Result and (Written = DWORD(Length(Line))) and (FlushFileBuffers(Target) <> 0);
   CloseHandle(Target);
-  Result := Result and Moved(Beside, ExpandConstant('{app}\current.txt'));
+  for Tries := 1 to 50 do
+    if Result and FileExists(Beside) and not Moved(Beside, ExpandConstant('{app}\current.txt')) then
+      Sleep(100);
+  Result := Result and not FileExists(Beside);
 end;
 
 { A program that runs cannot be replaced, but it can get another name, and goes at the next installation at which it does not run any more. }
@@ -368,8 +397,6 @@ begin
 end;
 
 function MakeItTheOne: Boolean;
-var
-  Before: String;
 begin
   Result := False;
 #ifdef Machine
@@ -384,14 +411,13 @@ begin
   Status('{#CHECKING_DE}');
   if not RunNew('edubotics_host.selftest', Reason) then
     exit;
-  Before := CurrentName;
   Reason := '{#NOT_STARTED_DE}';
   if not ReplaceLauncher or not WriteCurrent(NewFolder) then begin
     Log('the new version could not be made the one that starts: ' + SysErrorMessage(DLLGetLastError));
     exit;
   end;
   Result := True;
-  OthersRun(NewFolder, Before, True);
+  OthersRun(NewFolder, Old, True);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -406,7 +432,7 @@ begin
     WizardForm.FinishedHeadingLabel.Caption := '{#APP_NAME} {#NOT_INSTALLED_DE}';
     WizardForm.FinishedLabel.Height := ScaleY(220);
     WizardForm.FinishedLabel.Caption := Reason;
-    if CurrentName <> '' then
+    if Old <> '' then
       WizardForm.FinishedLabel.Caption := Reason + #13#10#13#10 + '{#OLD_ONE_STAYS_DE}';
   end;
 end;
@@ -422,10 +448,15 @@ end;
 procedure DeinitializeSetup;
 var
   Code: Integer;
+  Now: String;
 begin
-  if Works or (NewFolder = '') or (CurrentName = NewFolder) then
+  if Works or (NewFolder = '') then
     exit;
-  if CurrentName = '' then begin
+  if WasHere and (Old <> '') then
+    RegWriteStringValue(HKA, '{#UninstallKey}', 'DisplayVersion', Old);
+  if not ReadCurrent(Now) or (Now = NewFolder) then
+    exit;                               { whatever went wrong: the folder may be the one that starts }
+  if not WasHere then begin
     if FileExists(ExpandConstant('{uninstallexe}')) then begin
       Exec(ExpandConstant('{uninstallexe}'), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
       for Code := 1 to 300 do           { it goes on in a copy of itself, and its own file is the last to go }
@@ -436,8 +467,7 @@ begin
     if not KitWasThere then
       DelTree(KitRoot, True, True, True);
 #endif
-  end else if RegKeyExists(HKA, '{#UninstallKey}') then
-    RegWriteStringValue(HKA, '{#UninstallKey}', 'DisplayVersion', CurrentName);
+  end;
   DelTree(ExpandConstant('{app}\app-') + NewFolder, True, True, True);
   DeleteFile(ExpandConstant('{app}\EduBotics.new.exe'));
   RemoveDir(ExpandConstant('{app}'));
@@ -460,17 +490,30 @@ procedure Ask(Question, Folder: String);
 begin
   if UninstallSilent or not DirExists(Folder) then
     exit;
-  if MsgBox(Question, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+  if MsgBox(Question + #13#10#13#10 + Folder, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     if not DelTree(Folder, True, True, True) then
       MsgBox('{#NOT_ALL_DELETED_DE}' + #13#10#13#10 + Folder, mbInformation, MB_OK);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Own, Chosen, Stays: String;
 begin
-  if CurUninstallStep = usPostUninstall then begin
-    Ask('{#DELETE_DATA_DE}', ExpandConstant('{localappdata}\{#DATA_FOLDER}'));
+  if (CurUninstallStep <> usPostUninstall) or UninstallSilent then
+    exit;
+  Own := ExpandConstant('{localappdata}\{#DATA_FOLDER}');
+  Stays := '';
+  if RegQueryStringValue(HKLM64, '{#POLICY_KEY}', 'DataRoot', Chosen) and (Trim(Chosen) <> '') then
+    Stays := #13#10 + Chosen            { where the IT has put the recordings they are the IT's to delete }
+  else
+    Ask('{#DELETE_DATA_DE}', Own);
 #ifdef Machine
-    Ask('{#DELETE_KIT_DE}', KitRoot);
+  Ask('{#DELETE_KIT_DE}', KitRoot);
+  Stays := Stays + OfTheAccounts('AppData\Local\{#DATA_FOLDER}');
+#else
+  if (Stays <> '') and DirExists(Own) then
+    Stays := Stays + #13#10 + Own;
 #endif
-  end;
+  if Stays <> '' then
+    MsgBox('{#THESE_STAY_DE}' + #13#10 + Stays, mbInformation, MB_OK);
 end;

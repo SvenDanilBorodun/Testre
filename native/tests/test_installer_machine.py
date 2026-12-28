@@ -19,6 +19,7 @@ import pytest
 
 sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(Path(__file__).resolve().parents[1] / "host"),
                 str(Path(__file__).resolve().parents[1] / "engine"), str(Path(__file__).resolve().parents[1] / "sandbox")]
+import boxes  # noqa: E402
 import family  # noqa: E402
 import small_app  # noqa: E402
 from edubotics_host import texts_de  # noqa: E402
@@ -172,6 +173,55 @@ def test_where_smart_app_control_may_stop_it_an_unsigned_one_is_not_installed(pc
         finally:
             winreg.DeleteValue(key, sac.NAME) if before is None else winreg.SetValueEx(key, sac.NAME, 0, winreg.REG_DWORD, before)
     assert (texts_de.SAC_BLOCKS_PILOT_DE in said) is (ends_with == 7) and (pc.place / "current.txt").exists() is (ends_with == 0)
+
+
+@pytest.mark.parametrize("data_root", ["", r"D:\EduBotics\%USERNAME%"])
+def test_a_removal_says_which_recordings_stay_and_where(pc, data_root):
+    """Those of the other accounts, and all of them where the IT has named a folder: „wurde erfolgreich entfernt“ was the only word (the check
+    of 2026-12-28)."""
+    import winreg
+
+    pc.install("4.0.0")
+    own = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation")
+    probe = Path(os.environ["PUBLIC"]).parent / "eb-probe"
+    theirs = probe / "AppData/Local/EduBoticsStation"
+    for folder in (own, theirs):
+        (folder / "datasets").mkdir(parents=True, exist_ok=True)
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, POLICY, 0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+        if data_root:
+            winreg.SetValueEx(key, "DataRoot", 0, winreg.REG_SZ, data_root)
+        process = subprocess.Popen([str(pc.place / "unins000.exe"), "/NORESTART"])
+        try:
+            said = boxes.answer_all(lambda: family.pids_of(process.pid), lambda text: boxes.YES if "entfernen" in text else boxes.NO if "?" in text else boxes.OK)
+        finally:
+            family.end(process.pid)
+            if data_root:
+                winreg.DeleteValue(key, "DataRoot")
+            shutil.rmtree(probe)
+            shutil.rmtree(own)
+    print(*said, sep="\n")
+    asked = [text for text in said if texts_de.INSTALLER_DE["delete data"].split("?")[0] in text]
+    stays = [text for text in said if texts_de.INSTALLER_DE["these stay"].split(".")[0] in text]
+    assert len(stays) == 1 and str(theirs) in stays[0] and str(own) in stays[0] and (data_root in stays[0])
+    assert [str(own) in text for text in asked] == ([] if data_root else [True]), "where the IT has them nothing is asked that would be untrue"
+
+
+def test_the_one_for_an_account_is_not_for_windows_own(pc):
+    """SYSTEM got the app into C:\\Windows, for nobody (the check of 2026-12-28)."""
+    log = Path(os.environ["TEMP"], "system-user.log")
+    task = "EduBotics-User-as-SYSTEM"
+    subprocess.run(["schtasks.exe", "/Create", "/F", "/RU", "SYSTEM", "/SC", "ONCE", "/ST", "00:00", "/TN", task,
+                    "/TR", f'"{pc.setups / "4.0.0" / "EduBotics_Setup_User.exe"}" /VERYSILENT /SUPPRESSMSGBOXES /LOG="{log}"'], check=True, capture_output=True)
+    try:
+        subprocess.run(["schtasks.exe", "/Run", "/TN", task], check=True, capture_output=True)
+        end = time.monotonic() + WITHIN_S
+        while "Log closed." not in (said := log.read_text("utf-8-sig", "replace") if log.exists() else ""):
+            assert time.monotonic() < end, said[-3000:]
+            time.sleep(0.5)
+    finally:
+        subprocess.run(["schtasks.exe", "/Delete", "/F", "/TN", task], capture_output=True)
+    assert texts_de.INSTALLER_DE["no person"].split(".")[0] in said
+    assert not list(Path(os.environ["SystemRoot"]).glob("S*/config/systemprofile/AppData/Local/Programs/EduBotics Station/app-*"))
 
 
 def test_a_program_of_the_it_installs_it_without_a_desktop(pc):

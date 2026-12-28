@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -26,6 +27,29 @@ def test_without_webview2_the_window_says_what_the_teacher_does(place, click):  
     assert code == 1 and "Evergreen Bootstrapper" in lines[-1] and texts_de.BUTTONS_DE["retry"] not in lines[-1], lines
     above, below = texts_de.PANELS_DE["webview2 missing"]
     assert below in " ".join(until_it_says(click(), above).split())
+
+
+def test_where_the_it_has_named_the_folder_everything_works_time_and_again(place, click):  # noqa: F811
+    """From the second time on the self-test met its own lock (the check of 2026-12-28), and no update went through on such a PC."""
+    root = Path(os.environ["EDUBOTICS_DATA"])
+    for _ in range(2):
+        code, lines = self_test(place)
+        assert code == 0 and lines[:4] == [f"{texts_de.PARTS_DE[name]}: {texts_de.IN_ORDER_DE}" for name in ("engine", "capture", "window", "programs")], lines
+        assert (root / os.environ["USERNAME"] / "run" / "host.lock").is_file(), "the folder the IT has named is the one that is used"
+    process = click()
+    until_it_runs = time.monotonic() + 60
+    while not family.pids_of(process.pid)[1:]:
+        assert time.monotonic() < until_it_runs
+        time.sleep(0.1)
+    time.sleep(5)
+    code, lines = self_test(place)
+    assert code == 0 and sum(texts_de.APP_RUNS_DE in line for line in lines) == 3 and process.poll() is None, lines
+
+
+def test_where_the_it_has_named_a_disk_that_is_not_there_the_reason_is_said(place):  # noqa: F811
+    code, lines = self_test(place)
+    print(lines[-1])
+    assert code == 1 and "Q:" in lines[-1] and lines[-1] != texts_de.NOT_STARTED_DE, lines
 
 
 def test_with_the_container_shut_the_app_works_and_says_what_does_not(place):  # noqa: F811

@@ -123,6 +123,11 @@ INSTALLER_DE = {
     "for one is there": ("Auf diesem PC haben einzelne Konten " + APP_DE + " schon nur für sich installiert. Dort startet weiter diese eigene Version, mit "
                          "eigener Kalibrierung. Bitte sie dort unter „Installierte Apps“ entfernen. Jetzt trotzdem für alle installieren?"),
     "runs": APP_DE + " läuft gerade auf diesem PC. Bitte es zuerst schließen, auch in anderen angemeldeten Konten.",
+    "in use": "Ein anderes Programm benutzt gerade eine Datei von " + APP_DE + ". Bitte kurz warten und dann noch einmal installieren.",
+    "no person": ("Dieses Installationspaket ist für das Konto einer Person. Für den ganzen PC bitte das andere benutzen: "
+                  "EduBotics_Setup_Machine.exe."),
+    "these stay": ("Diese Ordner mit Aufnahmen, Modellen und Einstellungen bleiben auf diesem PC. Wer sie nicht mehr braucht, löscht sie bitte "
+                   "von Hand:"),
     "no room": ("Auf diesem PC ist zu wenig Speicherplatz frei. Bitte Platz schaffen und dann " + APP_DE + " noch einmal installieren. Gebraucht werden "
                 "in MB:"),
     "free room": "Frei sind:",

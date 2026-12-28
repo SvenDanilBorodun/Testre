@@ -1704,16 +1704,21 @@ def _output_path(model_name: str) -> Path:
     return OUTPUT_DIR / model_name.replace("/", "_")
 
 
+# LeRobot divides state and action by each joint's spread over the dataset (std + 1e-8). A joint nobody moved in the
+# recordings has next to none: at the run one degree of difference is sixty spreads, and the model's answer for EVERY
+# joint is wrong (LeRobot issue 5289). The floor of ACT's authors, for both (tonyzhaozh/act, utils.py::get_norm_stats), in
+# rad like every joint our arms record, the claw included (docs/decisions/D-20261227-still-joint-floor.md).
+MIN_JOINT_SPREAD = 0.01
 # Two statistics of our own, by joint name: where the recordings begin (the middle one of the episodes' first states) and how far
 # nine of ten begin from there. The published model's meta gets them (cloud_training_api, app/services/model_start.py).
 START_MIDDLE, START_SPREAD = "episode_start_middle", "episode_start_spread"
 
 
-def _prepare_statistics(dataset_name: str, revision: str | None) -> None:
-    """Where the recordings begin, written among the dataset's statistics in LeRobot's own copy of the dataset on this host.
+def _prepare_statistics(dataset_name: str, revision: str | None, log) -> None:
+    """The dataset's statistics as this training uses them, written into LeRobot's own copy of the dataset on this host.
 
-    LeRobot takes the statistics from there on a fresh start AND on a resume (never from the checkpoint it resumes), and
-    every checkpoint carries all of them to the publish. The numbers a training scales with stay as they are.
+    LeRobot takes them from there on a fresh start AND on a resume (never from the checkpoint it resumes), and every
+    checkpoint carries all of them to the run. So a model that was trained without the floor gets it with its next step.
     """
     import numpy as np
     from lerobot.datasets.io_utils import write_stats
@@ -1722,6 +1727,12 @@ def _prepare_statistics(dataset_name: str, revision: str | None) -> None:
 
     data = LeRobotDataset(dataset_name, revision=revision, download_videos=False)
     stats, names = data.meta.stats, data.meta.features["observation.state"]["names"]
+    for feature in ("observation.state", "action"):
+        spread = stats[feature]["std"]
+        still = {name: round(float(s), 5) for name, s in zip(names, spread) if s < MIN_JOINT_SPREAD}
+        if still:
+            log(f"{feature}: scaled as if it moved by {MIN_JOINT_SPREAD} rad, because it hardly moves in the recordings: {still}")
+            stats[feature]["std"] = np.maximum(spread, MIN_JOINT_SPREAD)
     first = np.stack(data.hf_dataset.select(data.meta.episodes["dataset_from_index"])["observation.state"])
     middle = np.quantile(first, 0.5, axis=0, method="lower")      # one that was recorded, never a pose between two places
     apart = np.quantile(np.abs(first - middle), 0.9, axis=0)
@@ -2556,7 +2567,7 @@ class _ManagedRun:
             try:
                 n = _num_workers(self.cpu_budget)
                 fresh = _fresh_args(self.spec, n)
-                _prepare_statistics(self.spec["dataset_name"], self.spec.get("dataset_revision"))
+                _prepare_statistics(self.spec["dataset_name"], self.spec.get("dataset_revision"), self.wlog)
                 if resume is None:
                     cmd = fresh
                     break

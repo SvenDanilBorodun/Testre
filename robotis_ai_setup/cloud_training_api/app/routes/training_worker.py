@@ -306,8 +306,8 @@ def _expected_handler_sha256() -> str:
 
 
 # The handler in v3.0.1's trainer image, which production uses until a release has built and pinned the next one. Both speak to this
-# API word for word alike and carry the same training lock; the earlier one measures no
-# start (docs/decisions/D-20261227-two-trainers-during-the-change.md). It goes again with the FIRST change after that
+# API word for word alike and carry the same training lock; the earlier one trains without the floor for a joint nobody moved and
+# measures no start (docs/decisions/D-20261227-two-trainers-during-the-change.md). It goes again with the FIRST change after that
 # release is live: until then it also makes the way back one variable. test_the_earlier_trainer_goes_again turns red at that bump.
 EARLIER_HANDLER_SHA256 = "8dbf86dcaf6fb4517464b0e0f7d893d0a5a50827f5e968a540f68ad62d0544aa"
 

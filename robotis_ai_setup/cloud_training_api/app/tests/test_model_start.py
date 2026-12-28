@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """model_start: where the recordings begin, out of a checkpoint's statistics file. What LeRobot really writes there is read by
-``native/tests/fence/test_start_of_a_run.py``; here are the rule and a stranger's bytes."""
+``native/tests/fence/test_still_joint.py``; here are the rule and a stranger's bytes."""
 
 from __future__ import annotations
 

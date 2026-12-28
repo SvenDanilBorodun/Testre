@@ -2,10 +2,12 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Where a model's recordings begin (``training_handler._prepare_statistics``), on the trainer's own LeRobot.
+"""A joint nobody moved in the recordings, and what a model makes of it at the run (``training_handler._prepare_statistics``).
 
-The worker measures it on the dataset and writes it among the dataset's statistics in LeRobot's copy; LeRobot carries every statistic
-into every checkpoint, and the API reads it there at the publish (``model_start.py``)."""
+LeRobot divides each joint by its spread over the dataset. A task without the claw records one that stands still, so at the run
+one degree of difference is sixty spreads, and the answer for EVERY joint is wrong (LeRobot issue 5289). The worker raises the
+spread in LeRobot's own copy of the dataset before LeRobot starts. Here that step runs on a dataset LeRobot wrote, LeRobot reads it
+back, and a small ACT learns a reach from it, once without the step and once with it."""
 
 from __future__ import annotations
 
@@ -21,15 +23,16 @@ import numpy as np
 import pytest
 
 REPO = Path(__file__).resolve().parents[3]
-DATASET = "anna/v1_studio_wuerfel"
+DATASET = "anna/v1_studio_schieben"
 JOINTS = ["joint1", "joint2", "joint3", "joint4", "joint5", "gripper_joint_1"]
 TICK = 2 * np.pi / 4096                    # one step of either arm's encoders
-FRAMES = 120
-# Measured on a workstation (Apple M5 Pro) under a load of 45: 5 s for the slowest test, 3 s for a child of the hub's.
+FRAMES, CHUNK, AHEAD = 120, 30, 15         # AHEAD: the rows a run executes before the next answer
+OFF_BY = (0.0, 0.26, 1.1, 6.0)             # degrees between the claw at the run and in the recordings
+# Measured on a workstation (Apple M5 Pro) under a load of 45: 73 s for the slowest test, 3 s for a child of the hub's.
 BOUND_S = 600
 
 
-def takes(seed: int, number: int) -> list:
+def takes(seed: int, number: int, *, claw_moves: bool = False) -> list:
     """``(state, action, where the object lies)`` of each: a reach to the object and away, the arm 150 ms behind the hand."""
     chance, out = np.random.default_rng(seed), []
     for _ in range(number):
@@ -42,7 +45,7 @@ def takes(seed: int, number: int) -> list:
         arm = hand.copy()
         for t in range(1, FRAMES):
             arm[t] = arm[t - 1] + (hand[t] - arm[t - 1]) * 0.2
-        moved = 0.5 * np.sin(np.linspace(0, np.pi, FRAMES))
+        moved = 0.5 * np.sin(np.linspace(0, np.pi, FRAMES)) if claw_moves else 0.0
         claws = [0.30 + moved + TICK * (chance.random(FRAMES) < often) for often in (0.05, 0.02)]       # an encoder's own noise
         out.append((np.c_[np.round(arm / TICK) * TICK, claws[0]].astype(np.float32), np.c_[hand, claws[1]].astype(np.float32),
                     np.tile([x, y], (FRAMES, 1)).astype(np.float32)))
@@ -81,15 +84,78 @@ def as_lerobot_reads_it() -> dict:
     return LeRobotDatasetMetadata(DATASET).stats
 
 
+class Model:
+    """A small ACT on LeRobot's own scaling of these statistics."""
+
+    def __init__(self, stats: dict, recordings: list, steps: int = 1000) -> None:
+        import torch
+        from lerobot.configs.types import FeatureType, PolicyFeature
+        from lerobot.policies.act.configuration_act import ACTConfig
+        from lerobot.policies.act.modeling_act import ACTPolicy
+        from lerobot.policies.factory import make_pre_post_processors
+
+        torch.manual_seed(0)
+        self.torch, chance = torch, np.random.default_rng(0)
+        config = ACTConfig(device="cpu", push_to_hub=False, chunk_size=CHUNK, n_action_steps=AHEAD, dim_model=128, n_heads=4,
+                           dim_feedforward=512, use_vae=False, output_features={"action": PolicyFeature(FeatureType.ACTION, (6,))},
+                           input_features={"observation.state": PolicyFeature(FeatureType.STATE, (6,)),
+                                           "observation.environment_state": PolicyFeature(FeatureType.ENV, (2,))})
+        self.policy = ACTPolicy(config)
+        self.scales, self.unscales = make_pre_post_processors(config, dataset_stats=stats)
+        optimizer = torch.optim.AdamW(self.policy.parameters(), lr=1e-4, weight_decay=1e-4)
+        state, action, where = (np.stack(rows) for rows in zip(*recordings))
+        self.policy.train()
+        for _ in range(steps):
+            take, t = chance.integers(0, len(recordings), 16), chance.integers(0, FRAMES, 16)
+            ahead = t[:, None] + np.arange(CHUNK)
+            batch = self.scales(self._seen(state[take, t], where[take, t])
+                                | {"action": torch.tensor(action[take[:, None], np.minimum(ahead, FRAMES - 1)])})
+            loss, _ = self.policy(batch | {"action_is_pad": torch.tensor(ahead >= FRAMES)})
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+        self.policy.eval()
+
+    def _seen(self, state, where) -> dict:
+        return {"observation.state": self.torch.tensor(state), "observation.environment_state": self.torch.tensor(where)}
+
+    def errors(self, recordings: list) -> list:
+        """The mean error of the five joints that work (rad), for each of ``OFF_BY``."""
+        state, action, where = (np.stack(rows) for rows in zip(*recordings))
+        moments, out = range(0, FRAMES - AHEAD, 7), []
+        wanted = np.concatenate([action[:, t:t + AHEAD] for t in moments])
+        for degrees in OFF_BY:
+            seen = np.concatenate([state[:, t] for t in moments])
+            seen[:, 5] = 0.30 + np.radians(degrees)
+            with self.torch.inference_mode():
+                said = self.unscales(self.policy.predict_action_chunk(self.scales(self._seen(seen, np.concatenate([where[:, t] for t in moments])))))
+            out.append(float(np.abs(said.numpy()[:, :AHEAD, :5] - wanted[..., :5]).mean()))
+        return out
+
+
 @pytest.mark.reference
-def test_a_training_gets_the_recorded_numbers_and_the_start_beside_them(worker, tmp_path):
-    recordings = takes(3, 4)
+def test_a_joint_nobody_moved_throws_the_others_off_no_more(worker, tmp_path):
+    shown, unseen, told = takes(1, 40), takes(2, 8), []
+    recorded(tmp_path / DATASET, shown)
+    before = Model(as_lerobot_reads_it(), shown).errors(unseen)
+    worker._prepare_statistics(DATASET, None, told.append)
+    after = Model(as_lerobot_reads_it(), shown).errors(unseen)
+    print(f"claw off by {OFF_BY} degrees: before {before}, after {after}")
+    assert before[2] > 2.5 * before[0], "the fault itself: without it this test sees nothing"
+    assert after[2] < 1.6 * after[0] and after[2] < before[2] / 2 and after[3] < before[3]
+    assert after[0] < 1.3 * before[0], "and nothing is lost where the claw stands as recorded"
+    assert len(told) == 2 and all("gripper_joint_1" in line and "joint1" not in line.replace("gripper_joint_1", "") for line in told), told
+
+
+@pytest.mark.reference
+def test_where_every_joint_moves_a_training_gets_the_recorded_numbers(worker, tmp_path):
+    recordings = takes(3, 4, claw_moves=True)
     recorded(tmp_path / DATASET, recordings)
-    before = as_lerobot_reads_it()
-    worker._prepare_statistics(DATASET, None)
+    before, told = as_lerobot_reads_it(), []
+    worker._prepare_statistics(DATASET, None, told.append)
     after = as_lerobot_reads_it()
     begin = {key: after.pop(key) for key in ("episode_start_middle", "episode_start_spread")}
-    assert list(after) == list(before)
+    assert told == [] and list(after) == list(before)
     for feature, numbers in before.items():
         assert {name: value.tolist() for name, value in numbers.items()} == {name: value.tolist() for name, value in after[feature].items()}
     first = np.stack([state[0] for state, _, _ in recordings])
@@ -106,7 +172,7 @@ def test_a_start_is_a_place_where_a_recording_began(worker, tmp_path, number):
     for n, (state, _, _) in enumerate(recordings):
         state[0, 0] = 0.5 * (n % 2)
     recorded(tmp_path / DATASET, recordings)
-    worker._prepare_statistics(DATASET, None)
+    worker._prepare_statistics(DATASET, None, lambda line: None)
     stats = as_lerobot_reads_it()
     for place, name in enumerate(JOINTS):
         assert float(stats["episode_start_middle"][name]) in [float(state[0, place]) for state, _, _ in recordings], name
@@ -127,7 +193,7 @@ def checkpoint_s_statistics(folder: Path) -> Path:
 @pytest.mark.reference
 def test_a_slash_in_a_joint_s_name_costs_no_training(worker, tmp_path):
     recorded(tmp_path / DATASET, takes(3, 3), ["left/shoulder", *JOINTS[1:]])
-    worker._prepare_statistics(DATASET, None)
+    worker._prepare_statistics(DATASET, None, lambda line: None)
     assert "episode_start_middle.left_shoulder" in checkpoint_s_statistics(tmp_path / "model").read_bytes().decode("latin-1")
 
 
@@ -137,7 +203,7 @@ def test_the_api_finds_the_start_in_a_checkpoint_s_statistics(worker, tmp_path):
     for number, (state, _, _) in enumerate(recordings):
         state[0, 0] = number % 2                      # the first joint begins here or a radian away: no one start
     recorded(tmp_path / DATASET, recordings)
-    worker._prepare_statistics(DATASET, None)
+    worker._prepare_statistics(DATASET, None, lambda line: None)
     file = REPO / "robotis_ai_setup" / "cloud_training_api" / "app" / "services" / "model_start.py"
     spec = importlib.util.spec_from_file_location("model_start", file)
     model_start = importlib.util.module_from_spec(spec)
@@ -158,7 +224,7 @@ def test_preparing_twice_is_preparing_once(worker, tmp_path):
     recorded(tmp_path / DATASET, takes(3, 3))
     stats, wrote = tmp_path / DATASET / "meta" / "stats.json", []
     for _ in range(2):
-        worker._prepare_statistics(DATASET, None)
+        worker._prepare_statistics(DATASET, None, lambda line: None)
         wrote.append(stats.read_bytes())
     assert wrote[0] == wrote[1]
 
@@ -171,7 +237,7 @@ api = HfApi(token=sys.argv[3])
 api.create_repo(sys.argv[1], repo_type="dataset")
 print(api.upload_folder(repo_id=sys.argv[1], repo_type="dataset", folder_path=sys.argv[2]).oid)
 """
-WORKER = "import sys; sys.path.insert(0, sys.argv[1]); import training_handler as th; th._prepare_statistics(*sys.argv[2:4])"
+WORKER = "import sys; sys.path.insert(0, sys.argv[1]); import training_handler as th; th._prepare_statistics(*sys.argv[2:4], print)"
 LEROBOT = """
 import json, sys
 from lerobot.configs.default import DatasetConfig
@@ -198,7 +264,10 @@ def test_lerobot_s_own_download_keeps_what_the_worker_wrote(tmp_path, monkeypatc
     shutil.copytree(REPO / "native" / "tests" / "fixtures" / "v1_dataset_061", tmp_path / "local")
     file = tmp_path / "local" / "meta" / "stats.json"
     stats, info = json.loads(file.read_text(encoding="utf-8")), json.loads((file.parent / "info.json").read_text(encoding="utf-8"))
-    repo = "lena-schmidt/v1_studio_wuerfel"
+    for feature in ("observation.state", "action"):
+        stats[feature]["std"][5] = 0.0003
+    file.write_text(json.dumps(stats), encoding="utf-8")
+    repo = "lena-schmidt/v1_studio_schieben"
     with loopback_hub.server(tmp_path / "hub") as hub:
         environment = {k: v for k, v in os.environ.items() if not k.startswith(("HF_", "EDUBOTICS_"))} | {
             "HF_HOME": str(tmp_path / "pod"), "HF_ENDPOINT": hub.endpoint, "HF_HUB_DISABLE_XET": "1"}
@@ -208,13 +277,14 @@ def test_lerobot_s_own_download_keeps_what_the_worker_wrote(tmp_path, monkeypatc
             assert done.returncode == 0, done.stderr[-3000:]
             return done.stdout
         commit = runs(UPLOAD, repo, tmp_path / "local", loopback_hub.LENA).split()[-1]
-        runs(WORKER, REPO / "robotis_ai_setup" / "modal_training", repo, commit)
+        told = runs(WORKER, REPO / "robotis_ai_setup" / "modal_training", repo, commit)
+        assert told.count(info["features"]["action"]["names"][5]) == 2, told
         assert not [path for _, path, _ in hub.requests if "resolve" in path and path.endswith(".mp4")], "the films are LeRobot's to fetch"
         read = json.loads(runs(LEROBOT, repo, commit).splitlines()[-1])
     assert read["rows"] == info["total_frames"] and read["picture"] == [3, 480, 640] and Path(read["root"]).name == commit
     assert read["begins"] == sorted(info["features"]["action"]["names"])
     for feature, spread in read["spread"].items():
-        assert spread == stats[feature]["std"]
+        assert spread == [*stats[feature]["std"][:5], 0.01]
     # Nothing was written THROUGH the cache's link: what was downloaded is still there as it was.
     assert not read["link"] and read["others are links"]
     assert file.read_bytes() in [blob.read_bytes() for blob in (Path(read["root"]).parents[1] / "blobs").iterdir()]

@@ -368,7 +368,7 @@ class ManagedTestBase(unittest.TestCase):
             "_spawn_lerobot": spawn,
             "_assert_training_host": lambda **kw: None,
             "_regenerate_train_config": fake_regenerate,
-            "_prepare_statistics": lambda *a: self.before_lerobot.append((a, len(self.lerobot_argv()))),
+            "_prepare_statistics": lambda *a: self.before_lerobot.append((a[:2], len(self.lerobot_argv()))),
             "_sleep": fast_sleep,
             "HEARTBEAT_INTERVAL_S": 0.05,
             "UPLOAD_TICK_S": 0.05,
@@ -771,7 +771,7 @@ class ResumeAndCkptBad(ManagedTestBase):
         self.assertTrue(uploaded and min(uploaded) > 4, "never re-upload the step it resumed from")
 
     def test_a_resume_and_a_continuation_prepare_the_statistics_too(self):
-        # LeRobot takes the statistics from the dataset on a resume, and a pod starts without one.
+        # LeRobot takes the scaling from the dataset on a resume, and a pod starts without one.
         for attempt_no in (1, 0):              # 0: the kept copy a continuation starts from
             with self.subTest(attempt_no=attempt_no):
                 self.world.resume = self.source_checkpoint(4) | {"attempt_no": attempt_no}

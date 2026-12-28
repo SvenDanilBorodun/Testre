@@ -362,7 +362,7 @@ def test_a_stop_that_was_over_before_the_movement_was_on_its_way_stops_it_too(le
 
 @pytest.mark.parametrize("stood_s", [1.6, 2.8])
 @a_lesson
-def test_a_movement_that_lay_in_the_pipe_while_the_board_only_held_is_braked(lesson, stood_s):
+def test_a_movement_that_lay_in_the_pipe_while_the_board_only_held_is_braked(lesson, stood_s, record_property):
     """A movement goes out whole, so the board has either all of it and latches after its second, or it holds, latches nothing, and takes
     what comes out of the pipe later. By then the student has read that the arm stands."""
     with family.standing_still(lesson.wire.arm_link.pid):
@@ -373,7 +373,12 @@ def test_a_movement_that_lay_in_the_pipe_while_the_board_only_held_is_braked(les
         goes_on = lesson.goals.now()
     lesson.rig.until(lambda: ends)
     time.sleep(1.5)
-    assert max(abs(a - b) for a, b in zip(lesson.goals.standing(), goes_on.stood)) < 0.1, "of 0.8 rad"
+    went = max(abs(a - b) for a, b in zip(lesson.goals.standing(), goes_on.stood))
+    turned = [goal for goal in lesson.goals.after(goes_on) if goal.joint == 0]
+    changes = [b.t_s for a, b in zip(turned, turned[1:]) if a.rad != b.rad]
+    record_property("went_rad", round(went, 4))
+    record_property("goal_moved_s", round(changes[-1] - changes[0], 3) if changes else 0.0)
+    assert went < 0.1, "of 0.8 rad"
     assert not ends[0][0] and lesson.rig.bridge.rail.shut_de
 
 

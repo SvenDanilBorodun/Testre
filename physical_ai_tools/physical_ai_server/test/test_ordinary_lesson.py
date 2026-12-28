@@ -608,6 +608,17 @@ def test_a_cube_so_near_that_the_arm_cannot_even_stand_above_it_is_left_too(less
     assert lesson.closes == [(21, [])] and len([line for line in log if TOWER_DE in line]) == 1
 
 
+def test_the_poses_a_program_stands_in_are_never_told_as_too_near(lesson):
+    """The V1 without an arm check has 0.1 mm to spare on the way out of the observation pose. Taken for an arm that stands too near
+    there, a cube beside the tower would end the program instead of being left."""
+    guard = lesson.context(HOME).fixture_guard
+    refused = fixture_guard.Verdict(True, 'too_close', fixture_guard.TOWER_TOO_CLOSE_DE)
+    for pose in (lesson.home, lesson.observe):
+        for claw in np.linspace(float(lesson.profile.gripper_closed_rad), lesson.open, 9):
+            said = motion.tower_refusal(refused, guard, [*pose, claw], lesson.n)
+            assert type(said) is motion.TooNearTheTower, (pose, claw)
+
+
 def test_a_way_the_guard_cannot_judge_skips_nothing():
     """That is no cube's fault: the program ends with the guard's own sentence."""
     said = fixture_guard.TOWER_UNJUDGEABLE_DE

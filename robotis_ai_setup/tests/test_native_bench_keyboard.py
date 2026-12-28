@@ -95,7 +95,10 @@ class Console:
         self.open = True
         self.readers.add(threading.current_thread())
         try:
-            return "" if self.gone else self.typed.get()
+            return "" if self.gone else self.typed.get(timeout=WAIT_S)
+        except queue.Empty:                                  # nobody types any more: the question ends (EOFError) and does not wait for ever
+            self.gone = True
+            return ""
         finally:
             self.open = False
 
@@ -190,7 +193,7 @@ class Asking(unittest.TestCase):
         """The thread began a moment later than ``listen`` returned: a question asked at once emptied the console beside its read, which on Windows takes
         the first key of the answer. (And the test above was red two times in thirty.)"""
         console, begins = Console(), _thread.start_new_thread
-        board = keyboard.Keyboard(stream=console, out=console.out)
+        board = keyboard.Keyboard(stream=console, out=console.out, clock=console.clock)
 
         def late(does, given):
             return begins(lambda *a: (time.sleep(0.2), does(*a)), given)

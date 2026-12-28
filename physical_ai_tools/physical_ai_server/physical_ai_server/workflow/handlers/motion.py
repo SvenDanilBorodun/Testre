@@ -1097,8 +1097,9 @@ TOWER_ARM_STANDS_DE = ('Der Arm steht zu nah am Kameraturm und fährt von hier n
 
 
 def arm_stands_too_near(verdict, guard, stands, n) -> bool:
-    """The guard has refused a movement that sets out from ``stands`` (a full joint vector), and it refuses that pose itself."""
-    return getattr(verdict, 'reason', None) == 'too_close' and tower_leg_verdict(guard, stands, stands, n) is not None
+    """The guard has refused a movement that sets out from ``stands`` (a full joint vector), and it refuses that pose itself, with the
+    space between two samples that every way out of it has to keep (a leg of no length is judged without it)."""
+    return getattr(verdict, 'reason', None) == 'too_close' and guard.judge_pose(stands[:n], stands[n]).refused
 
 
 def tower_refusal(verdict, guard, stands, n) -> WorkflowError:

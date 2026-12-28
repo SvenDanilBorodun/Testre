@@ -685,16 +685,17 @@ class _Spy:
 
 class _Scripted:
     """a guard that refuses exactly the legs ``refuse(k, a, b)`` names (k = the 1-based count of judged legs). ``too_near``: it refuses
-    the pose the arm stands in as well; that question, a leg of no length, comes after a refusal and is not counted."""
+    the pose the arm stands in as well."""
 
     def __init__(self, refuse=lambda k, a, b: False, too_near=False):
         self.refuse = refuse
         self.too_near = too_near
         self.legs = 0
 
+    def judge_pose(self, _q, _g):
+        return fg().Verdict(self.too_near, 'too_close' if self.too_near else 'clear', None)
+
     def judge_leg(self, a, b, _ga, _gb):
-        if list(a) == list(b):
-            return fg().Verdict(self.too_near, 'too_close' if self.too_near else 'clear', None)
         self.legs += 1
         if self.refuse(self.legs, a, b):
             return fg().Verdict(True, 'too_close', fg().TOWER_TOO_CLOSE_DE, -0.001, 'column')
@@ -2018,3 +2019,20 @@ def test_a_refusal_speaks_of_the_arm_when_no_other_target_would_help(what, too_n
         does[what]()
     other = home_planner.TOWER_HOME_REFUSED_DE if 'home' in what else _TOO_CLOSE_DE
     assert str(excinfo.value) == (M.TOWER_ARM_STANDS_DE if too_near else other) and ctx.published == []
+
+
+def test_an_arm_that_no_way_leaves_is_never_told_to_choose_another_target():
+    """FAILS FIRST. The guard adds the space between two samples (1.5 mm) to every way it looks at closely, not to a leg of no length. An
+    arm that stood within these 1.5 mm was refused every program and read „bitte ein Ziel weiter vorne … wählen“ each time."""
+    guard = fg().make_guard(H.PROFILE['v1'], _arm_ik('v1').guard_frames, base_axis_x=_arm_ik('v1').base_axis_x)
+    stand = lambda j1: [j1, 0.62, 0.504, -0.417, 0.735, 0.862]                          # beside the mast, the arm's back toward it
+    clear, near = 0.0, 0.9
+    assert guard.judge_pose(stand(clear)[:5], 0.862).margin_m > 0.0 > guard.judge_pose(stand(near)[:5], 0.862).margin_m
+    for _ in range(40):
+        middle = 0.5 * (clear + near)
+        clear, near = (middle, near) if guard.judge_pose(stand(middle)[:5], 0.862).margin_m > -0.5 * SF.TOWER_SAMPLE_M else (clear, middle)
+    here = stand(near)
+    assert M.tower_leg_verdict(guard, here, here, 5) is None                             # the leg of no length passes
+    for target in (list(H.HOME['v1']), list(_hover('v1', 0.18, 20.0)), list(_hover('v1', 0.18, -20.0)), [near, 1.0, 0.9, 0.0, 0.735]):
+        refused = M.tower_leg_verdict(guard, here, target + [0.862], 5)
+        assert refused is not None and str(M.tower_refusal(refused, guard, here, 5)) == M.TOWER_ARM_STANDS_DE, target

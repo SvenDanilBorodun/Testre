@@ -121,6 +121,8 @@ class Run(supervisor.Run):
         if self._why is not None:
             raise OSError(self._why[1])
         try:
+            compiles = argv[0] == self._runtime.java_program("javac")
+            self._job.stands(win_limits.NORMAL_PRIORITY_CLASS if compiles else win_limits.BELOW_NORMAL_PRIORITY_CLASS)
             program = win_spawn.spawn(argv, container=self._broker.container, job=self._job, cwd=cwd, env={**self._windows_names(), **env},
                                       inherit=inherit, stderr_to_stdout=stderr == subprocess.STDOUT)
         except OSError:

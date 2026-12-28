@@ -92,12 +92,12 @@ class Job:
     def __init__(self, limits: win_limits.Limits) -> None:
         self.handle = jobs.new_job()
         try:
-            basic = jobs._types()[0]()
-            basic.BasicLimitInformation.LimitFlags = win_limits.LIMIT_FLAGS
-            basic.BasicLimitInformation.ActiveProcessLimit = limits.processes
-            basic.BasicLimitInformation.PriorityClass = win_limits.NORMAL_PRIORITY_CLASS
-            basic.JobMemoryLimit = limits.memory
-            self._set(_EXTENDED_LIMITS, basic)
+            self._limits = jobs._types()[0]()
+            basic = self._limits.BasicLimitInformation
+            basic.LimitFlags = win_limits.LIMIT_FLAGS
+            basic.ActiveProcessLimit = limits.processes
+            self._limits.JobMemoryLimit = limits.memory
+            self.stands(win_limits.BELOW_NORMAL_PRIORITY_CLASS)
             self._set(_UI_RESTRICTIONS, win_api.DWORD(win_limits.UI_LIMITS))
             self._set(_CPU_RATE_CONTROL, win_api.CpuRate(win_limits.CPU_HARD_CAP, limits.cpu_rate))
         except BaseException:
@@ -107,6 +107,11 @@ class Job:
     def _set(self, kind: int, value) -> None:
         check(api().SetInformationJobObject(self.handle, kind, ctypes.byref(value), ctypes.sizeof(value)),
               f"SetInformationJobObject({kind})")
+
+    def stands(self, place: int) -> None:
+        """The priority class of all in it, whatever a program asks for."""
+        self._limits.BasicLimitInformation.PriorityClass = place
+        self._set(_EXTENDED_LIMITS, self._limits)
 
     def written(self) -> int:
         """The bytes it wrote to anything, a pipe included."""

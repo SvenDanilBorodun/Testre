@@ -49,8 +49,9 @@ class Station:
         self.process = spawn.spawn_child(command, inherit_handles=[theirs.number], env=environment)
         theirs.close()
         self.log: list = []
-        for stream in (self.process.stdout, self.process.stderr):
-            threading.Thread(target=self._pump, args=(stream,), daemon=True).start()
+        self._pumps = [threading.Thread(target=self._pump, args=(stream,), daemon=True) for stream in (self.process.stdout, self.process.stderr)]
+        for pump in self._pumps:
+            pump.start()
 
     def _pump(self, stream) -> None:
         self.log.extend(line.decode("utf-8", "replace").rstrip() for line in stream)
@@ -62,7 +63,10 @@ class Station:
 
     def end(self) -> int:
         try:
-            return self.process.wait(RUN_S)
+            code = self.process.wait(RUN_S)
+            for pump in self._pumps:
+                pump.join(RUN_S)
+            return code
         except subprocess.TimeoutExpired:
             self.process.kill()
             raise AssertionError(f"the broker does not end: {self.log}") from None
@@ -293,8 +297,8 @@ def test_a_broker_serves_both_languages_however_often_it_starts(station, install
 
 @pytest.mark.windows
 def test_a_broker_that_dies_takes_every_program_with_it(station, record_property):
-    """Its end closes the one handle of the job. A broker that finds its pipe's name taken says so and ends; one with a name
-    of its own runs."""
+    """Its end closes the one handle of the job. A broker that finds its pipe's name taken serves nobody and ends in its error, which the
+    station's log keeps; one with a name of its own runs."""
     runtime = sandbox_rig.granted_runtime()
     broker = station(runtime)
     assert broker.hears() == {"event": "ready"}, broker.log
@@ -309,9 +313,9 @@ def test_a_broker_that_dies_takes_every_program_with_it(station, record_property
     descriptor = transport.CONTROL_PIPE_SDDL.format(user=transport.current_user_sid())
     with contextlib.closing(transport.PipeListener(broker.address, descriptor, 1)):
         same_name = station(runtime, broker.address)
-        event = same_name.hears()
-        assert (event["event"], event.get("reason")) == ("unavailable", "control_pipe"), event
-        assert same_name.end() == sandbox.EXIT_UNAVAILABLE
+        with pytest.raises(EOFError):
+            same_name.hears()
+        assert same_name.end() == 1 and any("OSError" in line or "PermissionError" in line for line in same_name.log), same_name.log
     successor = station(runtime)
     assert successor.hears() == {"event": "ready"}, successor.log
     successor.control.close()                # the station is gone

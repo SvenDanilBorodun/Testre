@@ -62,6 +62,9 @@ class Job:
         assert not self.closed, "a closed job was asked"
         return self.counted
 
+    def stands(self, place: int) -> None:
+        assert not self.closed, "a closed job was given a place"
+
     def terminate(self) -> None:
         assert not self.closed, "a closed job was ended"
         for program in self.programs:

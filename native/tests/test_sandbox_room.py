@@ -187,7 +187,8 @@ def test_a_compiler_that_names_no_file_of_his_met_something_of_the_pcs(rig, monk
     def compiler(argv, **options):
         path = Path(options["cwd"], "javac.py")
         path.write_text(f"print({wrote!r})\nraise SystemExit(1)\n", encoding="utf-8")
-        return spawn([product.Runtime(str(rig.runtime)).python, "-I", "-X", "utf8", "-u", str(path)], **options)
+        # The stand-in is a Python, and in the container that says something of its own on stderr first (docs/KNOWN-ISSUES.md).
+        return spawn([product.Runtime(str(rig.runtime)).python, "-I", "-X", "utf8", "-u", str(path)], **{**options, "stderr_to_stdout": False})
     monkeypatch.setattr(win_spawn, "spawn", compiler)
     program = rig.run(RUNS["java"], "java")
     if file:
@@ -198,6 +199,23 @@ def test_a_compiler_that_names_no_file_of_his_met_something_of_the_pcs(rig, monk
 
 
 # ── and at once ────────────────────────────────────────────────────────────
+
+@pytest.mark.stack
+@pytest.mark.parametrize("language, places", [("python", [("python", 0x4000)]), ("java", [("javac", 0x20), ("java", 0x4000)])])
+def test_the_compiler_has_an_ordinary_place_and_a_pupils_own_program_stands_behind(rig, monkeypatch, language, places):
+    """The compiler runs nothing of his and he waits for it. What is his may count or print without end, and stands behind the PC's other
+    programs from its first instruction on."""
+    spawn, stands, told, seen = win_spawn.spawn, win_spawn.Job.stands, [], []
+
+    def looks(argv, **options):
+        seen.append((Path(argv[0]).stem, told[-1]))
+        return spawn(argv, **options)
+    monkeypatch.setattr(win_spawn, "spawn", looks)
+    monkeypatch.setattr(win_spawn.Job, "stands", lambda job, place: (told.append(place), stands(job, place)))
+    assert rig.run(RUNS[language], language).end == {"ev": "exited", "code": 0}
+    assert seen == places
+
+
 
 @pytest.mark.depsfree
 def test_started_is_said_before_the_folder_is_touched(rig, monkeypatch):

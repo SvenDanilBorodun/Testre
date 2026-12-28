@@ -315,7 +315,7 @@ def test_the_program_is_somebody_else(matrix, record_property):
     assert outside["container"] == 0 and outside["integrity"] >= 0x2000 and "package" not in outside, outside
     assert (found["container"], found["capabilities"], found["integrity"], found["elevated"]) == (1, 0, 0x1000, 0)
     assert found["package"] == matrix.rig.container.sid == sandbox.package_sid()
-    assert outside["priority"] == 0x80 and found["priority"] == 0x20, "NORMAL, whatever it asks for"
+    assert outside["priority"] == 0x80 and found["priority"] == 0x4000, "BELOW_NORMAL, whatever it asks for"
 
 
 # What a dropped packet looks like, and what a refused one does. 10061, nobody listens, would be a broken test.

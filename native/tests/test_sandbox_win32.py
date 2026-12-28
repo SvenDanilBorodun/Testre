@@ -234,8 +234,18 @@ def test_a_job_has_every_limit_before_it_has_a_program(job_windows):
     assert (limits_kind, ui_kind, cpu_kind) == (9, 4, 15)
     basic = limits.BasicLimitInformation
     assert (basic.LimitFlags, basic.ActiveProcessLimit, basic.PriorityClass, limits.JobMemoryLimit) == (
-        win_limits.LIMIT_FLAGS, 32, 0x20, 512), "an ordinary program's place, and none of its own choice"
+        win_limits.LIMIT_FLAGS, 32, 0x4000, 512), "behind the PC's other programs, and no place of its own choice"
     assert ui.value == 0xFF and (cpu.ControlFlags, cpu.CpuRate) == (5, 1250)
+
+
+def test_a_jobs_place_is_changed_and_no_other_limit_with_it(job_windows):
+    fake = job_windows()
+    job = win_spawn.Job(win_limits.Limits(memory=512, processes=32, cpu_rate=1250))
+    job.stands(win_limits.NORMAL_PRIORITY_CLASS)
+    kind, limits = fake.calls[-1]
+    basic = limits.BasicLimitInformation
+    assert (len(fake.calls), kind, basic.PriorityClass) == (4, 9, 0x20)
+    assert (basic.LimitFlags, basic.ActiveProcessLimit, limits.JobMemoryLimit) == (win_limits.LIMIT_FLAGS, 32, 512)
 
 
 @pytest.mark.parametrize("fail", [9, 4, 15])

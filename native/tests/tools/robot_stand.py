@@ -213,11 +213,16 @@ class Leader:
         return self
 
     def __exit__(self, *exc) -> None:
+        from edubotics_devboard import serial_line
+
         self.line.close()
+        if exc[0] is None:
+            serial_line.none_broke([self.line])
 
 
 class Hand:
-    """Somebody's: the leader lies in its holder until he takes it. Then he turns joint 1 to and fro, and lays the leader down where it is."""
+    """Somebody's, at the leader: it lies in its holder until it is taken (``goes``). Then joint 1 goes to and fro, and laid down it stays where
+    it was."""
 
     SWING_RAD, SWING_S = 0.3, 6.0
 

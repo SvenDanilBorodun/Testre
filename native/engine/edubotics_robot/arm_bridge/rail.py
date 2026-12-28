@@ -128,8 +128,9 @@ class Rail:
         self._movement = 0                   # … that was one
         self._braked = 0                     # … that was told to stop by whoever sent it
         self._told = 0                       # how often the board was told to
-        self._closed = (0, texts_de.NOT_ACTIVATED_DE)        # the number of the last interruption, and why the motion is over
-        self._opened = -1                    # … of the way home whose activation has gone through
+        # The number of the last interruption, and why the motion is over. The start is none: it has a number nobody ever had.
+        self._closed = (-1, texts_de.NOT_ACTIVATED_DE)
+        self._opened = -2                    # … of the way home whose activation has gone through
         self._claims = 0                     # how many ways home have the arm to themselves
         self._entered = None                 # the one the board went into its setpoint mode for
         self._left = None                    # the one it left that mode under by itself

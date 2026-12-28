@@ -83,7 +83,7 @@ def test_the_numbers_are_the_code_s_own():
     assert "\nREADING_S = 1.2 " in torque
     rail = link_iface.REQUEST_S + 1.2 + link_iface.REQUEST_S
     assert [budget.GROUPS[name].worst_block_s for name in ("bridge:rail", "bridge:svc", "bridge:tick")] == pytest.approx(
-        [rail, budget._POWER_S + 1.2 + 2.25 + 1.2 + 0.6 + rail, budget._POWER_S + rail + link_iface.REQUEST_S])
+        [rail, budget._POWER_S + 1.2 + rail, budget._POWER_S + rail + link_iface.REQUEST_S])
 
 
 @pytest.fixture

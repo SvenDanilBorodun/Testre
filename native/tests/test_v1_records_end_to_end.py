@@ -69,6 +69,9 @@ def holds_what_was_done(lesson, data, episodes) -> dict:
             "frames": len(errors), "action error ms": [round(min(errors), 1), round(max(errors), 1)],
             "action age ms": [round(min(ages), 1), round(sorted(ages)[len(ages) // 2], 1), round(max(ages), 1)],
             "newer readings": max(take.newer_readings()),
+            "picture age ms": {role: round(max(at - frame.pictures[role] for at, frame in zip(take.instants(), take.frames)) * 1000, 1)
+                               for role in led_arm.CAMERAS},
+            "a newer picture passed over ms": {role: round(max(take.passed_over_ms(role)), 1) for role in led_arm.CAMERAS},
             "state error rad": round(max(state), 4), "picture's way ms": {
                 role: [round(min(way), 1), round(max(way), 1)] for role, way in ways.items()}}
         print(json.dumps({episode: numbers[episode]}))
@@ -78,6 +81,11 @@ def holds_what_was_done(lesson, data, episodes) -> dict:
         for role in led_arm.CAMERAS:                # by the picture itself, never by what the column says of it
             assert max(at - frame.pictures[role] for at, frame in zip(take.instants(), take.frames)) * 1000 < HOLE_MS, numbers
         assert numbers[episode]["newer readings"] <= 2, numbers
+        for role in led_arm.CAMERAS:
+            over = take.passed_over_ms(role)
+            if max(over) >= USUAL_ERROR_MS:         # printed: pytest shortens what an assertion says
+                print("\n".join([take.around(over.index(max(over))), *(line for line in lesson.tier.log if "capture take" in line)]))
+            assert max(over) < USUAL_ERROR_MS, f"episode {episode}: the recorder passed over a newer picture of {role}"
         assert usually(state, 0.9) < 0.06 and max(state) < 0.25, numbers      # 1 rad/s while the arm catches up
         steps = [b.timing["slot_s"] - a.timing["slot_s"] for a, b in zip(take.frames, take.frames[1:])]
         assert min(steps) == pytest.approx(1 / led_arm.FPS, abs=1e-4)
@@ -129,9 +137,6 @@ def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
             "slot_s", "state_age_s", "action_age_s", "scene_image_age_s", "scene_repeat", "gripper_image_age_s", "gripper_repeat"]
         assert data.num_frames == 4 * 4 * led_arm.FPS
         numbers = holds_what_was_done(lesson, data, range(4))
-        second = led_arm.Take(data, 1, lesson)
-        for role in led_arm.CAMERAS:                # a camera's pictures are 34 ms apart, and one was the newest
-            assert max(at - frame.pictures[role] for at, frame in zip(second.instants(), second.frames)) < 0.08, role
         assert numbers[2]["action age ms"][2] > 60, "what is lost is not waited for"
         assert any("left out" in line for line in lesson.tier.log), "what is not recorded is told in the log"
         assert not any("Traceback" in line for line in lesson.tier.log), lesson.tier.log[-40:]

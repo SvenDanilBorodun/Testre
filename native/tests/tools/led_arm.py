@@ -108,6 +108,13 @@ class Camera:
         code = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); import led_arm; led_arm.Camera.runs({role!r}, {port}, {fps})"
         self._process = spawn.spawn_child(spawn.python_argv("-c", code))
         self.pid = self._process.pid
+        self.sent: list = []                     # of each picture: when it was taken, when the last byte of it had gone out
+        threading.Thread(target=self._hears, daemon=True, name=f"{role}-camera").start()
+
+    def _hears(self) -> None:
+        for line in self._process.stdout:
+            taken, gone = line.split()
+            self.sent.append((int(taken) / 1e9, int(gone) / 1e9))
 
     @classmethod
     def shows(cls, role: str, moment: float):
@@ -145,6 +152,7 @@ class Camera:
                 taken_ns = time.monotonic_ns()
                 jpeg = cv2.imencode(".jpg", cls.shows(role, taken_ns / 1e9), [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
                 connection.sendall(struct.pack(">BIQ", cls.CAM_ID[role], len(jpeg), taken_ns + epoch_ns) + jpeg)
+                print(taken_ns, time.monotonic_ns(), flush=True)
                 due = max(due + 1 / fps, time.monotonic())
                 time.sleep(max(0.0, due - time.monotonic()))
 
@@ -256,7 +264,7 @@ class Lesson:
             now = (status["task_info"]["task_name"], status["phase"], status["current_episode_number"], status["error"])
             if not changes or changes[-1] != now:
                 changes.append(now)
-        log = [line for line in self.tier.log if "libx264" not in line and "examples/s" not in line]
+        log = [line for line in self.tier.log if "libx264" not in line and "examples/s" not in line or "capture take" in line]
         return "\n".join([*map(str, changes[-30:]), *log[-60:], *self.arm_link.said[-10:]])
 
     def _until(self, there, within_s: float) -> list:
@@ -331,6 +339,7 @@ class Take:
         self.frames = [Frame(row, names, lesson.hand) for row in data.rows if row["episode"] == episode]
         self.begins = statistics.median(frame.begins for frame in self.frames)
         self._follower, self._leader_asked = lesson.follower, lesson.leader_asked
+        self._sent = {role: list(camera.sent) for role, camera in zip(CAMERAS, lesson.cameras)}
 
     def instants(self) -> list:
         return [self.begins + frame.timing["slot_s"] for frame in self.frames]
@@ -352,6 +361,27 @@ class Take:
         """The picture's own moment against the claimed one: the way from the camera to the recorder at its quickest."""
         return [(at - frame.timing[f"{role}_image_age_s"] - frame.pictures[role]) * 1000
                 for at, frame in zip(self.instants(), self.frames)]
+
+    def passed_over_ms(self, role: str) -> list:
+        """For how long a newer picture than the one a frame holds had been there at the frame's instant, 0: none had. It is there when it has
+        left the camera and the way to the recorder is over, the slowest one this take shows. One that left faster than usual counts from the
+        camera's usual time to send one: when a picture came while the recorder slept nobody knows, and by its rule it counts from its
+        camera's usual way (``capture_timeline._camera_key``)."""
+        way, sent, over = max(self.picture_errors_ms(role)) / 1000, self._sent[role], []
+        for at, frame in zip(self.instants(), self.frames):
+            usual = statistics.median([gone - taken for taken, gone in sent if taken < at][-60:])
+            over.append(max([0.0, *((at - way - taken - max(gone - taken, usual)) * 1000 for taken, gone in sent
+                                    if taken > frame.pictures[role] + 0.001)]))
+        return over
+
+    def around(self, n: int) -> str:
+        """What there is to know of frame ``n``, in ms from its instant."""
+        at, frame = self.instants()[n], self.frames[n]
+        return json.dumps({"frame": n, "of the take s": round(frame.timing["slot_s"], 3), "holds": {
+            role: round((moment - at) * 1000, 1) for role, moment in frame.pictures.items()}, "the camera took, and sent": {
+            role: [[round((moment - at) * 1000, 1) for moment in one] for one in sent if -0.4 < one[0] - at < 0.1]
+            for role, sent in self._sent.items()}, "the leader was asked": [
+            round((asked - at) * 1000, 1) for asked in self._leader_asked if -0.2 < asked - at < 0.05]})
 
     def state_errors_rad(self) -> list:
         """The recorded state against where the arm's servos stood at the claimed moment."""

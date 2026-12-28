@@ -55,19 +55,6 @@ Conventions that are easy to undo by accident:
     waits long for it: the lookup starts beside the model resolve, the reservation
     and the GPU start, the answer waits for it at most SCENE_LOOKUP_WAIT_S after the
     start returned, and a slower lookup answers null and finishes in the background.
-  * WHO DOES NOT NAME ITS ROBOT GETS NO V1 MODEL (C5-07). The page's optional
-    `robot_type` says which robot it stands beside. A 2.41.x page sends none, shows no
-    difference between a V1's model and an OMX's, and hands it to a robot that knows
-    none either: the first row would throw an OMX into a V1's pose. So a V1's model is
-    refused (409) for whoever is not a V1, before anything is reserved or counted; every
-    other model, one nobody knows the robot of included, answers as it always did.
-  * A V1 GETS ITS OWN MODEL ALONE, and that is settled before a GPU is rented: a row that
-    does not say its robot is asked of its dataset first, for as long as the answer waits
-    for the scene camera at most, and what nobody knows is refused (409).
-  * The answer names the robot the model was trained for (`dataset_robot_type`,
-    `dataset_joint_names`; C5-07), from the training's row, so a private or deleted
-    dataset changes nothing. Only a row from before the start stored them is looked
-    up the same way as the scene camera, within the same wait; null: nobody knows.
 """
 
 from __future__ import annotations
@@ -82,7 +69,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.auth import get_current_profile
-from app.services import inference_edge, model_robot
+from app.services import inference_edge
 from app.services import inference_sessions as svc
 from app.services.supabase_client import get_supabase
 
@@ -96,10 +83,10 @@ GPU_NOT_STARTED_CODE = "gpu_not_started"
 # The reserve body is `{"training_id": <int>}`; anything past this is not one.
 _RESERVE_BODY_MAX_BYTES = 4096
 _TRAINING_ID_MAX = 2_147_483_647  # trainings.id is a Postgres INT
-# How long the reserve answer waits for what the dataset says after the GPU start returned.
+# How long the reserve answer waits for the scene-camera lookup after the GPU start returned.
 SCENE_LOOKUP_WAIT_S = 2.0
 # Running lookups, held strongly (the event loop keeps only weak references to tasks).
-_DATASET_LOOKUPS: set = set()
+_SCENE_LOOKUPS: set = set()
 
 
 class _CodedHTTPException(HTTPException):
@@ -210,9 +197,9 @@ def _malformed_request() -> HTTPException:
     )
 
 
-async def _read_reserve_body(request) -> tuple:
-    """`(training_id, robot_type)` of a reserve body `{"training_id": <int 1..INT max>,
-    "robot_type": <optional>}` (extra keys ignored), else the German 422. Never echoes the body."""
+async def _read_training_id(request) -> int:
+    """The `training_id` of a reserve body `{"training_id": <int 1..INT max>}`
+    (extra keys ignored), else the German 422. Never echoes the body."""
     try:
         raw = await request.body()
     except Exception:  # noqa: BLE001 - a broken upload is a malformed request
@@ -227,7 +214,7 @@ async def _read_reserve_body(request) -> tuple:
     if (not isinstance(training_id, int) or isinstance(training_id, bool)
             or not 1 <= training_id <= _TRAINING_ID_MAX):
         raise _malformed_request()
-    return training_id, body.get("robot_type")
+    return training_id
 
 
 def _valid_creds(creds) -> bool:
@@ -246,25 +233,25 @@ async def _end_edge_failed(sb, uid: str, session_id: str) -> None:
     inference_edge.kick()
 
 
-def _lookup_done(task) -> None:
+def _scene_lookup_done(task) -> None:
     """Drop the reference and retrieve the outcome, so a lookup that raised never
     logs "Task exception was never retrieved", whichever way the route left."""
-    _DATASET_LOOKUPS.discard(task)
+    _SCENE_LOOKUPS.discard(task)
     if task.cancelled():
         return
     exc = task.exception()
     if exc is not None:
-        logger.warning("inference dataset lookup failed: %s", type(exc).__name__)
+        logger.warning("inference scene lookup failed: %s", type(exc).__name__)
 
 
-def _start_lookup(ask, row) -> asyncio.Task:
-    task = asyncio.get_running_loop().create_task(asyncio.to_thread(ask, row))
-    _DATASET_LOOKUPS.add(task)
-    task.add_done_callback(_lookup_done)
+def _start_scene_lookup(row) -> asyncio.Task:
+    task = asyncio.get_running_loop().create_task(asyncio.to_thread(svc.dataset_scene_profile, row))
+    _SCENE_LOOKUPS.add(task)
+    task.add_done_callback(_scene_lookup_done)
     return task
 
 
-async def _answer_by(task, deadline: float):
+async def _scene_profile_by(task, deadline: float):
     """The lookup's answer if it is in by `deadline` (loop time), else None. The
     lookup is never cancelled (shield): a slower one finishes in the background."""
     remaining = max(0.0, deadline - asyncio.get_running_loop().time())
@@ -281,7 +268,7 @@ async def _answer_by(task, deadline: float):
 @_no_store
 async def reserve_session(request: Request, profile=Depends(get_current_profile)):
     uid = _require_student(profile)
-    training_id, asks_for = await _read_reserve_body(request)
+    training_id = await _read_training_id(request)
     row = await asyncio.to_thread(svc.visible_training, profile, training_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Modell nicht gefunden.")
@@ -292,21 +279,8 @@ async def reserve_session(request: Request, profile=Depends(get_current_profile)
     repo = row.get("model_name")
     if not isinstance(repo, str) or not svc.MODEL_REPO_RE.fullmatch(repo):
         raise HTTPException(status_code=409, detail="Dieses Modell liegt nicht im EduBotics-Modellarchiv.")
-    robot = model_robot.of_params(row.get("training_params"))
-    if robot.get(model_robot.ROBOT_TYPE) == model_robot.V1 and asks_for != model_robot.V1:
-        raise HTTPException(
-            status_code=409,
-            detail="Dieses Modell wurde mit dem Roboter V1 trainiert und läuft nur auf einem V1 in der neuen EduBotics-App.",
-        )
-    # Run beside everything below; every exit of the route leaves them to their done-callback.
-    scene_lookup = _start_lookup(svc.dataset_scene_profile, row)
-    robot_lookup = None if robot else _start_lookup(svc.dataset_robot, row)
-    if asks_for == model_robot.V1:
-        if robot_lookup is not None:
-            robot = await _answer_by(robot_lookup, asyncio.get_running_loop().time() + SCENE_LOOKUP_WAIT_S) or {}
-            robot_lookup = None
-        if refusal_de := model_robot.refused_on_a_v1(robot):
-            raise HTTPException(status_code=409, detail=refusal_de)
+    # Runs beside everything below; every exit of the route leaves it to its done-callback.
+    scene_lookup = _start_scene_lookup(row)
     try:
         summary = await asyncio.to_thread(svc.resolve_model, repo)
     except svc.ModelResolveError as exc:
@@ -384,7 +358,7 @@ async def reserve_session(request: Request, profile=Depends(get_current_profile)
         logger.warning("inference start failed: %s session=%s user=%s", type(exc).__name__, session_id, uid)
         await _end_edge_failed(sb, uid, session_id)
         raise _gpu_start_failed() from None
-    lookup_deadline = asyncio.get_running_loop().time() + SCENE_LOOKUP_WAIT_S
+    scene_deadline = asyncio.get_running_loop().time() + SCENE_LOOKUP_WAIT_S
     if not _valid_creds(creds):
         logger.warning("inference start: credentials of an unexpected shape, session=%s", session_id)
         await inference_edge.terminate_now(getattr(creds, "token", None))
@@ -401,17 +375,13 @@ async def reserve_session(request: Request, profile=Depends(get_current_profile)
     status = attached.get("status")
     if status == "reserved":
         inference_edge.spawn(inference_edge.prefetch(creds.token, t0))
-        if robot_lookup is not None:
-            robot = await _answer_by(robot_lookup, lookup_deadline) or {}
         return _ok({
             "session_id": session_id,
             "summary": summary,
             "session_s": reservation.get("session_s"),
             "remaining_today_s": reservation.get("remaining_today_s"),
             "reserve_s": svc.RESERVE_S,
-            "scene_camera_profile": await _answer_by(scene_lookup, lookup_deadline),
-            "dataset_robot_type": robot.get("dataset_robot_type"),
-            "dataset_joint_names": robot.get("dataset_joint_names"),
+            "scene_camera_profile": await _scene_profile_by(scene_lookup, scene_deadline),
         })
     if status == "ended":
         # Stored on the ended row: the terminate loop ends the Modal session (D39, G-4).

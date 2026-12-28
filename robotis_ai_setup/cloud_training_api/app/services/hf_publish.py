@@ -42,7 +42,6 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from app.services import artifact_validation as AV
-from app.services import model_robot
 from app.services import training_dispatch as D
 from app.services import training_texts_de as T
 
@@ -281,10 +280,8 @@ def _dataset_fps(row) -> object:
 
 
 def model_meta_bytes(row) -> bytes:
-    """edubotics_model_meta.json in the legacy worker's byte format, and after its three keys the robot
-    the dataset is of, where the row knows it (C5-07)."""
-    meta = {"dataset_repo_id": row["dataset_name"], "dataset_fps": _dataset_fps(row), "policy_type": "act",
-            **model_robot.of_params(D._params(row))}
+    """edubotics_model_meta.json in the legacy worker's byte format."""
+    meta = {"dataset_repo_id": row["dataset_name"], "dataset_fps": _dataset_fps(row), "policy_type": "act"}
     return json.dumps(meta, indent=2).encode("utf-8")
 
 

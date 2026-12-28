@@ -47,7 +47,7 @@ first picture was there within the first second after the node's boot, in five s
 **What the check found.** A model moved the arm of a robot nobody had activated, and so did a jog, a playback and a program: the
 owner's word is that nothing moves before the press, and the rail that every movement goes over was open until something had
 interrupted one. It is shut from the start now, and a start that would claim the arm or rent a GPU asks first. A V1 whose student
-chose an old model rented a GPU to hear no: the cloud asks the dataset before that now. And a camera that was never plugged in was
+chose an old model rented a GPU to hear no: the cloud's side, which waits for the owner's word, asks the dataset before that. And a camera that was never plugged in was
 waited for over two minutes without a word; the page names it. A model whose row names no robot is shut in the list of a V1, with that
 reason: beside a cloud that does not keep the robot yet, each click had started a GPU and told the student to train a new one.
 

@@ -16,9 +16,8 @@ What lives here:
   * the training visibility ladder (exactly `routes/training.py::get_training`'s),
     the model resolver against the Hugging Face Hub, and thin wrappers around
     the 048 service-role RPCs with their error mapping;
-  * two facts of the training's dataset, read ANONYMOUSLY at its pinned
-    revision, best effort: its scene-camera profile (D58, its stamp file) and,
-    for a training from before the row kept it, its robot (C5-07, info.json);
+  * the training dataset's scene-camera profile (D58): its stamp file read
+    ANONYMOUSLY at the training's pinned dataset revision, best effort;
   * `log_ended_sessions`, the one writer of `inference_runs` rows with
     backend='cloud' (D14, R-19).
 
@@ -42,7 +41,7 @@ import time
 from collections import OrderedDict
 from datetime import datetime, timezone
 
-from app.services import hf_credentials, model_robot
+from app.services import hf_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -415,83 +414,10 @@ def resolve_model(repo) -> dict:
     return dict(result)
 
 
-# ------------------------------------------------- what the training's dataset says
+# ------------------------------------------------- scene-camera profile (D58)
 
-# == dataset_preflight.EXPECTED_CODEBASE_VERSION: what a training without a pinned
-# revision (before E17) read its dataset at.
-DATASET_TAG = "v3.0"
-DATASET_CACHE_MAX = 512
-DATASET_REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
-
-# (what, dataset, revision) -> (stored at, answer); definite answers only.
-_dataset_cache: OrderedDict = OrderedDict()
-_dataset_lock = threading.Lock()
-
-
-def _reset_dataset_cache_for_tests() -> None:
-    with _dataset_lock:
-        _dataset_cache.clear()
-
-
-def _dataset_file(dataset: str, revision: str, relpath: str, max_bytes: int):
-    """One anonymous GET of a dataset's file: (status, X-Error-Code, body | None). A body only on 200, whole and within
-    ``max_bytes``. No header, no credential: the platform token acts only inside the organisation (SA-08)."""
-    import httpx
-
-    deadline = time.monotonic() + HF_TIMEOUT_S
-    with httpx.Client(timeout=HF_TIMEOUT_S, follow_redirects=True) as client:
-        with client.stream("GET", f"{HF_BASE_URL}/datasets/{dataset}/resolve/{revision}/{relpath}") as response:
-            status, code = response.status_code, response.headers.get("x-error-code")
-            if status != 200:
-                return status, code, None
-            declared = response.headers.get("content-length")
-            try:
-                if declared is not None and int(declared) > max_bytes:
-                    return status, code, None
-            except ValueError:
-                pass
-            buf = bytearray()
-            for chunk in response.iter_bytes():
-                buf += chunk
-                if len(buf) > max_bytes or time.monotonic() > deadline:
-                    return status, code, None
-    return status, code, bytes(buf)
-
-
-def _asked_of_dataset(row, what: str, fetch):
-    """``fetch(dataset, revision)`` for the training's dataset at its pinned
-    `training_params.dataset_revision` (40 hex; else the v3.0 tag), or None.
-    Definite answers are cached in a bounded LRU, per pinned revision without
-    expiry and per tag for MODEL_CACHE_TTL_S; None never is. Never raises."""
-    dataset = row.get("dataset_name") if isinstance(row, dict) else None
-    if not isinstance(dataset, str) or not DATASET_REPO_RE.fullmatch(dataset):
-        return None
-    params = row.get("training_params")
-    revision = params.get("dataset_revision") if isinstance(params, dict) else None
-    pinned = isinstance(revision, str) and SHA_RE.fullmatch(revision) is not None
-    revision = revision if pinned else DATASET_TAG
-    key = (what, dataset, revision)
-    with _dataset_lock:
-        hit = _dataset_cache.get(key)
-        if hit is not None and (pinned or time.monotonic() - hit[0] < MODEL_CACHE_TTL_S):
-            _dataset_cache.move_to_end(key)
-            return hit[1]
-    try:
-        answer = fetch(dataset, revision)
-    except Exception as exc:  # noqa: BLE001 - transport errors; never log str(exc)
-        logger.info("inference %s lookup failed: %s dataset=%s", what, type(exc).__name__, dataset)
-        return None
-    if answer is not None:
-        with _dataset_lock:
-            _dataset_cache[key] = (time.monotonic(), answer)
-            _dataset_cache.move_to_end(key)
-            while len(_dataset_cache) > DATASET_CACHE_MAX:
-                _dataset_cache.popitem(last=False)
-    return answer
-
-
-# The scene camera (D58). A dataset recorded with the tower camera carries ONE stamp file;
-# no file means 'legacy'. The values and the reader's rules are the robot's own
+# A dataset recorded with the tower camera carries ONE stamp file; no file means
+# 'legacy'. The values and the reader's rules are the robot's own
 # (physical_ai_server/scene_provenance.py; tests/test_scene_provenance_lockstep.py).
 SCENE_STAMP_RELPATH = "meta/edubotics_scene_camera.json"
 SCENE_PROFILES = ("legacy", "tower_v1")
@@ -500,6 +426,20 @@ SCENE_PLATFORMS = ("windows", "pi")
 SCENE_STAMP_MAX_BYTES = 4096
 _SCENE_STAMP_KEYS = ("v", "scene_camera_profile", "profile_id", "platform")
 _SCENE_PROFILE_ID_RE = re.compile(r"[0-9a-f]{12}")
+# == dataset_preflight.EXPECTED_CODEBASE_VERSION: what a training without a pinned
+# revision (before E17) read its dataset at.
+SCENE_STAMP_TAG = "v3.0"
+SCENE_CACHE_MAX = 512
+DATASET_REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
+
+# (dataset, revision) -> (stored at, profile); definite answers only.
+_scene_cache: OrderedDict = OrderedDict()
+_scene_lock = threading.Lock()
+
+
+def _reset_scene_cache_for_tests() -> None:
+    with _scene_lock:
+        _scene_cache.clear()
 
 
 def _scene_profile_of_stamp(body: bytes):
@@ -523,33 +463,64 @@ def _scene_profile_of_stamp(body: bytes):
 
 
 def _fetch_scene_profile(dataset: str, revision: str):
-    """200 + a valid stamp -> its profile; 404 with X-Error-Code EntryNotFound ->
-    'legacy'; anything else -> None."""
-    status, code, body = _dataset_file(dataset, revision, SCENE_STAMP_RELPATH, SCENE_STAMP_MAX_BYTES)
-    if status == 404 and code == "EntryNotFound":
-        return "legacy"
-    if status != 200:
-        logger.info("inference scene stamp: status=%s dataset=%s", status, dataset)
-    return None if body is None else _scene_profile_of_stamp(body)
+    """One anonymous GET of the stamp: 200 + a valid stamp -> its profile; 404 with
+    X-Error-Code EntryNotFound -> 'legacy'; anything else -> None. No header, no
+    credential: the platform token acts only inside the organisation (SA-08)."""
+    import httpx
+
+    url = f"{HF_BASE_URL}/datasets/{dataset}/resolve/{revision}/{SCENE_STAMP_RELPATH}"
+    deadline = time.monotonic() + HF_TIMEOUT_S
+    with httpx.Client(timeout=HF_TIMEOUT_S, follow_redirects=True) as client:
+        with client.stream("GET", url) as response:
+            if response.status_code == 404 and response.headers.get("x-error-code") == "EntryNotFound":
+                return "legacy"
+            if response.status_code != 200:
+                logger.info("inference scene stamp: status=%s dataset=%s", response.status_code, dataset)
+                return None
+            declared = response.headers.get("content-length")
+            try:
+                if declared is not None and int(declared) > SCENE_STAMP_MAX_BYTES:
+                    return None
+            except ValueError:
+                pass
+            buf = bytearray()
+            for chunk in response.iter_bytes():
+                buf += chunk
+                if len(buf) > SCENE_STAMP_MAX_BYTES or time.monotonic() > deadline:
+                    return None
+    return _scene_profile_of_stamp(bytes(buf))
 
 
 def dataset_scene_profile(row):
     """'tower_v1' | 'legacy' | None: the scene camera the training's dataset was
-    recorded with. None: nobody knows (the page shows no warning)."""
-    return _asked_of_dataset(row, "scene stamp", _fetch_scene_profile)
-
-
-def _fetch_robot(dataset: str, revision: str):
-    status, _code, body = _dataset_file(dataset, revision, "meta/info.json", CONFIG_MAX_BYTES)
-    if body is None:
-        logger.info("inference dataset info: status=%s dataset=%s", status, dataset)
-    return model_robot.of_info(_json_or_none(body)) or None
-
-
-def dataset_robot(row):
-    """The robot of the training's dataset (``model_robot``'s keys), for a training from
-    before its row kept it. None: nobody knows."""
-    return _asked_of_dataset(row, "robot", _fetch_robot)
+    recorded with, read at its pinned `training_params.dataset_revision` (40 hex;
+    else the v3.0 tag). Definite answers are cached in a bounded LRU, per pinned
+    revision without expiry and per tag for MODEL_CACHE_TTL_S; None never is.
+    Never raises (a failure is None: the page shows no warning)."""
+    dataset = row.get("dataset_name") if isinstance(row, dict) else None
+    if not isinstance(dataset, str) or not DATASET_REPO_RE.fullmatch(dataset):
+        return None
+    params = row.get("training_params")
+    revision = params.get("dataset_revision") if isinstance(params, dict) else None
+    pinned = isinstance(revision, str) and SHA_RE.fullmatch(revision) is not None
+    key = (dataset, revision if pinned else SCENE_STAMP_TAG)
+    with _scene_lock:
+        hit = _scene_cache.get(key)
+        if hit is not None and (pinned or time.monotonic() - hit[0] < MODEL_CACHE_TTL_S):
+            _scene_cache.move_to_end(key)
+            return hit[1]
+    try:
+        profile = _fetch_scene_profile(*key)
+    except Exception as exc:  # noqa: BLE001 - transport errors; never log str(exc)
+        logger.info("inference scene stamp lookup failed: %s dataset=%s", type(exc).__name__, dataset)
+        return None
+    if profile is not None:
+        with _scene_lock:
+            _scene_cache[key] = (time.monotonic(), profile)
+            _scene_cache.move_to_end(key)
+            while len(_scene_cache) > SCENE_CACHE_MAX:
+                _scene_cache.popitem(last=False)
+    return profile
 
 
 # ------------------------------------------------------------ RPC wrappers
@@ -714,5 +685,4 @@ __all__ = [
     "END_REASON_DE", "EXIT_REASON", "new_token", "edge_seal", "edge_open", "visible_training",
     "resolve_model", "summary_from_config", "create_reservation", "attach_edge", "arm", "end_session",
     "client_heartbeat", "usage", "log_ended_sessions", "dataset_scene_profile",
-    "dataset_robot",
 ]

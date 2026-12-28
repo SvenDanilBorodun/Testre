@@ -651,7 +651,7 @@ def test_a_kit_without_a_leader_activates_to_home(rig):
     assert rig.notices() == []
     rig.link.link_state("ok", "ok", "ok")
     rig.row(leader_state="ok", leader_code="ok", leader_message="")
-    assert rig.states[-1]["state"] == "active" and rig.states[-1]["has_leader"] is False, "until C5-02 nothing follows it"
+    assert rig.states[-1]["state"] == "active" and rig.states[-1]["has_leader"] is False, "it leads nothing before somebody presses"
 
 
 @pytest.mark.usefixtures("in_real_time")

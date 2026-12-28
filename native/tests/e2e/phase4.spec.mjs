@@ -506,6 +506,76 @@ test.describe('a class that writes code', () => {
   }
 });
 
+// SPIKE, never merged: how long a pupil waits between „Start“ and the first line of his program, by the page's own clock.
+test.describe('how long a pupil waits', () => {
+  test.use({ flags: [['--measured', '--code'], { option: true }] });
+  const told = (type, description) => test.info().annotations.push({ type, description: String(description) });
+  const REFUSED = /ist gerade belegt|läuft nicht|startet gerade kein|starten auf diesem PC nicht|noch gelöscht/;
+
+  for (const language of Object.keys(CODE)) {
+    test(`waits for a program in ${language}`, async ({ lesson }) => {
+      const { page } = lesson;
+      await signsIn(lesson);
+      await startsTheEnvironment(lesson);
+      const up = Date.now();
+      await activates(lesson);
+      await goesTo(page, 'Roboter Studio');
+      await expect(editor(page)).toBeVisible();
+      await begins(page, language);
+      await types(page, language === 'Java' ? 'Robot.home();' : 'robot.home()',               // three seconds of the arm's, and no wait
+        [language === 'Java' ? 'Robot.log("Es geht los");' : 'robot.log("Es geht los")']);
+      await page.evaluate((refused) => {
+        const [says, no] = ['Es geht los', new RegExp(refused)];
+        window.waits = { presses: [], lines: [], refusals: [] };
+        document.addEventListener('click', (event) => {
+          if (event.target.closest('button')?.textContent.trim() === 'Start') window.waits.presses.push(Date.now());
+        }, true);
+        const looks = (node) => {
+          const element = node.nodeType === 1 ? node : node.parentElement;
+          if (!element || element.closest('.cm-editor')) return;
+          if (node.textContent.includes(says)) window.waits.lines.push(Date.now());
+          else if (no.test(node.textContent)) window.waits.refusals.push([Date.now(), node.textContent.match(no)[0]]);
+        };
+        new MutationObserver((changes) => changes.forEach((each) => (each.type === 'characterData' ? looks(each.target) : each.addedNodes.forEach(looks))))
+          .observe(document.body, { subtree: true, childList: true, characterData: true });
+      }, REFUSED.source);
+      const first = Date.now();
+      for (let number = 1; number <= 6; number += 1) {
+        const before = await page.evaluate(() => ({ presses: window.waits.presses.length, lines: window.waits.lines.length, refusals: window.waits.refusals.length }));
+        let refused = 0;
+        for (;;) {
+          await expect(startKey(page)).toBeEnabled({ timeout: 60_000 });
+          await startKey(page).click();
+          await page.waitForFunction(([lines, refusals]) => window.waits.lines.length > lines || window.waits.refusals.length > refusals, [before.lines, before.refusals + refused], { timeout: 180_000 });
+          const now = await page.evaluate(() => window.waits);
+          if (now.lines.length > before.lines) break;
+          refused = now.refusals.length - before.refusals;
+          await page.waitForTimeout(1000);                              // he reads it, and presses again
+        }
+        const now = await page.evaluate(() => window.waits);
+        const [asked, press, line] = [now.presses[before.presses], now.presses.at(-1), now.lines[before.lines]];
+        told(`${language}, press ${number}`, `${((line - asked) / 1000).toFixed(2)} s after his first press, ${((line - press) / 1000).toFixed(2)} s after the one that ran, `
+          + `${now.presses.length - before.presses - 1} refused: ${JSON.stringify([...new Set(now.refusals.slice(before.refusals).map(([, says]) => says))])}`);
+        await expect(page.getByRole('button', { name: 'Stopp', exact: true })).toHaveCount(0, { timeout: 60_000 }).catch(() => {});
+        await page.waitForTimeout(1500);
+      }
+      told(`${language}, his first press`, `${((first - up) / 1000).toFixed(1)} s after „Die Roboter-Umgebung läuft.“`);
+      if (language !== 'Python') return;
+      await types(page, CODE.Python.last, ['while True: print("x" * 200)']);
+      for (let number = 1; number <= 3; number += 1) {
+        await startKey(page).click();
+        await page.waitForTimeout(4000);
+        const pressed = Date.now();
+        await page.getByRole('button', { name: 'Stopp', exact: true }).last().click();
+        const clicked = Date.now();
+        await expect(startKey(page)).toBeEnabled({ timeout: 60_000 });
+        told(`„Stopp“ of a print without end, ${number}`, `the click got through after ${clicked - pressed} ms, „Start“ was there again after ${Date.now() - pressed} ms`);
+        await page.waitForTimeout(1000);
+      }
+    });
+  }
+});
+
 test.describe('an arm that lies toward the tower', () => {
   test.use({ flags: [['--fallen-back'], { option: true }] });
 

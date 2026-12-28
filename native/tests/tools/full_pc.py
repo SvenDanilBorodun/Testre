@@ -54,6 +54,9 @@ WHOLE = ("1", "0")                       # of a processor, all the time
 KINDS = {"calm": (),
          "ordinary": ((BUSY, "ABOVE_NORMAL", ("0.012", "0.033")), (BUSY, "NORMAL", ("0.010", "0.033")),
                       (BUSY, "NORMAL", WHOLE), (BUSY, "NORMAL", ("0.05", "0.1")), (WRITES, "NORMAL", ()))}
+# SPIKE: what our own app does beside a program in a lesson, by run 52270719111's list: the camera process and the page, the arm's two.
+KINDS["lesson"] = (*KINDS["ordinary"], (BUSY, "ABOVE_NORMAL", ("0.020", "0.033")), (BUSY, "ABOVE_NORMAL", ("0.013", "0.050")),
+                   (BUSY, "HIGH", ("0.010", "0.033")), (BUSY, "HIGH", ("0.010", "0.050")))
 TOLD_S, SAMPLED_S = 0.25, 0.05           # a gap is worth a line from here on; how the arm stood, so often
 SETTLES_S = 2.0                          # programs that just started, and the list of them
 MOVES_RAD = 0.004                        # within half a second

@@ -49,6 +49,51 @@ param(
 $ErrorActionPreference = 'Continue'
 Set-StrictMode -Version 2.0
 
+if ($env:EB_SCANNER -eq 'on') {
+# SPIKE each-run-looks, never merged: Windows' own virus scanner on, as a student's PC has it.
+function Show-Scanner([string]$When) {
+    try {
+        $m = Get-MpComputerStatus -ErrorAction Stop
+        Write-Host ("[scanner] {0}: mode {1}, service {2}, antivirus {3}, real time {4}, on access {5}, behaviour {6}, downloads {7}, product {8}, engine {9}, signatures of {10:u}" -f $When, $m.AMRunningMode, $m.AMServiceEnabled, $m.AntivirusEnabled, $m.RealTimeProtectionEnabled, $m.OnAccessProtectionEnabled, $m.BehaviorMonitorEnabled, $m.IoavProtectionEnabled, $m.AMProductVersion, $m.AMEngineVersion, $m.AntivirusSignatureLastUpdated)
+        $p = Get-MpPreference -ErrorAction Stop
+        Write-Host ("[scanner] {0}: excluded paths [{1}], processes [{2}], extensions [{3}], archives off {4}, scripts off {5}, unwanted apps {6}, cloud {7}, samples {8}" -f $When, ($p.ExclusionPath -join ' '), ($p.ExclusionProcess -join ' '), ($p.ExclusionExtension -join ' '), $p.DisableArchiveScanning, $p.DisableScriptScanning, $p.PUAProtection, $p.MAPSReporting, $p.SubmitSamplesConsent)
+        return $m.RealTimeProtectionEnabled
+    } catch { Write-Host ("[scanner] {0}: cannot be asked: {1}" -f $When, $_.Exception.Message); return $false }
+}
+function Test-Harmless([string]$Folder) {
+    # True when the industry's harmless test file is taken away.
+    New-Item -ItemType Directory -Force -Path $Folder | Out-Null
+    $file = Join-Path $Folder 'harmless.com'
+    $text = ('X5O!P%@AP[4', '\PZX54(P^)7CC)7}', '$EICAR-STANDARD-', 'ANTIVIRUS-TEST-', 'FILE!$H+H*') -join ''
+    try { [IO.File]::WriteAllText($file, $text) } catch { Write-Host "[scanner] the test file could not be written: $($_.Exception.Message)"; return $true }
+    for ($i = 0; $i -lt 60; $i++) {
+        try { if ([IO.File]::ReadAllText($file) -ne $text) { return $true } } catch { Write-Host "[scanner] the test file is gone after $($i / 2) s: $($_.Exception.Message)"; return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    return $false
+}
+
+$null = Show-Scanner 'as GitHub has it'
+    $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Advanced Threat Protection'
+    if (Test-Path $key) { Remove-ItemProperty -Path $key -Name ForceDefenderPassiveMode -ErrorAction SilentlyContinue; Write-Host '[scanner] the order to stay passive is taken back' }
+    Start-Service WinDefend -ErrorAction SilentlyContinue
+    foreach ($path in @((Get-MpPreference).ExclusionPath)) { if ($path) { Remove-MpPreference -ExclusionPath $path -ErrorAction Continue } }
+    # What a PC at home or in a school has; but nothing is sent to anybody: cloud 0 and samples 2 stay as GitHub sets them.
+    foreach ($one in @(@{ DisableRealtimeMonitoring = $false }, @{ DisableBehaviorMonitoring = $false }, @{ DisableIOAVProtection = $false },
+                       @{ DisableScriptScanning = $false }, @{ DisableArchiveScanning = $false }, @{ DisableIntrusionPreventionSystem = $false },
+                       @{ PUAProtection = 1 }, @{ ScanAvgCPULoadFactor = 50 })) {
+        try { Set-MpPreference @one -ErrorAction Stop } catch { Write-Host "[scanner] $($one.Keys): $($_.Exception.Message)" }
+    }
+    $on = $false
+    for ($i = 0; $i -lt 60 -and -not $on; $i++) { Start-Sleep -Seconds 1; try { $on = (Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { } }
+    $null = Show-Scanner 'switched on'
+    $taken = Test-Harmless 'C:\ebproof-scan'
+    Write-Host ("[scanner] real time says {0} after {1} s; the harmless test file was taken away: {2}" -f $on, $i, $taken)
+    if (-not $taken) { Write-Host '[scanner] IT IS NOT ON: nothing is measured'; exit 125 }
+
+} else { Write-Host '[scanner] OFF: the one of this image does not run, and nothing here says what a lesson does beside one' }
+
 $TaskPath = '\EduBoticsProof\'
 $UserName = 'ebproof1'
 $ProbeScript = Join-Path $PSScriptRoot 'probe_stage.py'
@@ -128,6 +173,23 @@ public static class EbProofLsa {
 }
 '@
 
+Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class EbCold {
+    [DllImport("ntdll.dll")] static extern int RtlAdjustPrivilege(int privilege, byte enable, byte thread, out byte was);
+    [DllImport("ntdll.dll")] static extern int NtSetSystemInformation(int what, ref int command, int size);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetSystemFileCacheSize(IntPtr min, IntPtr max, int flags);
+    public static string Empty() {
+        byte was;
+        int quota = RtlAdjustPrivilege(5, 1, 0, out was), profile = RtlAdjustPrivilege(13, 1, 0, out was), flush = 3, purge = 4;
+        bool files = SetSystemFileCacheSize(new IntPtr(-1), new IntPtr(-1), 0);
+        int flushed = NtSetSystemInformation(80, ref flush, 4), purged = NtSetSystemInformation(80, ref purge, 4);
+        return String.Format("rights {0:x} {1:x}, file cache {2}, written back {3:x}, emptied {4:x}", quota, profile, files, flushed, purged);
+    }
+}
+'@
+
 function Set-BatchLogonRight([string]$Sid, [bool]$Add) {
     # A password-logon task needs "Log on as a batch job" (SeBatchLogonRight). Granted explicitly
     # (idempotent) and revoked before the user is deleted, so no orphaned SID stays in the policy.
@@ -179,7 +241,15 @@ function Wait-ProofTask([string]$Task, [datetime]$Started, [datetime]$Deadline) 
     # The task's exit code; -1 when it never started (a logon failure shows in LastTaskResult);
     # $null when it passed its bound and was stopped.
     while ((Get-Date) -lt $Deadline) {
-        Start-Sleep -Seconds 5
+        # SPIKE: a PC that has just been switched on has nothing of the app in its memory. The trial asks for that with a file; only an administrator can do it.
+        for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Seconds 1
+            if (Test-Path 'C:\ebproof\results\cold.ask') {
+                $did = [EbCold]::Empty()
+                Remove-Item 'C:\ebproof\results\cold.ask' -Force
+                [IO.File]::WriteAllText('C:\ebproof\results\cold.done', $did)
+            }
+        }
         $t = Get-ScheduledTask -TaskName $Task -TaskPath $TaskPath -ErrorAction SilentlyContinue
         $info = Get-ScheduledTaskInfo -TaskName $Task -TaskPath $TaskPath -ErrorAction SilentlyContinue
         if ($null -eq $t -or $null -eq $info) { continue }
@@ -278,5 +348,12 @@ try {
 if (Test-Path -LiteralPath $Log) {
     Write-Host "----- $Log -----"
     Get-Content -LiteralPath $Log -Encoding UTF8 | ForEach-Object { Write-Host $_ }
+}
+if ($env:EB_SCANNER -eq 'on') {
+$null = Show-Scanner 'after the starts'
+$stillOn = Test-Harmless 'C:\ebproof-scan'
+Write-Host "[scanner] still on: the harmless test file was taken away: $stillOn"
+if (-not $stillOn) { Write-Host '::error::NOT MEASURED: the scanner of this machine was off at the end, so no start here says what one costs beside it'; $exitCode = 97 }
+try { Get-MpThreatDetection -ErrorAction Stop | ForEach-Object { Write-Host ("[scanner] found {0:u}: {1} by {2}" -f $_.InitialDetectionTime, ($_.Resources -join ' | '), $_.ProcessName) } } catch { Write-Host "[scanner] its findings cannot be asked: $($_.Exception.Message)" }
 }
 exit $exitCode

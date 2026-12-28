@@ -177,6 +177,7 @@ jobs:
 
   native-linux:
     name: The native stack on Linux (${{ matrix.part }})
+    if: ${{ false }}
     needs: changes
     strategy:
       # One part's failure never hides the other's result.
@@ -315,20 +316,29 @@ jobs:
           if-no-files-found: warn
 
   native-windows:
-    name: The native stack on Windows as a standard user (${{ matrix.part }})
+    name: SPIKE ${{ matrix.part }}
+    env:
+      EB_SCANNER: 'on'
     needs: changes
     if: ${{ needs.changes.outputs.windows == 'true' }}
     strategy:
       # One part's failure never hides the other's result.
       fail-fast: false
       matrix:
-        part: [server-1, server-2, native-1, native-2, native-3, native-4, native-5]
+        # tests: the sandbox's own on Windows. clock: what a class costs and gains, on two machines. page: how long a pupil waits, by the page,
+        # as it is now and as it was (f60a88052).
+        include:
+          - {part: native-tests}
+          - {part: native-clock-1}
+          - {part: native-clock-2}
+          - {part: native-page-after}
+          - {part: native-page-before, before: true}
     runs-on: ${{ inputs.runner-windows || 'windows-2025' }}
     # Holds any part's step bounds, so a step's bound always fires first and the summary is still
     # uploaded: `server-1` 4 200 + 900 s, `server-2` 4 200 s, `native-1` to `-5` 5 400 s, 60 s a step to set
     # its user up and remove it (measured at most 15 s), and twice the other steps' 202 s (the worst of each
     # in 97 legs of 2026-12-20 to 24, the stage's 162 s in run 50775391829 the longest): 5 864 s.
-    timeout-minutes: 100
+    timeout-minutes: 110
     defaults:
       run:
         shell: powershell
@@ -336,6 +346,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ !matrix.before && 1 || 0 }}
+
+      - name: The app as it was before
+        if: ${{ matrix.before }}
+        run: |
+          git -C $env:GITHUB_WORKSPACE checkout f60a88052 -- native/sandbox native/engine native/host native/packaging native/tests/tools
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path "$env:GITHUB_WORKSPACE\native\sandbox\edubotics_sandbox\sitecustomize.py")) { Write-Host 'that is not the app as it was'; exit 1 }
 
       - name: Start the clock
         run: |
@@ -372,7 +390,12 @@ jobs:
         env:
           PART: ${{ matrix.part }}
         run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name native-tests -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE" -Log C:\ebproof\results\native.log -Work C:\ebproof\work -TimeoutSeconds 5400 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json' -Arguments '-m','pytest','native/tests',"--proof-part=$env:PART",'-q','-rfEs','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml'
+          $arguments = switch -Wildcard ($env:PART) {
+            'native-tests'  { @('-m','pytest','native/tests','-k','sandbox or spawn_child or selftest or packaging_shape or priorities','-q','-rfEs','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml') }
+            'native-clock*' { @('native\tests\tools\spike_clock.py') }
+            'native-page*'  { @('-m','pytest','native/tests/test_spike_wait.py','-q','-rA','-s','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml') }
+          }
+          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name native-tests -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE" -Log C:\ebproof\results\native.log -Work C:\ebproof\work -TimeoutSeconds 5400 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json' -Arguments $arguments
           exit $LASTEXITCODE
 
       # Bound 900 s; the worst measured is 34 s (run 51496545916).

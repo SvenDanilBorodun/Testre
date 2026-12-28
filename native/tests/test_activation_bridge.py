@@ -325,7 +325,7 @@ def test_a_limp_arm_is_refused_when_nobody_could_switch_it_on(rig, why):
     from edubotics_robot import texts_de
     from std_srvs.srv import SetBool
 
-    rig.ready()
+    rig.free()
     assert rig.call(SetBool, "/v1/set_torque", data=False).success
     rig.until(lambda: rig.bridge.readings.newest.state == "limp")
     asked = len(rig.asked())
@@ -339,7 +339,7 @@ def test_a_movement_that_still_goes_the_last_bit_of_its_way_is_not_stopped_by_th
     from edubotics_robot.arm_bridge import driver
     from std_srvs.srv import SetBool
 
-    rig.ready()
+    rig.free()
     asked = len(rig.asked("trajectory"))
     points = [(0.0, list(rig.link.position)), (30.0, [0.5, *rig.link.position[1:]])]
     assert rig.link.trajectory(driver.node.JOINT_NAMES, points, "program", rig.link.stops).ok
@@ -413,7 +413,7 @@ def test_a_lock_that_nobody_could_look_at_in_time_says_what_helps(rig, the_arm_l
     from edubotics_robot.arm_bridge.link_iface import LinkState
     from std_srvs.srv import SetBool
 
-    rig.ready()
+    rig.free()
     assert rig.call(SetBool, "/v1/set_torque", data=False).success
     rig.until(lambda: rig.bridge.readings.newest.state == "limp")
     rig.bridge.power._let_go = None              # by a cable, and not by the student's hand: it is looked at first

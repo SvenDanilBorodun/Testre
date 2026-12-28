@@ -62,7 +62,9 @@ is submitted at once (never waiting) — and only its answer is waited for, by t
 the reply matched to its request id. Each one moves a fence: a motion request (``energise``, ``traj``, MODE SETPOINT,
 ``teleop_prepare``, ``teleop_on``) the engine sent before it and that has not reached the board is answered and
 never sent (``busy``; a traj ``ok`` with ``detail`` 1, not executed), checked and submitted in one hold of the core's
-lock so it can never land after the stop.
+lock so it can never land after the stop. **That holds after a standstill of this process too:** the worker gets a request
+only once nothing lies behind it in the pipe (``_nothing_behind_them``). It took one up as soon as it was read, while a stop
+that came seconds later lay unread behind it, and a limp arm came under power in somebody's hands.
 
 **The stops an order knows of.** Every request that gives power or motion or clears a latch names the board's ``stops`` as the
 engine had read them, and that number goes to the board as it came, never a newer one of our own: the arm link knows of a
@@ -151,9 +153,10 @@ class ArmLink:
         self._clock = clock
         self._sleep = sleep if sleep is not None else clock.sleep
         self.frame_watch = ipc.FrameWatch()
-        self.reader = ipc.FrameReader(conn, clock, self.on_frame, self.frame_watch)
+        self.reader = ipc.FrameReader(conn, clock, self.on_frame, self.frame_watch, self._nothing_behind_them)
         self.outbound = ipc.Outbound(outbound_capacity, clock)
         self._lock = threading.RLock()
+        self._read = []                     # requests with more in the pipe behind them; the IPC reader's alone
         self._requests = collections.deque()
         self._requests_ready = threading.Condition(self._lock)
         self._in_request = False
@@ -379,7 +382,7 @@ class ArmLink:
         """A request as it arrives (the IPC reader). STOP, TORQUE_OFF, MODE HOLD and ``teleop_off`` are handled here
         and now, never behind another request: teleop ends, the command goes onto the board client's priority lane,
         and only its answer is waited for (``finish_priority``). Every other request queues for the worker, with the
-        fence it arrived under."""
+        fence it arrived under, as soon as nothing lies behind it."""
         name = ipc.OP_NAMES.get(op)
         if name == "mode":
             try:
@@ -396,9 +399,15 @@ class ArmLink:
         elif name in _STOP_CLASS:
             self._stop_class(req, name, payload)
             return
-        with self._lock:
-            self._requests.append((req, op, payload, self._fence, self.reader.empty_ns))
-            self._requests_ready.notify()
+        self._read.append((req, op, payload, self._fence, self.reader.empty_ns))
+
+    def _nothing_behind_them(self) -> None:
+        """The pipe is empty: no stop lies in it that would overtake the requests that were read."""
+        if self._read:
+            with self._lock:
+                self._requests.extend(self._read)
+                self._requests_ready.notify()
+            self._read.clear()
 
     def _stop_class(self, req: int, name: str, payload: bytes) -> None:
         """One stop-class request (see ``_on_request``). In one hold of the core's lock: the fence moves (a motion

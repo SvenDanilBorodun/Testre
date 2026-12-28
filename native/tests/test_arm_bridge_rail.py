@@ -121,7 +121,7 @@ def test_a_refused_message_is_one_notice_and_shuts_the_rail(rig, code):
     rig.link.answer("trajectory", code)
     for _ in range(3):
         say(rig, (0.5, START))
-    assert len(rig.asked("energise", "mode")) == 1, "the answer is there when it is sent, and the other two went nowhere"
+    assert len(rig.asked("energise", "mode", "stop_on_path")) == 1, "the answer is there when it is sent, and the other two went nowhere"
     said = f"{ours.PIECE_LOST_DE if code == 'link_stale' else sentence(code)}"
     assert rig.notices() == [ours.over(said)] and rig.state("failed")["message"] == ours.over(said)
     assert rig.bridge.rail.shut_de == ours.over(said)
@@ -319,12 +319,19 @@ LATCHES = sorted(wire.BITS["latch"])
 IN_A_RUN = sorted(set(LATCHES) - {"link_lost", "teleop_lost", "restart_hold"})   # the first two belong to other modes
 
 
+def nothing_but_the_stop(rig, before: list) -> None:
+    """The card says that the robot is not activated, and so does the board hear it (``Rail.take_back``)."""
+    time.sleep(0.4)
+    after = rig.asked()
+    assert after[:len(before)] == before and set(after[len(before):]) == {("stop_on_path", ())}
+
+
 def ended_once(rig, reason_de: str, begun: float, before: list) -> None:
     rig.until(lambda: rig.server.ends)
     at, thread, reason, how = rig.server.ends[0]
     assert at - begun < 1.0 and thread.startswith("ThreadPoolExecutor")
     assert (reason, how) == (reason_de, "robot_error")
-    nothing_more(rig, before)                    # no setpoint, no mode, no clear_latch, and nothing of the tick's last row
+    nothing_but_the_stop(rig, before)            # no setpoint, no mode, no clear_latch, and nothing of the tick's last row
     assert len(rig.server.ends) == 1 and reason_de in rig.notices()
 
 
@@ -336,7 +343,7 @@ def test_a_setpoint_lost_latch_ends_the_cloud_run_once_in_german(rig):
     ended_once(rig, ours.CLOUD_ARM_LINK_LOST_DE, begun, before)
     assert rig.state("failed")["message"] == ours.over(texts_de.sentence("setpoint_lost"))
     rig.link.latch("setpoint_lost")
-    nothing_more(rig, before)
+    nothing_but_the_stop(rig, before)
     assert len(rig.server.ends) == 1
 
 

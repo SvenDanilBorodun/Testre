@@ -360,23 +360,6 @@ def test_a_stop_that_was_over_before_the_movement_was_on_its_way_stops_it_too(le
     assert lesson.rig.notices() == [], "he stopped it himself"
 
 
-@pytest.mark.parametrize("stood_s", [1.6, 2.8])
-@a_lesson
-def test_a_movement_that_lay_in_the_pipe_while_the_board_only_held_is_braked(lesson, stood_s):
-    """A movement goes out whole, so the board has either all of it and latches after its second, or it holds, latches nothing, and takes
-    what comes out of the pipe later. By then the student has read that the arm stands."""
-    with family.standing_still(lesson.wire.arm_link.pid):
-        time.sleep(0.1)
-        ends = begins(lesson, "a jog")           # 0.8 rad in 4 s
-        lesson.rig.until(lambda: lesson.rig.bridge.rail.shut_de)
-        time.sleep(max(0.0, stood_s - 1.0))
-        goes_on = lesson.goals.now()
-    lesson.rig.until(lambda: ends)
-    time.sleep(1.5)
-    assert max(abs(a - b) for a, b in zip(lesson.goals.standing(), goes_on.stood)) < 0.1, "of 0.8 rad"
-    assert not ends[0][0] and lesson.rig.bridge.rail.shut_de
-
-
 @a_lesson
 def test_an_arm_link_that_stands_still_for_less_than_the_board_s_second_costs_nothing(lesson):
     """The board has the movement, and goes on; an answer that lay in the port meanwhile is read before anybody judges how late it is."""

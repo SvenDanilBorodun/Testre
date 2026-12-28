@@ -352,7 +352,7 @@ def test_a_run_that_is_being_ended_asks_the_board_for_nothing_more():
         for _ in range(4):
             rig.server.rail.publish(message([(0.0, START)]))
             time.sleep(0.1)
-        assert [asked for asked in rig.asked("energise")] == [("mode", ("setpoint",))]
+        assert rig.asked("energise", "stop_on_path") == [("mode", ("setpoint",))]
 
 
 def test_a_message_of_a_run_that_is_no_cloud_run_goes_nowhere():

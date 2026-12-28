@@ -68,18 +68,19 @@ def past_the_tower() -> list:
 
 @pytest.mark.parametrize("where", ["at the tower", "in the table"])
 def test_a_refused_glide_calls_no_link_method_and_keeps_torque(tower, where):
+    """But for the stop that is due whenever the card says that the robot is not activated: this arm stands."""
     pose = past_the_tower() if where == "at the tower" else INTO_THE_TABLE
     sentence = driver().TOWER_GLIDE_REFUSAL_DE if where == "at the tower" else driver().BOOT_HOME_FLOOR_REFUSAL_DE
     with rig_at(pose) as rig:
         rig.ready()
         rig.link.latch("stop_key")
         rig.until(lambda: rig.states[-1]["state"] == "failed")
-        before = rig.asked()
+        before = rig.asked("stop_on_path")
         assert rig.activate().success, "the way home is judged after the press was answered"
         rig.until(lambda: rig.states[-1]["message"] == sentence)
         assert rig.states[-1]["state"] == "failed"
         time.sleep(0.2)
-        assert rig.asked() == before, "the latch stands: no program moves an arm that no activation has freed"
+        assert rig.asked("stop_on_path") == before, "the latch stands: no program moves an arm that no activation has freed"
         now = rig.bridge.readings.newest
         assert now.torqued and now.latches == {"stop_key"} and list(now.position) == pytest.approx(pose)
 

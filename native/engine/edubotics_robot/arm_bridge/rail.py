@@ -19,6 +19,13 @@ and the board has up to 17 s of the path in hand when the cable is back. And a s
 movement whose sender has its number and has not asked yet reaches the arm BEHIND the stop, and nothing but its answer tells when that
 is over. The board brakes along the path, and a second stop does not disturb it.
 
+**What a student has read is over moves nothing any more** (``take_back``). Whoever asks and hears no answer in time gives up, and the
+order may lie in the pipe of an arm link that stands still: a movement, a way home, a torque-on. When that goes on, the board does as it
+was told, for it has only held and has counted no stop. No reading shows it in time, for the old ones come first. So a stop is due as
+soon as the rail is shut, whatever the last reading says, and ``watch`` asks for it until any answer but ``busy`` comes: the arm link
+sends nothing to the board that was asked for before a stop it has received. **It never meets the next press.** It is asked for in the
+turn at the board, and whoever asks for something new there while one is due puts it in front (``_asks``), and is done with it.
+
 **Shut** is the rail from the start, from an interruption (``interrupted`` with ``shut_de``) and whenever the card says that the
 robot is not activated (``shut``), until the way home of an activation has gone through (``open``), and while a way home has the
 arm (``claim``). So nothing of the node's moves the arm of a
@@ -39,10 +46,10 @@ whose answer was lost counts as entered (SPEC-B §8.12): the board may stand in 
 ``mode('hold')`` from the 20 Hz watch, asked again until the board has answered. What a run has left on its way here is
 dropped: only its rows come through the queue.
 
-``_lock`` is the turn at the board: a movement, a way home, a change of mode, a setpoint and a torque-on (``turn``) are asked for one
-after the other, for the board stops what it runs for a torque-on and says nothing. Whoever looks whether a movement is under way
-does so in his turn, or one goes out between the look and the request. Not in it: the student's „off“ and ``brake``, which wait for
-nobody, for the arm link lets them overtake and sends no older movement behind them, and the clearing of a latch, before which
+``_lock`` is the turn at the board: a movement, a way home, a change of mode, a setpoint, a torque-on (``turn``) and the stop that is due
+are asked for one after the other, for the board stops what it runs for a torque-on and says nothing. Whoever looks whether a movement
+is under way does so in his turn, or one goes out between the look and the request. Not in it: the student's „off“ and ``brake``, which
+wait for nobody, for the arm link lets them overtake and sends no older movement behind them, and the clearing of a latch, before which
 ``claim`` has ended the motions. It is held for as long as a request takes, so the link's own thread, which brings the answer, never
 waits for it: ``interrupted`` only sets what the others look at. ``_numbers`` is held for the lines that count, and never over a wait.
 
@@ -130,6 +137,7 @@ class Rail:
         self._movement = 0                   # … that was one
         self._braked = 0                     # … that was told to stop by whoever sent it
         self._told = 0                       # how often the board was told to
+        self._due = False                    # a stop is, behind what was asked for until now
         # The number of the last interruption, and why the motion is over. The start is none: it has a number nobody ever had.
         self._closed = (-1, texts_de.NOT_ACTIVATED_DE)
         self._opened = -2                    # … of the way home whose activation has gone through
@@ -201,6 +209,12 @@ class Rail:
         way home that begins after this. An interruption that still stands keeps its number, and this one is none of its own."""
         with self._numbers:
             self._closed = self._closed[0] if self.is_interrupted else next(self._changes), why_de
+        self.take_back()
+
+    def take_back(self) -> None:
+        """Whoever has asked the board for something until now has given it up, and a student reads so: none of it moves the arm any
+        more or puts it under power, also when it still lies in the pipe. From any thread, and it waits for nobody."""
+        self._due = True
 
     @contextlib.contextmanager
     def turn(self, within_s: float):
@@ -213,12 +227,21 @@ class Rail:
             if mine:
                 self._lock.release()
 
+    @contextlib.contextmanager
+    def _asks(self):
+        """The turn of who asks for something new. A stop that is due goes first: behind this it would meet it."""
+        with self._lock:
+            if self._due:
+                self._due = False
+                self._link.stop_on_path()
+            yield
+
     # ── in the thread of whoever sent it ───────────────────────────────────
     def at_once(self, message) -> bool:
         """A movement. ``False``: a row of a cloud run, for the queue."""
         if self._inferring():
             return False
-        with self._lock:
+        with self._asks():
             self._leave_the_run()                # one that has just ended may have left the board in its setpoint mode
             lost = self._hand_over(message)
         if lost is not None:
@@ -280,7 +303,7 @@ class Rail:
 
     # ── the rail's own group ───────────────────────────────────────────────
     def on_row(self, message) -> None:
-        with self._lock:
+        with self._asks():
             if self._inferring():
                 self._set(message)
 
@@ -308,14 +331,18 @@ class Rail:
 
     # ── the bridge's other callbacks ───────────────────────────────────────
     def watch(self) -> None:
-        """20 times a second: the board leaves the setpoint mode of a run that is over, and an interrupted motion ends for the board as
-        well, as soon as it can be told and until it does."""
-        if self._entered is not None and not self._inferring():
-            with self._lock:
-                self._leave_the_run()
+        """20 times a second: the board leaves the setpoint mode of a run that is over, and what is over ends for the board as well, as
+        soon as it can be told and until it does."""
         reading = self._readings.now(FRESH_S)
         if self.is_interrupted and reading is not None and reading.state == "moving":
-            self._link.stop_on_path()
+            self.take_back()
+        if self._due or self._entered is not None and not self._inferring():
+            with self._lock:
+                self._leave_the_run()
+                if self._due:                    # else whoever had the turn before has put it in front of his own
+                    self._due = False            # before it is asked: what is given up while this waits needs one more
+                    if self._link.stop_on_path().code == "busy":
+                        self._due = True
 
     def _leave_the_run(self) -> None:
         if self._entered is None or self._inferring() or self.in_setpoint and self._link.mode("hold", None).code == "busy":
@@ -325,7 +352,7 @@ class Rail:
     def claim(self, since: int, over_de: str = "", why_de: str = texts_de.NOT_WHILE_ACTIVATING_DE) -> int:
         """The arm is a way home's, or the leader's, until ``release``: nothing of the node's reaches it, and no movement of it is on its
         way any more. ``over_de``: one of the node's motions was, and it is over. The number everything newer is told apart by."""
-        with self._lock:
+        with self._asks():
             self._claims, self._why_claimed = self._claims + 1, why_de
             return self._new(over_de, since)
 
@@ -355,7 +382,7 @@ class Rail:
         It goes by what the board says of its mode, and not by what ended the last run: a cable that is out ends one here at once, and
         there only after a second without a heartbeat. Back before that, the board stood in its setpoint mode for good and refused each
         way home."""
-        with self._lock:
+        with self._asks():
             if self._readings.newest.state == "setpoint" and not self._inferring():
                 self._link.mode("hold", None)
             if self.generation != since:

@@ -85,7 +85,7 @@ def test_a_stop_during_the_torque_on_is_not_wiped_out(what, standing):
         answer = rig.activate()
         assert not answer.success and answer.message == ours.OVERTAKEN_DE or answer.success
         time.sleep(0.6)
-        assert whats(rig) == ["energise"], "neither cleared nor moved"
+        assert [asked for asked in whats(rig) if asked != "stop_on_path"] == ["energise"], "neither cleared nor moved"
         assert what in rig.bridge.readings.newest.latches and unwell(rig) == ours.over(fake_link.sentence(what))
 
 
@@ -95,7 +95,7 @@ def test_a_student_who_lets_go_while_a_press_waits_for_the_torque_has_a_limp_arm
         rig.link.meanwhile("energise", lambda: switch(rig, False))
         rig.activate()
         time.sleep(0.6)
-        assert whats(rig) == ["energise", "torque_off"], "the off was first at the board, so the torque-on is not sent any more"
+        assert whats(rig) == ["energise", "torque_off", "stop_on_path"], "the off was first at the board, so the torque-on is not sent any more"
         assert rig.bridge.readings.newest.state == "limp" and rig.state("idle")["message"] == ours.ARM_IS_LIMP_DE
 
 
@@ -218,7 +218,8 @@ def test_a_press_goes_on_when_the_board_did_it_and_only_the_answer_is_lost(what)
         rig.link.lose(what)
         assert rig.activate().success
         rig.state("active")
-        assert whats(rig) == ["energise", "clear_latch", "trajectory"]
+        time.sleep(0.3)
+        assert whats(rig) == ["stop_on_path", "energise", "clear_latch", "trajectory"], "the stop is the key's, and none lies behind the press"
         assert max(abs(a - b) for a, b in zip(rig.bridge.readings.newest.position, [0.0, 0.64, 0.64, 0.0, 0.0, 0.9])) < 0.02
 
 

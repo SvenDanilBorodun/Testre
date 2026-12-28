@@ -1,7 +1,7 @@
 # 2026-12-28 — The V1 in its own pictures
 
 - **What.** On a V1 the Aufnahme's warm-up and reset and the collision window draw the V1 now, and Vormachen has a glyph for its leader (spec C, C5-09, RC-9). Until now those places stayed empty: a V1 is never shown an OMX.
-- **The maker came along, small.** The script that made the OMX's pictures was never in the repository. What the V1's need is `tools/frontend-harness/v1_pictures.py` and `scene.js`: any Chromium, drawing on the processor, no Vite and no Playwright. Given the OMX's old scenes, it draws the shipped OMX pictures again, on average within one step of 255 per colour, so the two robots stand in the same light. Four runs gave the same bytes.
+- **The maker came along, small.** The script that made the OMX's pictures was never in the repository. What the V1's need is `tools/frontend-harness/v1_pictures.py` and `draw.js`: any Chromium, drawing on the processor, no Vite and no Playwright. Given the OMX's old scenes, it draws the shipped OMX pictures again, on average within one step of 255 per colour, so the two robots stand in the same light. Four runs gave the same bytes.
 - **The leader's CAD stays out.** The repository is public; the tool is told the folder and takes the triangles and the axes from there. The leader becomes a URDF with the V1's own joint names, so one pose is the pose of both arms, as in a lesson.
 - **The warm-up shows the leader in its holder.** A V1's leader has no force and falls when it is let go. Drawn alone in the Grundstellung it would stand as no pupil ever sees it. At the reset the holder is away: there the arm is in the hand.
 - **It stands on the robot's right.** The OMX's picture has its leader behind the robot on the left, and there the V1 has its camera tower.

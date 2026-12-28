@@ -120,7 +120,7 @@ def scenes():
 
 PAGE = b"""<!doctype html><script type="importmap">{"imports": {"three": "/npm/three/build/three.module.js",
 "three/examples/": "/npm/three/examples/", "urdf-loader": "/npm/urdf-loader/src/URDFLoader.js"}}</script>
-<script type="module">import('/scene.js').catch((e) => fetch('/done', {method: 'POST', body: JSON.stringify({failed: String(e.stack)})}))</script>"""
+<script type="module">import('/draw.js').catch((e) => fetch('/done', {method: 'POST', body: JSON.stringify({failed: String(e.stack)})}))</script>"""
 
 
 def draw(scene, leader, chrome):
@@ -131,7 +131,7 @@ def draw(scene, leader, chrome):
     class Answers(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             top, _, rest = self.path[1:].partition("/")
-            file = folders[top] / rest if top in folders else HERE / "scene.js"
+            file = folders[top] / rest if top in folders else HERE / "draw.js"
             if top in ("", "scene.json"):
                 kind, body = ("application/json", json.dumps(scene).encode()) if top else ("text/html", PAGE)
             elif file.is_file():

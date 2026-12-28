@@ -291,8 +291,9 @@ def test_a_line_longer_than_the_bound_ends_the_channel():
     reader.join(CHANNEL_BOUND_S)
     assert not reader.is_alive() and lines == [], "an over-long line did not end the channel"
     child.close()
+    sender.join(CHILD_TIMEOUT_S)                 # it writes a long message in two pieces: closed between them, its own end is no OSError
+    assert not sender.is_alive(), "the reader's end is gone, and the sender still writes"
     parent.close()
-    sender.join(CHILD_TIMEOUT_S)
 
 
 def _quietly(call, *args, **kwargs) -> None:

@@ -56,9 +56,16 @@ def _memory() -> int:
         statistics = (ctypes.c_size_t * 4)()                # malloc_statistics_t: its second word is size_in_use
         ctypes.CDLL(None).malloc_zone_statistics(None, statistics)
         return statistics[1]
-    import psutil                                           # part of the native stack, the only one that runs there
+    from ctypes import wintypes
 
-    return psutil.Process().memory_info().private
+    class Counters(ctypes.Structure):                       # PROCESS_MEMORY_COUNTERS_EX: its last word is PrivateUsage
+        _fields_ = [("cb", wintypes.DWORD), ("page_faults", wintypes.DWORD), ("sizes", ctypes.c_size_t * 9)]
+    kernel32, counters = ctypes.WinDLL("kernel32"), Counters()
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.K32GetProcessMemoryInfo.argtypes = (wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD)
+    if not kernel32.K32GetProcessMemoryInfo(kernel32.GetCurrentProcess(), ctypes.byref(counters), ctypes.sizeof(counters)):
+        raise ctypes.WinError()
+    return counters.sizes[8]
 
 
 def too_much(before: Held) -> str:

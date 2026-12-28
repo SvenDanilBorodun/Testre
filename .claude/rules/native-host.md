@@ -82,6 +82,6 @@ _Spec C, C4-12a: the native app's own window. Its table of states, its two waits
 
 ## Its end, for whoever started it
 
-- **Exit 0 and 3 have said what there was to say; any other code is an end nobody spoke of** (`__main__.py`): C7-01's launcher then says one sentence and offers to open the app again, never by itself. The next start waits for the station and writes into `host.log` that the last window did not come to its own end (`HostLock.last_ended_badly`) and the crash report `faulthandler` wrote, which on Windows also names errors that were caught; the student reads of it only what they wait for.
+- **Exit 0 and 3 have said what there was to say; any other code is an end nobody spoke of** (`__main__.py`): the launcher then says one sentence and offers to open the app again, never by itself (`native-packaging.md`). The next start waits for the station and writes into `host.log` that the last window did not come to its own end (`HostLock.last_ended_badly`) and the crash report `faulthandler` wrote, which on Windows also names errors that were caught; the student reads of it only what they wait for.
 - **No address, no key and no event's text in a line of the log.** `host.log` goes through `protokoll.py`'s rules.
 - Links are opened by `os.startfile` in `external_links.py` alone, the fence's one exception (`test_spawn_child.py`), and never on the window's thread.

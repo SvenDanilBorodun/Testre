@@ -53,7 +53,7 @@
  *   drags round-robin types whose names average 22.7 characters. What drives
  *   the cost is the NAME LENGTH, and those two figures stand — but the set
  *   they were attributed to did not: there are **39** real `edubotics_*`
- *   types, not 47 (counted from `blocks/*.js`, and the same 39 are exactly
+ *   types, not 47 (counted from `blocks/*.js`, and the same 39 were exactly
  *   the server's `STATEMENT_HANDLERS | VALUE_EVALUATORS | HAT_BLOCK_TYPES`
  *   keys), averaging **21.2** characters. So the real per-drag cost sits a
  *   little under the measured 25.7.

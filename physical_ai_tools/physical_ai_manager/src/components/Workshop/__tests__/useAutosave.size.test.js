@@ -58,6 +58,24 @@ function storedState() {
   return idb.set.mock.calls[0][1].state;
 }
 
+describe('the mark of the draft', () => {
+  it('is written at once when it changed, but not before the stored draft was read', async () => {
+    let read;
+    idb.get.mockImplementationOnce(() => new Promise((resolve) => { read = resolve; }));
+    idb.set.mockClear();
+    blocklyState.current = { blocks: { blocks: blocksOfSize(1) } };
+    const workspace = fakeWorkspace();
+    const about = () => ({ unsaved: false, savedAt: 5 });
+    const props = { workspace, scopeKey: 'student-1', about, onRestore: vi.fn() };
+    const { rerender } = renderHook((more) => useAutosave({ ...props, ...more }), { initialProps: { changed: 1 } });
+    rerender({ changed: 2 });
+    expect(idb.set).not.toHaveBeenCalled();
+    await act(async () => { read(undefined); });
+    rerender({ changed: 3 });
+    expect(idb.set.mock.calls.map(([, draft]) => [draft.unsaved, draft.savedAt])).toEqual([[false, 5]]);
+  });
+});
+
 describe('autosave size cap', () => {
   beforeEach(() => {
     idb.get.mockClear();

@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-27",
+ "reason": "a held arm goes on from its goals and not from its reading, gets no torque-on, and a place saved on it is what it was told (C6-01, the checker's sinking arm); a step back from past an end is as long as asked for every joint",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: paths added ['native/tests/test_held_arm.py']",
+  ".claude/rules/native-arm-bridge.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/studio-mode-arbiter.md: paths added ['physical_ai_tools/physical_ai_server/test/test_workshop_capture_pose.py', 'physical_ai_tools/physical_ai_server/test/test_workshop_jog.py']",
+  ".claude/rules/studio-mode-arbiter.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/workflow/handlers/destinations.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/trajectory_builder.py']",
+  ".claude/rules/studio-mode-arbiter.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

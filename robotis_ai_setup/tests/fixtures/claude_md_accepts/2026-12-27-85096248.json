@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-27",
+ "reason": "a jog's step ends at the joint's end and is not refused by a tick",
+ "changes": [
+  ".claude/rules/studio-mode-arbiter.md: mentions added ['native/bench/lib/hat_bars.py']",
+  ".claude/rules/studio-mode-arbiter.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

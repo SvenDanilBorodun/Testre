@@ -50,6 +50,23 @@ class Mutex:
         self.taken = ctypes.get_last_error() in (183, 5)             # ERROR_ALREADY_EXISTS, or not ours to open
 
 
+def somebody_has_the_name() -> bool:
+    """Whether a host runs in this Windows session, of whatever account. Asked without taking the name."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenMutexW.restype = wintypes.HANDLE
+    kernel32.OpenMutexW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    if handle := kernel32.OpenMutexW(0x00100000, False, MUTEX):      # SYNCHRONIZE
+        kernel32.CloseHandle(handle)
+        return True
+    return ctypes.get_last_error() == 5                              # another account's
+
+
 def show_the_other(within_s: float = FIND_S) -> int:
     """The window of this Windows session comes to the front: ``SHOWN``, or ``CLOSING`` when it is about to go; 0: there is none,
     or none that answers."""

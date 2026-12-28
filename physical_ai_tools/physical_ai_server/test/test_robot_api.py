@@ -48,9 +48,10 @@ _INTERPRETER_NATIVE = frozenset({
     'edubotics_while_visible',
 })
 
-# §3.4: names = pythonCodeGen.js's 32 minus `broadcast`, plus `ziel`.
+# §3.4: names = pythonCodeGen.js's 32 minus `broadcast`, plus `ziel`, plus
+# `clear_view` (owner, 2026-12-27).
 _PYTHON_SURFACE = frozenset({
-    'home', 'open_gripper', 'close_gripper', 'move_to', 'pickup', 'drop_at',
+    'home', 'clear_view', 'open_gripper', 'close_gripper', 'move_to', 'pickup', 'drop_at',
     'wait', 'replay', 'move_above', 'descend_to', 'close_on_object', 'lift',
     'grasp', 'mark_done', 'pin', 'pin_current', 'log', 'beep', 'speak', 'tone',
     'toast', 'counter_reset', 'counter_add', 'ziel', 'sees', 'count',
@@ -60,7 +61,7 @@ _PYTHON_SURFACE = frozenset({
 
 
 # 2026-09-27 (code Sammlung, O3): the code-only public surface. No block type,
-# no handler — the 32-row bijection above is untouched by it.
+# no handler — the 33-row bijection above is untouched by it.
 _CODE_ONLY_SURFACE = frozenset({'zeige'})
 
 # The asset tags the editor reads (scanner, completion, lint, hover): every
@@ -167,7 +168,7 @@ def _unread_arg_keys(call: robot_api.ApiCall) -> set[str]:
 def test_bijection_with_handler_tables():
     table_types = {c.block_type for c in robot_api.ROBOT_API}
     assert table_types == set(STATEMENT_HANDLERS) | set(VALUE_EVALUATORS)
-    assert len(robot_api.ROBOT_API) == 32
+    assert len(robot_api.ROBOT_API) == 33
 
 
 def test_every_block_type_and_name_appears_exactly_once():
@@ -196,7 +197,7 @@ def test_interpreter_native_types_have_no_row():
     assert not ({c.block_type for c in robot_api.ROBOT_API} & _INTERPRETER_NATIVE)
 
 
-def test_python_surface_is_the_32_names_of_the_spec():
+def test_python_surface_is_the_33_names_of_the_spec():
     assert {c.name for c in robot_api.ROBOT_API} == _PYTHON_SURFACE
 
 
@@ -396,7 +397,7 @@ def test_code_only_methods_are_the_zeige_row_outside_the_bijection():
     assert row.params[0].pattern == robot_api.SHOWN_NAME_RE
     assert all(p.required for p in row.params)
     # Outside the handler bijection: no block type the dispatch tables know.
-    assert len(robot_api.ROBOT_API) == 32
+    assert len(robot_api.ROBOT_API) == 33
     assert row.block_type not in set(STATEMENT_HANDLERS) | set(VALUE_EVALUATORS)
     # One namespace for the three tables: no name collides.
     names = ([c.name for c in robot_api.ROBOT_API] + [c.name for c in robot_api.INTERNAL_METHODS]

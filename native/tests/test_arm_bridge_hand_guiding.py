@@ -50,7 +50,7 @@ class World:
         from edubotics_robot.arm_bridge.torque import Services
 
         self.now, self.boot, self.booted, self.whole, self.state = 1000.0, 1, 990.0, True, "limp"
-        self.limp_by, self.position, self.latches = ITSELF, list(START), frozenset()
+        self.limp_by, self.position, self.latches, self.stops = ITSELF, list(START), frozenset(), 1000
         self.asked, self.falls, self.answer, self.unseen_for = [], {}, "ok", 0
         self.requests: list = []                 # (what, whether the arm was stiff when it was asked), the newest last
         self.before_it, self.seen_stiff, self.unconfirmed = ITSELF, False, False
@@ -60,6 +60,7 @@ class World:
         self.shown, self.unread_until = 0, 0     # the last cycle anybody heard of; until when a loss of power is news to nobody
         self.heard_at, self.finding = (lambda: self.now), (lambda: None)
         self.partial_samples, self.latch_sentence = (lambda: 0), (lambda latch: "Der Arm hat angehalten.")
+        self.stopped_sentence = lambda: "Der Arm hat inzwischen angehalten."
         patch.setattr(time, "monotonic", lambda: self.now)
         self.bridge = ArmBridge(self, SimpleNamespace(send=lambda *_, **__: None), False)
         self.bridge.power._held, self.bridge.power._tell = (lambda: True), (lambda within_s: True)
@@ -89,7 +90,7 @@ class World:
                 board_s, believed = self.now - self.booted, self.state == "hold"
                 on = self.servos.state(board_s, self.boot, 0b111111 if believed else 0)
                 self.on_sample(Sample(self.now, board_s, self.boot, self.state, believed, on, self.servos.whole, True, self.latches,
-                                      tuple(self.position), (0.0,) * 6, (0.0,) * 6))
+                                      tuple(self.position), (0.0,) * 6, (0.0,) * 6, self.stops))
                 self.seen_stiff |= self.servos.whole and not self.bridge.readings.learns
                 if self.cycle % 10 == 0:
                     self.servos.health(SimpleNamespace(board_us=board_s * 1e6, bus_missed=self.missed, bus_corrupt=0, cycle_overruns=0,
@@ -139,23 +140,27 @@ class World:
     def torque_off(self):
         return self._does("off", self._limp)
 
-    def energise(self):
-        return self._does("on", self._stiff)
+    def energise(self, stops, unless=lambda: False):
+        from edubotics_robot.arm_bridge.link_iface import Answer
 
-    def _does(self, what: str, act):
+        return Answer(True, overtaken=True) if unless() else self._does("on", self._stiff, stops)
+
+    def _does(self, what: str, act, knew=None):
         from edubotics_robot.arm_bridge.link_iface import Answer
 
         self.asked.append(what)
         answer = self.answer
         self.fall("before the board does it")
         self.cycles(1)
+        if knew not in (None, self.stops):       # the board has stopped or started since the bridge looked
+            return Answer(False, "stopped_since", "Nein.")
         if answer in ("ok", "lost, and seen", "lost, and unseen"):
             act()
             self.unseen_for = 60 if answer == "lost, and unseen" else 0
             self.cycles(1)
         self.fall("before the answer")
         self.cycles(1 if answer in ("ok", "refused") else 30)
-        if answer not in ("ok", "refused"):      # the arm link has waited 0.3 s for one and shakes hands with the board anew
+        if answer not in ("ok", "refused"):      # the arm link has waited 1 s for one and shakes hands with the board anew
             self.on_link_state(self.link_state("connecting", "absent", "busy", "Belegt."))
             self.on_link_state(self.link_state("ok", "absent", "ok"))
         if (what, answer) == ("off", "ok"):
@@ -194,7 +199,7 @@ class World:
             self.ask(what)
         elif what == "restart":                  # a board that finds its servos under power holds them
             self.cycles(3)
-            self.boot, self.booted, self.read = self.boot + 1, self.now, {}
+            self.boot, self.booted, self.read, self.stops = self.boot + 1, self.now, {}, self.stops + 1000
             self.state = "hold" if stiff else "limp"
             if not stiff:
                 self.limp_by = ITSELF
@@ -227,6 +232,7 @@ class World:
         elif stiff:                              # a limp arm shows nothing of either, and it is nothing to one
             self.loses_its_power()
             self.latches |= {{"dip": "servo_torque_lost", "five minutes": "idle_torque_off"}[what]}
+            self.stops += 1
         if what in ("restart", "reconnection"):
             self.seen_stiff = False
         self.cycles(2)

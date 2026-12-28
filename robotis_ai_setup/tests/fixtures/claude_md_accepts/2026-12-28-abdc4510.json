@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-28",
+ "reason": "Merge of the earlier product's notice, the trial's sheet and the guides (731367390) with the joined movements (53fad05de): both sides' accepted lines, 33 validator jobs",
+ "changes": [
+  ".claude/rules/native-station-supervisor.md: paths added ['native/engine/edubotics_station/legacy_product.py', 'native/tests/test_legacy_product.py', 'native/tests/test_no_wsl_invocation.py', 'docs/NATIVE-UMSTIEG.md']",
+  ".claude/rules/native-station-supervisor.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/react-station-pages.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 17 line(s) removed or changed, 17 added or changed (see git diff)"
+ ]
+}

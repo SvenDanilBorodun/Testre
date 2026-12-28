@@ -1,0 +1,15 @@
+{
+ "date": "2026-12-28",
+ "reason": "merge of tonight's main version 8af1117d8 into C7-01: both sides' rules, nothing dropped",
+ "changes": [
+  ".claude/rules/licensing.md: paths added ['native/packaging/THIRD_PARTY_NOTICES.txt', 'native/packaging/python-*-licenses.rst']",
+  ".claude/rules/licensing.md: mentions added ['native/packaging/python.pin', 'native/packaging/stage_app.py', 'native/tests/test_stage_app.py']",
+  ".claude/rules/licensing.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-host.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-packaging.md: new file",
+  ".claude/rules/native-sandbox.md: mentions added ['native/tests/test_installed_app.py']",
+  ".claude/rules/native-sandbox.md: 3 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 4 line(s) removed or changed, 5 added or changed (see git diff)",
+  "CLAUDE.md: 2 line(s) removed or changed, 3 added or changed (see git diff)"
+ ]
+}

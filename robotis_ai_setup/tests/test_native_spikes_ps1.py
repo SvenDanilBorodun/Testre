@@ -179,13 +179,15 @@ class PowerShellHygiene(unittest.TestCase):
 
     def test_every_native_call_is_followed_by_its_exit_code_check(self):
         # icacls and tar change files; the very next line judges $LASTEXITCODE (EAP Continue never throws).
+        seen = set()
         for path in _ps1_files():
             lines = _read(path, "utf-8-sig").splitlines()
             calls = [i for i, line in enumerate(lines) if re.search(r"& (icacls|tar)\.exe ", line)]
-            self.assertTrue(calls, "both scripts unpack the interpreter with tar.exe")
+            seen.update({path} if calls else ())
             for i in calls:
                 with self.subTest(file=_rel(path), line=i + 1):
                     self.assertRegex(lines[i + 1], r"^\s*if \(\$LASTEXITCODE -ne 0\) \{ throw ")
+        self.assertLessEqual({_HARNESS, _KIT}, seen, "both scripts unpack the interpreter with tar.exe")
 
     def test_the_kit_refuses_an_administrator(self):
         text = _read(_KIT, "utf-8-sig")

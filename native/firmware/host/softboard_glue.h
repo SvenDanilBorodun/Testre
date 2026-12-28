@@ -14,7 +14,7 @@
 #include "bp_hal.h"
 #include "monitor.h"
 
-#define BP_SB_VIEW_WORDS 17
+#define BP_SB_VIEW_WORDS 18
 
 typedef int64_t (*bp_sb_now_fn)(void);
 typedef void (*bp_sb_write_fn)(const uint8_t *data, size_t n);

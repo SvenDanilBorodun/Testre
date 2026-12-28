@@ -221,10 +221,13 @@ def test_a_mat_far_from_the_plate_is_the_mat_misplaced_refusal(kind):
 
 
 @pytest.mark.parametrize('kind', KINDS)
-def test_two_raised_cards_are_the_mat_not_flat_refusal(kind):
+def test_raised_cards_are_left_out_and_too_many_are_the_mat_not_flat_refusal(kind):
     kit, opt = _quiet(kind)
     ids = sorted(kit.spec['mat_tags_f'])
     result = _skip(kind, kit, opt, 1, hidden=np.zeros(len(ids), bool), lift={ids[2]: 0.006, ids[9]: 0.006})
+    assert result.ok and result.readings['tags_used'] == len(ids) - 2, result.readings
+    lift = {t: 0.006 + 0.004 * (i % 3) for i, t in enumerate(ids[1::2])}
+    result = _skip(kind, kit, opt, 1, hidden=np.arange(len(ids)) >= 10, lift=lift)
     assert not result.ok and result.code == 'mat_not_flat', result.readings
     assert result.message_de == T.SKIP_MAT_NOT_FLAT_DE and 'Arm-Check' not in result.message_de
 

@@ -66,7 +66,7 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
     + '(Abweichung {mm} mm). Bitte Turm und Objektiv prüfen und danach den Arm-Check starten.',
   mat_moved: 'Matte verschoben – automatisch nachgeführt.',
   camera_followed: 'Kamera leicht verschoben – automatisch nachgeführt.',
-  tag_dropped: 'Ein Marker der Matte liegt nicht flach und wurde nicht verwendet.',
+  tag_dropped: 'Mindestens ein Marker der Matte liegt nicht flach und wurde nicht verwendet.',
   zone_outside_window:
     'Ein Teil des Arbeitsbereichs liegt außerhalb des Bildausschnitts, den eine Aufnahme speichert. '
     + 'Würfel ganz am äußeren Rand sind in Aufnahmen nur teilweise zu sehen.',

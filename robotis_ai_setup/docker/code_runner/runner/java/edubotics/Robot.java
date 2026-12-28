@@ -63,6 +63,11 @@ public final class Robot {
         RpcClient.call("home", new Object[] {}, "call");
     }
 
+    /** Fährt den Arm aus dem Bild der Turm-Kamera; der Greifer bleibt, wie er ist. Sonst verdeckt der Arm einen Teil der Matte, und was dort liegt, sieht der Roboter nicht. Am besten direkt vor sees, count, find oder grasp. */
+    public static void clearView() {
+        RpcClient.call("clear_view", new Object[] {}, "call");
+    }
+
     /** Öffnet den Greifer. */
     public static void openGripper() {
         RpcClient.call("open_gripper", new Object[] {}, "call");
@@ -138,12 +143,12 @@ public final class Robot {
         RpcClient.call("lift", new Object[] {}, "call");
     }
 
-    /** Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, schließen, prüfen. Ist keines zu sehen, wird gewartet, bis eines zu sehen ist — so lange geht das Programm hier nicht weiter; Stopp beendet das Warten (im Simulator wird nicht gewartet). */
+    /** Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, schließen, prüfen. Ist keines zu sehen, wird gewartet, bis eines still im Greifbereich liegt — so lange geht das Programm hier nicht weiter; Stopp beendet das Warten (im Simulator wird nicht gewartet). */
     public static void grasp(String obj) {
         RpcClient.call("grasp", new Object[] {obj}, "call");
     }
 
-    /** Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, schließen, prüfen. Ist keines zu sehen, wird gewartet, bis eines zu sehen ist — so lange geht das Programm hier nicht weiter; Stopp beendet das Warten (im Simulator wird nicht gewartet). */
+    /** Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, schließen, prüfen. Ist keines zu sehen, wird gewartet, bis eines still im Greifbereich liegt — so lange geht das Programm hier nicht weiter; Stopp beendet das Warten (im Simulator wird nicht gewartet). */
     public static void grasp(Greifobjekt obj) {
         RpcClient.call("grasp", new Object[] {obj.name()}, "call");
     }

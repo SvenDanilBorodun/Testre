@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-28",
+ "reason": "A row saved since the draft is compared by content first: the same content is the program's own save whose answer was lost",
+ "changes": [
+  ".claude/rules/studio-editor-state.md: paths added ['physical_ai_tools/physical_ai_manager/src/utils/sameJson.js']",
+  ".claude/rules/studio-editor-state.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

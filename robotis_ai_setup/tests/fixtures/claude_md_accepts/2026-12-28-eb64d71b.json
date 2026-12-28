@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-28",
+ "reason": "C7-01: the packaging tests' own process tool has a name of its own; tools/family.py is the arm bridge's again",
+ "changes": [
+  ".claude/rules/native-packaging.md: paths removed ['native/tests/tools/family.py']",
+  ".claude/rules/native-packaging.md: paths added ['native/tests/tools/process_tree.py']"
+ ]
+}

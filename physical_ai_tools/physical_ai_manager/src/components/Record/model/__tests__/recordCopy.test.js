@@ -159,7 +159,8 @@ describe('recordCopy', () => {
   it('the camera and arm sentences read with the numbers in German', () => {
     expect(RECORD_COPY.problem.cameraSlow('scene', 11.2, 30))
       .toBe('Die Szenen-Kamera liefert nur 11,2 statt 30 Bilder pro Sekunde. Aufnehmen geht, die Videos '
-        + 'ruckeln aber. Steck die Kamera direkt am PC ein, nicht am USB-Hub.');
+        + 'ruckeln aber. Meist ist es zu dunkel: Mach mehr Licht. Hilft das nicht, steck die Kamera direkt am PC ein, '
+        + 'nicht am USB-Hub.');
     expect(RECORD_COPY.problem.cameraStalled('gripper'))
       .toBe('Die Greifer-Kamera sendet keine Bilder. Prüfe das Kabel. Hilft das nicht, starte die Umgebung neu.');
     expect(RECORD_COPY.problem.armSlow('leader', 40, 30))

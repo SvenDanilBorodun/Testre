@@ -1,0 +1,9 @@
+# 2026-12-28 — Another tab no longer costs a pupil unsaved work
+
+- **Why.** The checker of the import opened a saved program, changed it, clicked another tab and came back: the old program, marked „Gespeichert“, and the autosave held the old one too. The same after an import and for Python and Java. The page is taken down with its tab, and the page coming up fetched the row from the cloud over everything.
+- **What.** What is not saved goes into the store when the page goes down and is opened again when it comes up: the same blocks or files, Ziele, backpack and simulator table, in the same row, still „Nicht gespeichert“. Nobody is asked. A saved program is loaded as before, because somebody may have changed it at another PC. The undo history begins anew.
+- **Whose it is.** The work names its own row, so it can never be saved under another program. And it belongs to one pupil: the sign-out empties the store first and takes the page down after that, so a page hands over with the number of the pupil it came up for, and an older number is not taken.
+- **A save on its way.** The page that comes back waits for the answer. Before, a new program that was left in that moment came back without its row, and the next save made a second one; and the late answer to a pupil who had signed out put that pupil's program into the next one's page.
+- **Found while building it.** A save of the program before a „Neu“ is not a save of the new one: counted as such, the new program would have been written over the old.
+- **Proof.** 22 tests on the real page with a real unmount (15 red without the repair), 23 planted faults, and the production build in Chromium with the real tab bar and the real code editor: right in 19 points here and in the version for 2.41.18, wrong in 10 of them in 2.41.17.
+- **Left.** After a reload of the whole page a changed saved program still comes back from the autosave as a new, unsaved one.

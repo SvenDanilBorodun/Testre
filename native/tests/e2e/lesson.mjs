@@ -149,14 +149,18 @@ export async function numberIn(tile) {
   });
 }
 
-/** The tile lives: `count` pictures one after the other, each made after the last, none older than `atMostS`. The first is there within 8 s. How old
- *  they were is told, so that everybody sees how near a PC comes to the limit. */
-export async function shows(pc, tile, what, { count = 6, atMostS = 2 } = {}) {
+/** The tile lives: six pictures one after the other, each made after the last, none older than 2 s. The first is there within 8 s. `opened`: when
+ *  somebody opened the tile (`Date.now()`), for one that had shown nothing yet. How long a slow PC takes for its first picture is bounded by those
+ *  8 s; it only must not be one from before. How old they were is told, so that everybody sees how near a PC comes to the limit. */
+export async function shows(pc, tile, what, opened = null) {
   const seen = [];
   const began = Date.now();
-  while (seen.length < count) {
+  while (seen.length < 6) {
     const number = await numberIn(tile).catch(() => null);           // the picture is being changed under us
-    if (number !== null && number !== seen.at(-1)?.number) seen.push({ number, age: await pc.ask('age', { number }) });
+    if (number !== null && number !== seen.at(-1)?.number) {
+      const age = await pc.ask('age', { number });
+      seen.push({ number, age, atMost: opened && !seen.length ? (Date.now() - opened) / 1000 : 2 });
+    }
     const within = seen.length ? 20_000 : 8_000;
     if (Date.now() - began > within) throw new Error(`${what}: ${JSON.stringify(seen)} after ${within / 1000} s`);
     await new Promise((later) => { setTimeout(later, 100); });
@@ -164,8 +168,7 @@ export async function shows(pc, tile, what, { count = 6, atMostS = 2 } = {}) {
   const [first, ...later] = seen.map((each) => each.age);
   test.info().annotations.push({ type: `age of the pictures, ${what}`, description: `the first ${first.toFixed(2)} s, then ${Math.max(...later).toFixed(2)} s at the most` });
   expect(seen.map((each) => each.number), `${what}: each newer than the last`).toEqual([...new Set(seen.map((each) => each.number))].sort((a, b) => a - b));
-  expect(Math.max(...seen.map((each) => each.age)), `${what}: ${JSON.stringify(seen)}`).toBeLessThan(atMostS);
-  return seen;
+  expect(seen.filter((each) => each.age >= each.atMost), `${what}, too old: ${JSON.stringify(seen)}`).toEqual([]);
 }
 
 /** The drawn arm goes where the arm goes: while it moves, `poses` different ones, and each is one the servos were in during the last `withinS`. */

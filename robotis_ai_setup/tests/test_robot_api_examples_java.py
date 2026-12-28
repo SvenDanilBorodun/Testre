@@ -126,7 +126,7 @@ class StarterImports(unittest.TestCase):
 
     def test_the_docs_json_has_every_example(self):
         doc = json.loads(_DOCS_JSON.read_text(encoding='utf-8'))
-        self.assertEqual(len(doc['methods']), 33)
+        self.assertEqual(len(doc['methods']), 34)
         self.assertEqual([t['name'] for t in doc['types']], ['Greifziel', 'Greifobjekt'])
         for m in doc['methods']:
             self.assertTrue(m['example_java'].endswith(';'), m['name'])

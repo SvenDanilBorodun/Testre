@@ -353,7 +353,9 @@ SENTENCES = {
     # ── the browser ──
     "EduBotics braucht die „Microsoft Edge WebView2 Runtime“.": _trouble("webview2 missing"),
     "Sie fehlt auf diesem PC oder ist gesperrt.": _trouble("webview2 missing"),
-    "Bitte die IT bitten, sie zu installieren.": _trouble("webview2 missing"),
+    "Bitte im Browser nach „WebView2 Runtime herunterladen“ suchen, auf der Seite von Microsoft den „Evergreen Bootstrapper“ herunterladen und öffnen "
+    "und danach hier auf „Erneut versuchen“ klicken.": _trouble("webview2 missing"),
+    "Wer auf diesem PC nichts installieren darf, bittet die IT darum.": _trouble("webview2 missing"),
     "Die „Microsoft Edge WebView2 Runtime“ auf diesem PC ist zu alt.": _trouble("webview2 too old"),
     "Bitte die IT bitten, sie zu aktualisieren.": _trouble("webview2 too old"),
     "Die „Microsoft Edge WebView2 Runtime“ auf diesem PC antwortet nicht.": _trouble("webview2 silent"),
@@ -400,7 +402,12 @@ BOXES = {
     "NO_WINDOW_DE": ("Windows gives no window", "test_a_pc_without_a_window_says_one_sentence_in_a_box"),
     "LINK_BLOCKED_DE": ("Windows opened nothing for it", "test_a_link_never_holds_the_window_and_a_failure_is_said"),
     "LOGOFF_DE": ("a station of ours is told to end; what it saves nobody knows", "test_a_logoff_is_let_through_and_waited_for_and_a_setup_program_is_not"),
+    "SAC_BLOCKS_PILOT_DE": ("nobody signed this build, and Windows says that Smart App Control is on or may switch itself on",
+                            "test_an_unsigned_app_starts_nothing_where_smart_app_control_would_stop_it"),
 }
+# What the window never says: the self-test's words, and the launcher's (C7-01). ``test_selftest.py`` and ``test_launcher.py`` hold them.
+SELFTEST = {"IN_ORDER_DE", "WORKS_DE", "NOT_STARTED_DE", "APP_RUNS_DE", "NO_DESKTOP_DE", "PROGRAMS_SILENT_DE", "INSTALL_DAMAGED_DE", "POLICY_BLOCK_DE",
+            "VANISHED_DE", "APP_GONE_DE", "CHECK_BEGINS_DE"}
 
 
 def what_is_not_true(look: Look, screen: m.Screen) -> list:

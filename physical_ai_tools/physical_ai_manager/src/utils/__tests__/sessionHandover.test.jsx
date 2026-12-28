@@ -11,17 +11,18 @@
 // events are fired by the test, the pages and the robot plumbing are stubs.
 
 import React from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 
 import { store } from '../../store/store';
 import { setHeartbeatStatus, setTaskInfo, setTaskStatus } from '../../features/tasks/taskSlice';
-import { setUnsavedBlocklyJson } from '../../features/workshop/workshopSlice';
+import { leaveWork, setUnsavedBlocklyJson, setUnsavedOnPage } from '../../features/workshop/workshopSlice';
 import { moveToPage } from '../../features/ui/uiSlice';
 import PageType from '../../constants/pageType';
 import TaskPhase from '../../constants/taskPhases';
 import { signedOut } from '../../features/session/sessionActions';
 import StudentApp from '../../StudentApp';
+import { LOGOUT_UNSAVED_DE, signOutStudent } from '../signOut';
 
 const h = vi.hoisted(() => ({
   fire: null,
@@ -191,5 +192,41 @@ describe('the same student', () => {
     act(() => { h.fire('SIGNED_IN', sessionOf('anna', 'token-anna-3')); });
     expect(held()).toEqual(ANNAS);
     expect(h.endCloud).not.toHaveBeenCalled();
+  });
+});
+
+describe('„Abmelden" with work in Roboter Studio that is not saved', () => {
+  let asked;
+  beforeEach(() => { asked = vi.spyOn(window, 'confirm').mockReturnValue(false); });
+  afterEach(() => { asked.mockRestore(); });
+  const signsOut = () => fireEvent.click(screen.getAllByRole('button', { name: 'Abmelden' })[0]);
+  const LEFT = { workflowId: 'w', savedAt: 1, unsaved: true, saving: false, saved: false, language: '', files: null, blocklyJson: { blocks: 'annas program' }, simScene: null };
+
+  it.each([
+    ['on the page', () => store.dispatch(setUnsavedOnPage(true))],
+    ['left there before another tab', () => store.dispatch(leaveWork({ epoch: store.getState().workshop.studentEpoch, work: LEFT }))],
+  ])('asks (%s); a no changes nothing, a yes signs out', async (_where, holds) => {
+    await mountWithAnnaSignedIn();
+    act(() => { holds(); });
+    signsOut();
+    expect(asked.mock.calls).toEqual([[LOGOUT_UNSAVED_DE]]);
+    expect(h.authSignOut).not.toHaveBeenCalled();
+    expect(held()).toEqual(ANNAS);
+    asked.mockReturnValue(true);
+    signsOut();
+    expect(h.authSignOut).toHaveBeenCalledTimes(1);
+    expect(held()).toEqual(NOTHING);
+    expect(JSON.stringify(store.getState().workshop)).not.toContain('annas program');
+  });
+
+  it('asks nothing when all of it is saved, nor when the session ended by itself', async () => {
+    await mountWithAnnaSignedIn();
+    act(() => { store.dispatch(leaveWork({ epoch: store.getState().workshop.studentEpoch, work: { ...LEFT, unsaved: false } })); });
+    signsOut();
+    expect(h.authSignOut).toHaveBeenCalledTimes(1);
+    act(() => { h.fire('SIGNED_IN', sessionOf('ben')); });
+    act(() => { store.dispatch(setUnsavedOnPage(true)); });
+    await act(async () => { await store.dispatch(signOutStudent({ reload: false })); });
+    expect(asked).not.toHaveBeenCalled();
   });
 });

@@ -225,8 +225,8 @@ export const RECORD_COPY = Object.freeze({
     // The V1's leader has a supply of its own; an OMX's has none, and one that is plugged in destroys it.
     leaderStalledV1: 'Der Leader-Arm sendet keine Daten. Prüfe sein USB-Kabel und sein eigenes 6-V-Netzteil (runder Stecker).',
     cameraSlow: (role, hz, fps) => `Die ${cameraNameDe(role)} liefert nur ${numberDe(hz)} statt ${numberDe(fps)} `
-      + 'Bilder pro Sekunde. Aufnehmen geht, die Videos ruckeln aber. Steck die Kamera direkt am PC ein, '
-      + 'nicht am USB-Hub.',
+      + 'Bilder pro Sekunde. Aufnehmen geht, die Videos ruckeln aber. Meist ist es zu dunkel: Mach mehr Licht. '
+      + 'Hilft das nicht, steck die Kamera direkt am PC ein, nicht am USB-Hub.',
     armSlow: (kind, hz, fps) => `Der ${armNameDe(kind)} meldet nur ${numberDe(hz)} statt mindestens `
       + `${numberDe(fps)} Messungen pro Sekunde. Die Aufnahme kann ruckeln.`,
     timeout: 'Der Roboter hat nicht rechtzeitig geantwortet. Bitte versuch es noch einmal.',

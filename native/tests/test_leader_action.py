@@ -189,8 +189,13 @@ def rig():
         yield rig
 
 
-def spacing(items) -> list:
-    return [(b[2] - a[2]) * 1000 for a, b in zip(items, items[1:])]
+def sent_by(link) -> dict:
+    """The times of what the link reads from now on, by the ring it belongs in: 1 the arm, 2 the leader. On a busy PC its thread has few turns, and
+    then it sends less: how much there must be in a ring only this can say."""
+    sent, on_sample, on_leader = {1: [], 2: []}, link.on_sample, link.on_leader
+    link.on_sample = lambda sample: (sent[1].append(sample.arrival_s), on_sample(sample))
+    link.on_leader = lambda reading: (sent[2].append((reading.asked_s + reading.answered_s) / 2), on_leader(reading))
+    return sent
 
 
 def test_the_recorder_hears_who_leads_however_late_it_comes(rig):
@@ -218,32 +223,35 @@ def test_a_kit_without_a_leader_is_told_so():
 
 @pytest.mark.parametrize("stall", [0.3, 0.8, 1.5, 3.0])
 def test_a_stall_of_the_engine_keeps_the_spacing_and_the_values(rig, stall):
-    """The sensor thread stands still, the bridge goes on publishing. What is in the ring then lies where it was true: the
-    hand's own movement says so."""
-    recorder = rig.recorder
+    """The sensor thread stands still, the bridge goes on publishing. What is in the ring then lies where it was true, each reading of the stall at
+    its own time and none missing: the link knows when it read them, and the hand's own movement says so."""
+    from physical_ai_server.communication.capture_timeline import JOINT_HISTORY_LEN
+
+    recorder, sent = rig.recorder, sent_by(rig.link)
     rig.link.teleop("on")
     rig.until(lambda: len(recorder.ring(2)) > 60)
     recorder.holds.set()
-    time.sleep(stall)
+    begun = time.monotonic()
+    # The link goes on for as long as the engine stands. Not by the clock alone: Python's own collector stops every thread for a quarter of a second.
+    rig.until(lambda: sum(at > begun + stall for at in sent[2]) > 9)
     recorder.holds.clear()
     newest = time.monotonic()
     rig.until(lambda: recorder.ring(2)[-1][2] > newest and recorder.ring(1)[-1][2] > newest)
     leads, follower = recorder.ring(2), recorder.ring(1)
     for _, arrival, at, message in leads:
         assert arrival == at and message.points[0].positions[0] == pytest.approx(math.sin(at), abs=1e-6)
-    for items in (leads, follower):
-        burst = [space for (_, _, at, _), space in zip(items[1:], spacing(items)) if newest - min(stall, 2.4) < at < newest]
-        # The fake link's cycle is a sleep: never shorter than 10 ms, and longer on a busy PC (18 of 30 in 0.3 s at a load of 60).
-        assert len(burst) > 9 and min(burst) > 5.0, (len(burst), sorted(burst)[:5])
+    for items, told in ((leads, sent[2]), (follower, sent[1])):
+        told = [at for at in told if begun < at < newest][-(JOINT_HISTORY_LEN // 2):]      # more than the ring holds may have come since
+        assert [at for _, _, at, _ in items if told[0] - 0.002 < at < told[-1] + 0.002] == pytest.approx(told, abs=0.002)
     assert recorder.communicator.untrusted_stamps() == {}
 
 
 def test_a_leader_that_is_lost_is_heard_no_more(rig):
-    recorder = rig.recorder
+    recorder, sent = rig.recorder, sent_by(rig.link)
     rig.link.teleop("on")
     rig.until(lambda: recorder.ring(2))
     rig.link.teleop("lost", "leader_lost")
-    time.sleep(0.05)
+    rig.until(lambda: recorder.ring(2)[-1][2] > sent[2][-1] - 0.002)             # what was on its way is there
     last = recorder.ring(2)[-1][0]
     time.sleep(0.2)
     assert recorder.ring(2)[-1][0] == last

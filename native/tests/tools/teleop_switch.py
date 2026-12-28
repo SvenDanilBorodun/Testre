@@ -38,11 +38,15 @@ def _serve(bridge) -> None:
     cospin.register(node, with_node="physical_ai_server")
 
     def switch(request, response):
-        if request.data:
-            code = client.teleop_prepare().code
-            code = client.teleop_on().code if code == "ok" else code
-        else:
-            code = client.teleop_off().code
+        code = turn(client, request.data)
         response.success, response.message = code == "ok", code
         return response
     node.create_service(SetBool, SERVICE, switch, callback_group=ReentrantCallbackGroup())
+
+
+def turn(client, on: bool) -> str:
+    """The arm link's own word for how it went."""
+    if not on:
+        return client.teleop_off().code
+    code = client.teleop_prepare().code
+    return client.teleop_on().code if code == "ok" else code

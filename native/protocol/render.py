@@ -628,15 +628,16 @@ def vector_cases(data):
     log_payload = payload_of("LOG", log)
     state = payload_of("STATE", message_values(by_name["STATE"], "min", SplitMix64(3)))
     hello_ack = payload_of("HELLO_ACK", message_values(by_name["HELLO_ACK"], "mixed", SplitMix64(4)))
+    TRAJ_N = 18                          # where the count of a TRAJ's points stands
     msg_rejects = [
         ("dfu_data_513_bytes", "DFU_DATA", mrejects["bad_value"], dfu_513),
         ("dfu_data_offset_not_on_512", "DFU_DATA", mrejects["bad_value"], bytes(off_bad_payload)),
         ("dfu_data_one_byte_short", "DFU_DATA", mrejects["bad_length"], short_dfu),
-        ("traj_no_point", "TRAJ", mrejects["bad_value"], traj_payload[:14] + b"\x00\x00"),
+        ("traj_no_point", "TRAJ", mrejects["bad_value"], traj_payload[:TRAJ_N] + b"\x00\x00"),
         ("traj_61_points", "TRAJ", mrejects["bad_value"],
-         traj_payload[:14] + struct.pack("<H", 61) + traj_payload[16:24] * 61 * 2),
-        ("traj_count_disagrees", "TRAJ", mrejects["bad_length"], traj_payload[:14] + b"\x03\x00" + traj_payload[16:]),
-        ("energise_cmd_id_0", "ENERGISE", mrejects["bad_value"], b"\x00\x00\x00\x00"),
+         traj_payload[:TRAJ_N] + struct.pack("<H", 61) + traj_payload[TRAJ_N + 2:TRAJ_N + 10] * 61 * 2),
+        ("traj_count_disagrees", "TRAJ", mrejects["bad_length"], traj_payload[:TRAJ_N] + b"\x03\x00" + traj_payload[TRAJ_N + 2:]),
+        ("energise_cmd_id_0", "ENERGISE", mrejects["bad_value"], b"\x00\x00\x00\x00" + b"\x01\x02\x03\x04"),
         ("traj_cmd_id_0", "TRAJ", mrejects["bad_value"], b"\x00\x00\x00\x00" + traj_payload[4:]),
         ("log_201_chars", "LOG", mrejects["bad_value"], b"\x01\xc9" + b"a" * 201),
         ("log_count_disagrees", "LOG", mrejects["bad_length"], log_payload[:1] + b"\x05" + log_payload[2:]),
@@ -1444,7 +1445,7 @@ def render_c_header(data):
         out.append(f"        {_c_struct_name(m['name'])} {_lower(m['name'])};\n")
     out.append("    } u;\n} bp_msg_t;\n\n")
     out.append("/* ACK deadline and re-send budget of every command (appendix protocol §3.4, FX-A3). */\n"
-               "typedef struct {\n    uint8_t type;\n    uint8_t resends;\n    uint8_t plus_timeout_ms;"
+               "typedef struct {\n    uint8_t type;\n    uint8_t patience;  /* given up after this many deadlines */\n    uint8_t plus_timeout_ms;"
                "  /* 1: add the message's timeout_ms */\n    uint32_t deadline_ms;\n} bp_ack_rule_t;\n\n")
     out.append("extern const uint8_t bp_schema_hash[8];\nextern const bp_ack_rule_t bp_ack_rules[];\n"
                "extern const size_t bp_ack_rules_count;\nextern const uint8_t bp_msg_types[];   "
@@ -1727,7 +1728,7 @@ def render_c_source(data):
     out.append("const bp_ack_rule_t bp_ack_rules[] = {\n")
     for m in rules:
         a = m["ack"]
-        out.append(f"    {{BP_TYPE_{m['name']}, {a['resends']}u, {1 if 'plus_field' in a else 0}u, {a['deadline_ms']}u}},\n")
+        out.append(f"    {{BP_TYPE_{m['name']}, {a['patience']}u, {1 if 'plus_field' in a else 0}u, {a['deadline_ms']}u}},\n")
     out.append("};\nconst size_t bp_ack_rules_count = sizeof bp_ack_rules / sizeof bp_ack_rules[0];\n\n")
     out.append("const uint8_t bp_msg_types[] = {\n")
     out.append("".join(f"    BP_TYPE_{m['name']},\n" for m in board_messages(data)))
@@ -2049,7 +2050,7 @@ def render_arm_spec_h(a):
                " * watchdogs, the BOOT key, the event rates (compiled in, no wire switch: D-B10) */\n")
     for name in ("ACCELERATION_MOVING", "ACCELERATION_TELEOP", "ACCELERATION_SETPOINT", "A_STOP_TICKS_S2",
                  "T_STOP_CAP_US", "EXECUTOR_QUEUE_POINTS", "T_LINK_US", "T_STREAM_US", "T_IDLE_TORQUE_OFF_US",
-                 "T_IDLE_RETRY_US", "STOP_KEY_DEBOUNCE_CYCLES", "PROBE_RETRY_US", "SETPOINT_REFUSED_EVENT_US",
+                 "T_IDLE_RETRY_US", "SILENT_GOAL_TICKS", "STOP_KEY_DEBOUNCE_CYCLES", "PROBE_RETRY_US", "SETPOINT_REFUSED_EVENT_US",
                  "STATUS_BITS_EVENT_US", "HEALTH_WARN_TEMP_C", "HEALTH_WARN_CURRENT_RAW", "HEALTH_WARN_CURRENT_US",
                  "HEALTH_WARN_VOLTAGE_DV", "HEALTH_WARN_EVENT_US"):
         define(f"BP_{name}", getattr(a, name))

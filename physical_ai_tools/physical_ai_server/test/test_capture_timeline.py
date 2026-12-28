@@ -806,6 +806,22 @@ def test_a_real_leader_dropout_counts_and_a_server_stall_does_not():
     assert ti.gap_source() is None, ti.as_log_dict()
 
 
+def test_many_pauses_of_the_leader_hide_no_hole():
+    # A V1 with a loose leader cable: ten seconds with a reading every 0.13 s (an answer that is lost costs 0.12 s), then none for
+    # 0.4 s. The list of pauses was full after 64, and the take was kept without a word.
+    dur = 14.0
+    lea = [e for n, e in enumerate(_joint_events(dur + 1, seed=5)) if not 2.0 <= e[3] < 12.4 or (e[3] < 12.0 and n % 13 == 0)]
+    decisions, _s = _run(30.0, {'scene': _cam_events(30.0, dur + 1)}, _joint_events(dur + 1, seed=6), lea, dur,
+                         sampler=lambda fps, cameras: ct.GridSampler(fps, cameras, True))
+    ti = ct.TakeIntegrity(['scene'], 30.0, leader_stamped=True)
+    ti.reset(start_mono=1.0)
+    for d in [d for d in decisions if d['g'] >= 1.0]:
+        ti.add(d)
+        assert d['g'] > 11.9 or ti.gap_source() is None
+    assert ti.max_gap_s['leader'] == pytest.approx(0.44, abs=0.02)
+    assert ti.gap_source() == ('leader', None)
+
+
 def test_gaps_are_clipped_to_the_take_start():
     decisions, _s = _decisions_for_take(cam_gap=(0.5, 1.2))
     ti = _integrity(decisions, start=1.15, n=200)
@@ -843,8 +859,15 @@ def test_excess_repeats_warn_only_beyond_the_cameras_honest_rate():
                 'cams': {'scene': {'item': it, 'rate': 30.0, 'step': 1}},
                 'fol': (k, k / 30, k / 30, None), 'lea': (k, k / 30, k / 30, None),
                 'gaps': {}, 'lost_before': []})
-    assert ti.warning_de(2) == ('Episode 2: Die Szenen-Kamera hat zu wenige Bilder geliefert, '
-                                '9 % der Bilder sind Wiederholungen. Mehr Licht hilft oft.')
+    assert ti.warning_de(2) == ('Episode 2: Von der Szenen-Kamera fehlen 9 Bilder. Die Episode ist gespeichert. '
+                                'Passiert das oft, prüfe das Kabel der Kamera.')
+
+
+@pytest.mark.parametrize('hz', [10.0, 15.0, 20.0, 25.0])
+def test_a_camera_the_dark_has_slowed_down_is_not_called_one_that_lost_pictures(hz):
+    """The sentence once ended in „Mehr Licht hilft oft“. An even slower rate is taken off before, so it was never said in the dark."""
+    decisions, _s = _decisions_for_take(hz=hz, sampler=ct.GridSampler)
+    assert _integrity(decisions, n=240).warning_de(1) == ''
 
 
 def test_late_arm_data_warns():

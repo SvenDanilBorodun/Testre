@@ -10,7 +10,8 @@ since the first false error leaves a request under way whose buffer is gone.
 ``what``: ``read``: nothing comes, so each has to wait. ``write``: more than the line takes at once, so each has to wait. ``now and
 then``: a short write that ends at once, twenty times a second. ``gap``: no port at all: a number is given to Windows and asked for
 again, in two calls as pyserial does. ``how``: ``bare``, as pyserial is; ``kept``, as the arm link opens it; ``deaf``: every question for an
-error hears 0. ``busy``: how many other threads want their turn all the time. One line „open“, then one of JSON: how many calls, and of
+error hears 0. ``bare`` and ``kept`` also with `` between``: behind each write another call sets Windows' reason, as another thread's does that
+gets its turn just there. ``busy``: how many other threads want their turn all the time. One line „open“, then one of JSON: how many calls, and of
 the first error what pyserial made of it and when it was seen."""
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import sys
 import threading
 import time
 
-PENDING, MORE_THAN_A_PIPE_TAKES = 997, 65536 + 4096
+PENDING, TIMED_OUT, MORE_THAN_A_PIPE_TAKES = 997, 1460, 65536 + 4096
 # This program's own, whatever the arm link has. Below 1 ms Windows does not wait at all: the threads beside ask for their turn without a pause,
 # and one of them gets it between two calls often enough to be seen. At the arm link's 1 ms that did not happen once in 23 752 195 calls.
 WITHOUT_A_PAUSE_S = 0.0005
@@ -62,10 +63,29 @@ def on_a_port(name: str, baud: int, what: str, seconds: float) -> dict:
     return {"calls": calls}
 
 
+def another_call_between() -> None:
+    """What happens once in some ten thousand writes beside busy threads, behind every one: no waiting for bad luck."""
+    from serial import win32
+
+    kernel32, writes = ctypes.WinDLL("kernel32"), win32.WriteFile
+
+    def write(*given):
+        done = writes(*given)
+        kernel32.SetLastError(TIMED_OUT)
+        return done
+    win32.WriteFile = write
+
+
 def main(name: str, baud: str, what: str, how: str, busy: str, seconds: str) -> None:
     from edubotics_armlink import transport
 
-    if how == "bare":
+    how, _, between = how.partition(" ")
+    if between:
+        if how == "kept":
+            transport.keep_the_last_error()
+        transport.keep_the_last_error = lambda: None         # the port is opened with what stands here
+        another_call_between()
+    elif how == "bare":
         transport.keep_the_last_error = lambda: None
     elif how == "deaf":
         from serial import win32

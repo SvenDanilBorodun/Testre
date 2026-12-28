@@ -31,4 +31,6 @@ the real worker code of both versions against the routes: whole trainings, and o
 - The branch can be merged without a change for any school; what schools get changes with the release that builds the image, and that is the owner's word.
 - **It goes again with the first change after that release is live.** Until then it keeps the way back short: the earlier image by its variable alone, no older API.
   `test_the_earlier_trainer_goes_again` turns red at the version bump that follows the release.
+- **A handler that changes again before that must name the one production runs then**, else the API refuses every pod until the next tag.
+  `test_a_handler_that_changes_again_names_the_one_in_production_first` turns red at each change of the handler and says so.
 - The next change of the handler may do the same with its own predecessor, when the same two things hold: the words to the API and the lock are unchanged.

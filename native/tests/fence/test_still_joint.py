@@ -66,6 +66,10 @@ def recorded(root: Path, recordings: list, joints=JOINTS) -> None:
     dataset.finalize()
 
 
+def middle_one(first: np.ndarray) -> np.ndarray:
+    return min(first, key=lambda pose: np.abs(pose - np.median(first, axis=0)).max())
+
+
 @pytest.fixture()
 def worker(tmp_path, monkeypatch):
     """The trainer's own module, with the folder LeRobot looks in for a dataset."""
@@ -159,23 +163,23 @@ def test_where_every_joint_moves_a_training_gets_the_recorded_numbers(worker, tm
     for feature, numbers in before.items():
         assert {name: value.tolist() for name, value in numbers.items()} == {name: value.tolist() for name, value in after[feature].items()}
     first = np.stack([state[0] for state, _, _ in recordings])
-    middle = np.sort(first, axis=0)[(len(first) - 1) // 2]
+    middle = middle_one(first)
     assert [float(begin["episode_start_middle"][name]) for name in JOINTS] == pytest.approx(middle.tolist())
     assert [float(begin["episode_start_spread"][name]) for name in JOINTS] == pytest.approx(np.quantile(np.abs(first - middle), 0.9, axis=0).tolist())
 
 
 @pytest.mark.reference
 @pytest.mark.parametrize("number", [10, 11])
-def test_a_start_is_a_place_where_a_recording_began(worker, tmp_path, number):
-    """Half of the takes begin here and half 0.5 rad away: the middle between them is a pose nobody recorded, and nobody may be sent there."""
+def test_a_start_is_a_pose_in_which_a_recording_began(worker, tmp_path, number):
+    """Two pupils: the takes of one begin upright, of the other stretched and turned by 0.5 rad. Nobody may be sent to a pose between
+    them, nor to one with a joint of each."""
     recordings = takes(3, number)
     for n, (state, _, _) in enumerate(recordings):
-        state[0, 0] = 0.5 * (n % 2)
+        state[0, :3] = [(0.0, 0.4, 0.9), (0.5, 0.9, 0.4)][n % 2]
     recorded(tmp_path / DATASET, recordings)
     worker._prepare_statistics(DATASET, None, lambda line: None)
     stats = as_lerobot_reads_it()
-    for place, name in enumerate(JOINTS):
-        assert float(stats["episode_start_middle"][name]) in [float(state[0, place]) for state, _, _ in recordings], name
+    assert [float(stats["episode_start_middle"][name]) for name in JOINTS] in [state[0].tolist() for state, _, _ in recordings]
     assert float(stats["episode_start_spread"]["joint1"]) == 0.5
 
 
@@ -212,7 +216,7 @@ def test_the_api_finds_the_start_in_a_checkpoint_s_statistics(worker, tmp_path):
     assert statistics.name == worker.PRE_STATE_FILE
     said = model_start.of_statistics(str(statistics))
     first = np.stack([state[0] for state, _, _ in recordings])
-    middle = dict(zip(JOINTS, np.sort(first, axis=0)[(len(first) - 1) // 2].tolist()))
+    middle = dict(zip(JOINTS, middle_one(first).tolist()))
     assert set(said["dataset_start"]) == set(said["dataset_start_spread"]) == set(JOINTS)
     assert said["dataset_start"].pop("joint1") is None and said["dataset_start_spread"]["joint1"] == 1.0
     assert said["dataset_start"] == {name: pytest.approx(middle[name], abs=1e-4) for name in JOINTS[1:]}

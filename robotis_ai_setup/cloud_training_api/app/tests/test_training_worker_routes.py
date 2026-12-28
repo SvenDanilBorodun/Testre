@@ -327,6 +327,12 @@ class TheChangeOfTheTrainerImage(WorkerBase):
         the constant itself, and one wrong digit in it would refuse every pod until the release has built the next image."""
         self.assertEqual(route.EARLIER_HANDLER_SHA256, "8dbf86dcaf6fb4517464b0e0f7d893d0a5a50827f5e968a540f68ad62d0544aa")
 
+    def test_a_handler_that_changes_again_names_the_one_in_production_first(self):
+        """The test above stays green when training_handler.py changes once more after the release, and the API of that change would refuse
+        the image production runs then. So: put the hash of that image's handler into EARLIER_HANDLER_SHA256, then the new one here."""
+        self.assertEqual(_REAL_HANDLER_ACCESSOR(), "2b86f3cddfdffe5ab25da6551b0430c18f7e044e9afd777a72fe1b3d589bec02",
+                         "the handler changed again: name the one production runs in EARLIER_HANDLER_SHA256 first")
+
     async def _starts(self, handler, attempt=1):
         return await self.call("start", {"lock_sha256": LOCK, "handler_sha256": handler, "build": "b"}, attempt=str(attempt))
 

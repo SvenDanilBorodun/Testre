@@ -19,11 +19,12 @@ differently at the run, the model sees sixty spreads, and its answer for all six
 (`native/tests/fence/test_still_joint.py`): the other joints are off by 0.13 rad instead of 0.03, twice as much as an arm that does not move
 at all. With pictures, a push task trained by the pod's own command for 10,000 steps, it is 0.225 instead of 0.028 rad. No check saw it and nobody told the student.
 
-**How still a real claw is** (one OMX, five recordings on the maintainer's computer): while nobody pulls the trigger its reading spreads by 0.0000 rad in the median, 0.0003 in
-nine of ten rests and 0.0015, one step of the encoder, at the most, also while the arm moves. And it does not stand in the same place the next time: the first frames of two
-recordings lie 0.6 degrees apart in the median, 1.2 at the most. Ordering it back helps only so far: two rests at the SAME command lie 0.35 degrees apart, one pair in ten more than a
-degree, because the servo stops where friction lets it. So an ordinary start is tens of spreads off, and stays so:
-half of the starts by a third of a degree or more, three in ten by 0.6 degrees or more. The small ACT, three seeds, joints 1 to 4 (an arm that does not move: 0.064 rad):
+**How still a real claw is** (one OMX, four recordings, 160 takes, on the maintainer's computer): while nobody pulls the trigger its reading spreads by 0.0000 rad in the median, 0.0003 in
+nine of ten rests (188, of 2 to 20 seconds) and 0.0015, one step of the encoder, at the most, also while the arm moves. And it does not stand in the same place the next time: the first frames of two
+recordings lie 0.6 degrees apart in the median, 1.2 at the most. Ordering it back helps, not always: the very next
+rest at the same command is 0.6 degrees or more off in 13 of 100, any two rests at the same command in 30, because the servo stops where friction lets it. So between one and
+three starts in ten are off by enough to throw the arm. **All that holds only if nobody touches the trigger while recording.** Where it is used the claw begins ten takes in a row
+0.005 to 0.030 rad apart (median 0.012), and from 0.009 on there is no fault. No recording here has an untouched claw in a take in which the arm works. The small ACT, three seeds, joints 1 to 4 (an arm that does not move: 0.064 rad):
 
 | Claw in the recordings | trained | as recorded | 0.09° off (one step) | 0.35° | 0.6° | 1.1° |
 |---|---|---|---|---|---|---|
@@ -64,7 +65,7 @@ least 0.01 in LeRobot's own copy of the dataset on the training host, before LeR
 
 ## Consequences
 - Datasets that are on Hugging Face already profit with their next training.
-- **It touches a joint nobody used, hardly ever another one.** In the five recordings no joint's spread lies below 0.01 rad, not in ten takes in a row either (0 of 156; the smallest, joint 5, 0.011).
+- **It touches a joint nobody used, hardly ever another one.** In the four recordings no joint's spread lies below 0.01 rad, not in ten takes in a row either (0 of 96; the smallest, joint 5, 0.011).
 - A joint that moved by less than 0.01 rad on purpose still learns its movement (off by 0.0005 instead of 0.0004 rad). Only when an older model is
   continued it is off by up to 0.4 degrees at first, for about a hundred steps.
 - It reaches a school only with a new trainer image and the API that names it (Rule §3): the release decides when.

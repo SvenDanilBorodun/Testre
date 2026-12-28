@@ -5,4 +5,4 @@ file it runs in POST .../start; any other value is refused as wrong_image, but f
 one earlier handler routes/training_worker.py may name while a release changes the image.
 """
 
-TRAINING_HANDLER_SHA256 = "9570125cb19ae04ee5788e73a2b9744792b6a0b1018a4ef2b3b2f463a5135987"
+TRAINING_HANDLER_SHA256 = "2b86f3cddfdffe5ab25da6551b0430c18f7e044e9afd777a72fe1b3d589bec02"

@@ -317,3 +317,36 @@ def test_only_a_proven_state_holds_an_unsigned_build_back(tmp_path, monkeypatch,
     if build is not None:
         (tmp_path / "build.json").write_text(json.dumps(build), encoding="utf-8")
     assert smart_app_control.forbids(tmp_path) is forbids
+
+
+# ── the pupils' programs ─────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def sandbox_says(monkeypatch):
+    """A stand-in for ``edubotics_sandbox/self_test.py``, and what it was asked."""
+    from edubotics_proc import spawn
+
+    asked, python_argv = [], spawn.python_argv
+
+    def says(code: str) -> list:
+        monkeypatch.setattr(spawn, "python_argv", lambda *given: asked.append(given) or python_argv("-c", textwrap.dedent(code)))
+        return asked
+    return says
+
+
+@pytest.mark.parametrize("message", ["", "Java-Programme starten auf diesem PC nicht."])
+def test_the_sandbox_is_asked_on_its_own_folder_and_its_word_is_the_parts(sandbox_says, message):
+    detail = "java: not started ([WinError 5] 'C:\\\\Users\\\\Anna\\\\x')" if message else ""
+    asked = sandbox_says(f"import json\nprint(json.dumps({{'message': {message!r}, 'detail': {detail!r}}}))")
+    part = selftest.programs()
+    assert (part.name, part.says, part.fails) == ("programs", message, False), "programs that cannot run on a PC fail nothing"
+    assert part.details == (("java: not started ([WinError 5] '…')",) if message else ()), "and no folder of a person's is named"
+    assert asked == [("-m", "edubotics_sandbox.self_test", "--runtime", str(selftest.HOME / "sandbox"))]
+
+
+@pytest.mark.parametrize("code, says", [("import sys\nprint('it broke', file=sys.stderr)\nsys.exit(3)", "it broke"),
+                                        ("import sys, time\nprint('it hangs', file=sys.stderr, flush=True)\ntime.sleep(600)", "it hangs")])
+def test_a_sandbox_that_says_nothing_is_ended_and_said_to_be_silent(sandbox_says, monkeypatch, code, says):
+    monkeypatch.setattr(selftest, "PROGRAMS_S", 3.0)
+    sandbox_says(code)
+    assert selftest.programs() == selftest.Part("programs", texts_de.PROGRAMS_SILENT_DE, False, (says,))

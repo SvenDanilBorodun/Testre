@@ -101,6 +101,15 @@ def test_the_access_lists_have_one_home():
     assert "edubotics_proc.kit_calib --apply-installer-acl" in OURS and "edubotics_sandbox.win_acl --grant-runtime" in OURS
 
 
+def test_both_installers_let_the_container_into_its_folder_and_the_app_is_installed_without_it_too():
+    """Nobody else does, and no start looks for it: a pupil's first program has to find it there. Where it fails Python and Java do not run,
+    which the self-test says next, and the app works."""
+    body = OURS[OURS.index("function MakeItTheOne"):OURS.index("procedure CurStepChanged")]
+    for_everybody = re.sub(r"(?s)#ifdef Machine\n.*?#endif\n", "", body)
+    [grant] = [line.strip() for line in for_everybody.splitlines() if "--grant-runtime" in line]
+    assert grant.startswith("RunNew('edubotics_sandbox.win_acl --grant-runtime \"'") and "\\sandbox\"', Reason);" in grant, grant
+
+
 def test_the_pointer_moves_after_the_self_test_and_nothing_else_moves_it():
     body = OURS[OURS.index("function MakeItTheOne"):OURS.index("procedure CurStepChanged")]
     order = [body.index(step) for step in ("--apply-installer-acl", "--grant-runtime", "edubotics_host.selftest", "ReplaceLauncher", "WriteCurrent(NewFolder)", "DeleteVersions(")]

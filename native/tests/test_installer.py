@@ -26,6 +26,7 @@ import process_tree  # noqa: E402
 import small_app  # noqa: E402
 import wizard  # noqa: E402
 from edubotics_host import texts_de  # noqa: E402
+from edubotics_proc import sandbox  # noqa: E402
 
 pytestmark = pytest.mark.installer
 WITHIN_S = 180.0
@@ -154,6 +155,8 @@ def test_a_teacher_installs_starts_and_removes_it(pc):
                                                              Path(os.environ["APPDATA"], "Microsoft/Windows/Start Menu/Programs"))]
     assert all(link.is_file() for link in links)
     assert pc.starts() == "app-4.0.0"
+    given = subprocess.run(["icacls.exe", str(pc.place / "app-4.0.0" / "sandbox")], capture_output=True, text=True, check=True).stdout
+    assert sandbox.package_sid() in given or sandbox.CONTAINER_NAME in given, "no start of a program looks for the container's entry: " + given
     assert not (pc.place / "EduBotics.new.exe").exists() and not (pc.place / "current.new.txt").exists()
     old_product = pc.data.parent / "EduBotics"
     old_product.mkdir(exist_ok=True)

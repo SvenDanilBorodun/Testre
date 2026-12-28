@@ -1,0 +1,5 @@
+# 2026-12-28 — The test process stood still
+
+- **`test_a_stall_of_the_engine_keeps_the_spacing_and_the_values[0.3]` was red three times in the CI, always there and nowhere else.** Python's garbage collector: 700 tests and all that they import leave 785 000 objects standing, and a full collection stops every thread for 0.25 to 0.3 s while it looks at them. When it comes follows from the count of allocations, so it fell into the same test each time, and into another one after a merge. Shown in the CI's own order in a container, on the fake link's own thread.
+- **Each file of `native/tests` begins with a collection and a freeze now**, as the product does before its node turns: a collection takes 0 to 4 ms. The test itself waits for readings from after the stall instead of counting what came within 0.3 s, and a link that is blocked behind a full queue still turns it red.
+- **What was built on the way and thrown away**: loading two libraries before the robot tier says ready. The stop they make was real on a Mac and does not exist on Windows (`docs/KNOWN-ISSUES.md`).

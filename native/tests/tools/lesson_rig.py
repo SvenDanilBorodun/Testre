@@ -48,6 +48,7 @@ GOES_S = 10.0                            # a process that was told to end while 
 TAKES_S = 300.0                          # 3 s for two takes on a workstation
 FALLEN_BACK = (0.5836, 0.0, 1.4155, 0.5674, 0.0, 0.0)     # toward the tower: one of ``v1_limp_starts_b.json``'s refused starts
 STANDS_S = 60.0                          # an arm that was told to stop
+CLIPS_S = 1.0                            # the mat check looks at pictures of the last moment, and saw the target 0.2 s after it was gone
 
 
 class Station(station_rig.StationProcess):
@@ -337,7 +338,9 @@ class Lesson:
                 "focal_off_percent": 100 * abs(found["kb"]["f"] / kit.cam.f - 1), "poses": found["quality"]["poses_used"]}
 
     def does_clip(self, on: bool) -> None:
+        """Somebody puts the target on the claw or takes it off, and needs a moment for it: whoever looks next sees no picture from before."""
         self.target = on
+        time.sleep(CLIPS_S)
 
     def does_lead(self, on: bool) -> None:
         """Somebody takes the leader, and the arm follows it; or puts it down."""

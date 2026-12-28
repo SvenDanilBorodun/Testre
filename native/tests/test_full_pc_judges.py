@@ -2,9 +2,7 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""What the recording lessons borrow until there is the real thing (``tools/lesson_leader.py``; spec C, C4-12b): the switch of the
-teleoperation. That is true only as long as the page has none: this test is red on the day it has, and whoever brings it takes the double
-out. And what a full PC is judged by."""
+"""What the lessons on a full PC are judged by (``tools/full_pc.py``; spec C, C4-12b)."""
 
 from __future__ import annotations
 
@@ -16,22 +14,11 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "native" / "engine")]
 pytestmark = pytest.mark.depsfree
-DOUBLE = Path(__file__).resolve().parent / "tools" / "lesson_leader.py"
-
-
-def test_the_page_has_no_switch_for_the_leader_yet():
-    """The station's own word for it: „Leader-Arm“ answers that this version cannot use one (``system_api.py``)."""
-    from edubotics_station import texts_de
-
-    has_one = not hasattr(texts_de, "TELEOP_MISSING_DE")
-    assert not (has_one and DOUBLE.exists()), (
-        "The page can switch the teleoperation on now (C5-02): the recording lessons have to press that. lesson_leader.py goes, and with it "
-        "``leads`` of the rig's truth; the leader itself stays (``robot_stand``, the rig's ``--leader``).")
-    assert has_one or DOUBLE.exists(), "neither the page nor the double switches it on: what do the recording lessons prove?"
+TOOLS = str(Path(__file__).resolve().parent / "tools")
 
 
 def _phase(beats: list, *, truths=None, bare=None, moved=None, latch=0) -> dict:
-    sys.path.insert(0, str(DOUBLE.parent))
+    sys.path.insert(0, TOOLS)
     import full_pc
     from robot_stand import Truth
 
@@ -61,7 +48,7 @@ def test_what_a_full_pc_is_judged_by_sees_a_gap_and_whose_it_is():
 
 def test_an_arm_that_rests_at_a_pose_has_not_stopped():
     """The arm check rests up to 4 s at each and goes on by itself: a „Stopp“ nobody heard must not count from there."""
-    sys.path.insert(0, str(DOUBLE.parent))
+    sys.path.insert(0, TOOLS)
     import full_pc
 
     def was(moves_until: float, again_at: float, until: float) -> list:

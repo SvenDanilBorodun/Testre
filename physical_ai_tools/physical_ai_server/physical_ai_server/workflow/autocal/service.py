@@ -1335,6 +1335,8 @@ class SceneCalibration:
         with self._lock:
             if run.failure is not None or run.still_since is None or now - run.still_since < POSE1_CHECK_S - 1e-9:
                 return
+            if run.fresh.get(0, 0) <= CAPTURE_LOOKS:
+                return               # a PC that stood still has not looked: as many as _for_want_of_pictures asks of a pose
             failure = None
             if 0 not in run.captured and run.pose1_target < _ac.CAPTURE_MIN_TARGET_TAGS:
                 failure = 'foreign_target' if run.pose1_foreign > 0 else 'target_not_seen'

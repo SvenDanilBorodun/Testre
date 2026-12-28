@@ -62,7 +62,7 @@ def test_it_says_twice_a_second_what_the_driver_says(tower):
 def test_it_is_judged_once_for_an_arm_that_stands_and_never_while_one_moves(tower):
     from bridge_rig import message
 
-    tower.ready()
+    tower.free()
     last(tower)
     judged = len(tower.judged)
     time.sleep(1.2)
@@ -82,7 +82,7 @@ def test_it_is_judged_once_for_an_arm_that_stands_and_never_while_one_moves(towe
 def test_a_cloud_run_is_a_motion_too(tower):
     from bridge_rig import message
 
-    tower.ready()
+    tower.free()
     last(tower)
     judged = len(tower.judged)
     tower.server.start_a_run()

@@ -50,6 +50,8 @@ header names the detector's version.
 On Windows a test that never ends is ended from outside after half an hour (``native/tests/tools/hang_guard.py``); on POSIX
 the modules that wait import ``daten_timeout``'s fixture.
 
+No test asks anybody outside this computer (``native/tests/tools/own_computer.py``).
+
 The diagnostics (spec C, C4-01) are on only on the native stack AND where the leg names a directory in
 ``EDUBOTICS_PROOF_DIAGNOSTICS`` (the Windows leg does). Run 49104414649 printed its dots to [100%] and
 never its summary; the runner stopped it at its bound, and the details of every failure went with it.
@@ -185,6 +187,8 @@ def _native_tool(name: str):
 def pytest_configure(config):
     _rootpath.append(config.rootpath)
     _asked.extend(Path(config.invocation_params.dir, a.split('::', 1)[0]).resolve() for a in config.args)
+    if (REGISTRY.with_name('tools') / 'own_computer.py').is_file():  # the server image's smoke test has these files alone
+        config.pluginmanager.register(_native_tool('own_computer'))
     if NATIVE and sys.platform == 'win32':
         config.pluginmanager.register(_native_tool('hang_guard'))
     if part := config.getoption('--proof-part'):

@@ -7,6 +7,7 @@ import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import CloudModelList, { cloudModelRows } from '../CloudModelList';
 import { cloudCopy } from '../cloudCopy';
+import { robots } from '../../../features/cloudInference/__tests__/modelRobotCases.json';
 
 const JOBS = [
   { id: 1, status: 'succeeded', model_type: 'act', model_name: 'EduBotics-Solutions/alt', dataset_name: 'u/a', terminated_at: '2026-10-01T10:00:00Z' },
@@ -42,6 +43,27 @@ describe('CloudModelList', () => {
     expect(onSelect).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /^neu/ }));
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }));
+  });
+
+  it('a model that cannot run on this robot is disabled with its reason, before anything is asked of the cloud (C5-07)', () => {
+    const of = (id, model_name, r) => ({ ...JOBS[0], id, model_name, training_params: r && { dataset_robot_type: r.type, dataset_joint_names: r.joints, steps: 1 } });
+    const jobs = [of(1, 'eigenes', robots.v1), of(2, 'fremdes', robots.omx), of(3, 'altes', { }), of(4, 'leere', null),
+      { ...JOBS[0], id: 5, model_name: 'neues' }]; // a live row: it comes without the column until the list is read again
+    const list = (robot) => <CloudModelList jobs={jobs} loading={false} selectedId={null} disabled={false} robot={robot} onSelect={() => {}} />;
+    const { rerender } = render(list(robots.v1));
+    const open = () => screen.getAllByRole('button').filter((b) => !b.disabled).map((b) => b.textContent.slice(0, 5));
+    expect(open()).toEqual(['eigen', 'neues']);
+    const says = (name) => screen.getByRole('button', { name }).textContent;
+    expect(says(/^fremdes/)).toContain('Mit einem anderen Roboter trainiert – läuft auf diesem nicht.');
+    for (const name of [/^altes/, /^leere/]) {
+      expect(says(name)).toContain('Nicht bekannt, mit welchem Roboter es trainiert wurde – läuft auf diesem nicht.');
+    }
+    rerender(list(robots.omx)); // every old model of a school is one of an OMX that does not say so
+    expect(open()).toEqual(['fremd', 'altes', 'leere', 'neues']);
+    expect(says(/^eigenes/)).toContain('Mit einem anderen Roboter trainiert');
+    rerender(list(null)); // a robot that has not spoken shuts nothing
+    expect(open()).toHaveLength(5);
+    expect(screen.queryByText(/läuft auf diesem nicht/)).toBeNull();
   });
 
   it('every row is disabled while a Start or a run is in progress (G-3)', () => {

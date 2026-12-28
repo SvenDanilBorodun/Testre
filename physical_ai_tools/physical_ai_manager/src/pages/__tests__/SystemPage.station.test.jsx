@@ -562,6 +562,53 @@ describe('the switch of the wrist\'s camera', () => {
 
 // ── a station that does not answer ───────────────────────────────────────────
 
+describe('„Leader prüfen“', () => {
+  const HOLDER = /Lege den Leader-Arm in seine Halterung und drücke dann „Leader prüfen“\./;
+  const up = (leader = {}) => {
+    const status = statusOf('both arms');
+    return { ...status, robot_tier_up: true, environment: 'up', arm: { ...status.arm, leader: { ...status.arm.leader, ...leader } } };
+  };
+
+  it('asks the station once, and says that the leader is right', async () => {
+    answers['POST /leader/check'] = [200, { ok: true, message: 'Der Leader-Arm ist richtig eingestellt.' }];
+    begin(up());
+    expect(within(card(/Schritt A/)).getByText(HOLDER)).toBeInTheDocument();
+    await press('Leader prüfen');
+    expect(sent('/leader/check')).toHaveLength(1);
+    expect(mockToast.success).toHaveBeenCalledWith('Der Leader-Arm ist richtig eingestellt.');
+    expect(refusal()).toBeNull();
+  });
+
+  it('what is wrong stands in the arms\' card until the next press', async () => {
+    const wrong = 'Der Leader-Arm weicht an Gelenk 2 um 12 Grad ab. Bitte wende dich an deine Lehrkraft.';
+    answers['POST /leader/check'] = [409, { ok: false, message: wrong }];
+    begin(up());
+    await press('Leader prüfen');
+    expect(within(card(/Schritt A/)).getByRole('alert')).toHaveTextContent(wrong);
+    answers['POST /leader/check'] = new Promise(() => {});
+    await press('Leader prüfen');
+    expect(refusal()).toBeNull();
+    expect(button('Wird geprüft …')).toBeDisabled();
+  });
+
+  it('a leader whose servos are not right is looked at again here, and its sentence is not said twice', async () => {
+    const torqued = 'Ein Servo des Leader-Arms ist bestromt.';
+    answers['POST /leader/check'] = [409, { ok: false, message: torqued }];
+    begin(up({ code: 'leader_torqued', message: torqued }));
+    await press('Leader prüfen');
+    expect(within(card(/Schritt A/)).getAllByText(torqued)).toHaveLength(1);
+  });
+
+  it('needs the environment, and a leader', () => {
+    const view = mount({ ...up(), robot_tier_up: false, environment: 'down' });
+    expect(button('Leader prüfen')).toBeDisabled();
+    expect(within(card(/Schritt A/)).getByText(/Dafür muss die Umgebung laufen\./)).toBeInTheDocument();
+    view.unmount();
+    mount(statusOf('follower only'));
+    expect(screen.queryByRole('button', { name: 'Leader prüfen' })).toBeNull();
+  });
+});
+
 describe('while the station is silent', () => {
   const env = () => card('Roboter-Umgebung');
   const silent = (name) => mount(statusOf(name), { agentReachable: false });

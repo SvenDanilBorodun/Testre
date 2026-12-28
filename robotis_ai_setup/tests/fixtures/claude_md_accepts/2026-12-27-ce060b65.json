@@ -1,0 +1,15 @@
+{
+ "date": "2026-12-27",
+ "reason": "C5-02: the leader leads the V1 in the native app; its rules, its tests and the way to it",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: paths removed ['native/tests/tools/teleop_switch.py']",
+  ".claude/rules/native-arm-bridge.md: paths added ['native/tests/test_sync_glide.py', 'native/tests/test_teleop_gates.py', 'native/tests/test_link_loss_flow.py', 'native/tests/test_leader_lesson.py']",
+  ".claude/rules/native-arm-bridge.md: mentions added ['native/armlink/edubotics_armlink/teleop.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/guarded_glide.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/safety/collision_monitor.py', 'native/bench/unmeasured.json']",
+  ".claude/rules/native-arm-bridge.md: 2 line(s) removed or changed, 13 added or changed (see git diff)",
+  ".claude/rules/react-station-pages.md: paths added ['physical_ai_tools/physical_ai_manager/src/components/Workshop/StationLeaderToggle.jsx', 'physical_ai_tools/physical_ai_manager/src/components/Workshop/__tests__/LeaderToggle.station.test.jsx', 'physical_ai_tools/physical_ai_manager/src/components/Workshop/__tests__/LeaderToggle.hosts.test.jsx']",
+  ".claude/rules/react-station-pages.md: 1 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/studio-mode-arbiter.md: paths added ['physical_ai_tools/physical_ai_server/physical_ai_server/guarded_glide.py', 'physical_ai_tools/physical_ai_server/test/test_guarded_glide.py']",
+  ".claude/rules/studio-mode-arbiter.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

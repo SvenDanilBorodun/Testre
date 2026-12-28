@@ -46,6 +46,8 @@ vi.mock('../robotCalls', () => ({ __esModule: true, ...robot }));
 
 // eslint-disable-next-line import/first
 import * as controller from '../controller';
+// eslint-disable-next-line import/first
+import { START_REQUEST_KEYS } from '../robotContract';
 
 function apiError(status, detail) {
   const err = new Error(detail || `HTTP ${status}`);
@@ -99,7 +101,7 @@ describe('reserve on an explicit model click', () => {
     await vi.advanceTimersByTimeAsync(800);
     await flush();
     expect(api.reserveInferenceSession).toHaveBeenCalledTimes(1);
-    expect(api.reserveInferenceSession).toHaveBeenCalledWith('jwt-student', 7);
+    expect(api.reserveInferenceSession).toHaveBeenCalledWith('jwt-student', 7, undefined);
     const s = controller.getSnapshot();
     expect(s).toMatchObject({ phase: 'reserved', sessionId: SID, trainingId: 7, summary: SUMMARY, sessionS: 1800 });
   });
@@ -212,7 +214,7 @@ describe('a GPU that did not start: the page asks again by itself (owner, round 
     await vi.advanceTimersByTimeAsync(1);
     await flush();
     expect(api.reserveInferenceSession).toHaveBeenCalledTimes(2);
-    expect(api.reserveInferenceSession).toHaveBeenLastCalledWith('jwt-student', 7);
+    expect(api.reserveInferenceSession).toHaveBeenLastCalledWith('jwt-student', 7, undefined);
     expect(controller.getSnapshot()).toMatchObject({ phase: 'reserved', sessionId: SID, trainingId: 7, summary: SUMMARY });
   });
 
@@ -479,7 +481,7 @@ describe('start', () => {
     expect(api.armInferenceSession).toHaveBeenCalledWith('jwt-student', SID);
     expect(robot.startCloudInference).toHaveBeenCalledTimes(1);
     const req = robot.startCloudInference.mock.calls[0][0];
-    expect(Object.keys(req)).toEqual(['task_info', 'session_token', 'edge_token']);
+    expect(Object.keys(req)).toEqual(START_REQUEST_KEYS);
     expect(req.session_token).toBe(CONNECT);
     expect(req.edge_token).toBe(EDGE);
     // D28 + R-21: the form with four overrides; a fractional fps is rounded
@@ -503,7 +505,7 @@ describe('start', () => {
   it('a reservation for another model is replaced first', async () => {
     await reserveVia(5);
     await controller.start({ getAccessToken: token, getTaskInfo: () => FORM, trainingId: 7 });
-    expect(api.reserveInferenceSession).toHaveBeenLastCalledWith('jwt-student', 7);
+    expect(api.reserveInferenceSession).toHaveBeenLastCalledWith('jwt-student', 7, undefined);
     expect(controller.getSnapshot()).toMatchObject({ phase: 'running', trainingId: 7 });
   });
 
@@ -794,4 +796,22 @@ describe('the scene camera the reserved model was trained with (D58)', () => {
     await flush();
     expect(controller.getSnapshot()).toMatchObject({ phase: 'idle', summary: SUMMARY, sceneCameraProfile: 'tower_v1' });
   });
+});
+
+describe('a sign-out in the moment after Start', () => {
+  it.each([['answers', () => ({ token: 'T'.repeat(43), edge_token: 'E'.repeat(30), session_s: 1800 })],
+    ['refuses', () => { throw Object.assign(new Error('410'), { status: 410 }); }]])(
+    'while the cloud still %s: no robot starts, and the next student finds the page as new (C5-07)', async (_how, says) => {
+      let lets;
+      api.reserveInferenceSession.mockResolvedValue({ session_id: SID, summary: { model_repo: 'EduBotics-Solutions/m', trained_fps: 30 } });
+      api.armInferenceSession.mockImplementation(() => new Promise((resolve) => { lets = resolve; }).then(says));
+      const started = controller.start({ getAccessToken: () => 'jwt', getTaskInfo: () => ({}), trainingId: 7 });
+      await vi.waitFor(() => expect(controller.getSnapshot().phase).toBe('arming'));
+      controller.endCloudInferenceOnLogout('jwt');
+      lets();
+      await started;
+      expect(robot.startCloudInference).not.toHaveBeenCalled();
+      expect(api.reserveInferenceSession).toHaveBeenCalledTimes(1);
+      expect(controller.getSnapshot()).toMatchObject({ phase: 'idle', sessionId: null, message: '' });
+    });
 });

@@ -19,9 +19,11 @@ and the board has up to 17 s of the path in hand when the cable is back. And a s
 movement whose sender has its number and has not asked yet reaches the arm BEHIND the stop, and nothing but its answer tells when that
 is over. The board brakes along the path, and a second stop does not disturb it.
 
-**Shut** is the rail from an interruption (``interrupted`` with ``shut_de``) until the way home of an activation has gone through
-(``open``), and while a way home has the arm (``claim``). It is worked out from two numbers: a way home opens it by its own, so
-whatever happened after that way home began keeps it shut, whoever says so first.
+**Shut** is the rail from the start, from an interruption (``interrupted`` with ``shut_de``) and whenever the card says that the
+robot is not activated (``shut``), until the way home of an activation has gone through (``open``), and while a way home has the
+arm (``claim``). So nothing of the node's moves the arm of a
+robot nobody activated (owner Q-C6). It is worked out from two numbers: a way home opens it by its own, so whatever happened after
+that way home began keeps it shut, whoever says so first.
 
 **During a cloud run** a message is one setpoint. The first one switches the board into its setpoint mode, and there it
 stays: a run that has no next action for 15 s needs nothing from here, the board holds the last one while heartbeats flow.
@@ -115,10 +117,12 @@ def setpoint_of(message):
 
 
 class Rail:
-    def __init__(self, link, readings, server, broken, alone) -> None:
+    def __init__(self, link, readings, server, broken, alone, leads=lambda: False) -> None:
         """``server()``: the node, or ``None``. ``broken(answer)``: a movement did not reach the arm, or its stop did not; in its
-        sender's thread. ``alone()``: the board has had no heartbeat for so long that it holds the arm by itself."""
+        sender's thread. ``alone()``: the board has had no heartbeat for so long that it holds the arm by itself.
+        ``leads()``: the arm follows the leader."""
         self._link, self._readings, self._server, self._broken, self._alone = link, readings, server, broken, alone
+        self._leads = leads
         self._lock, self._numbers = threading.Lock(), threading.Lock()
         self._changes = itertools.count(1)
         self.generation = 0                  # of whoever moves the arm: another one, and an older one's glide is over
@@ -126,9 +130,11 @@ class Rail:
         self._movement = 0                   # … that was one
         self._braked = 0                     # … that was told to stop by whoever sent it
         self._told = 0                       # how often the board was told to
-        self._closed = (0, "")               # the number of the last interruption, and why the motion is over
-        self._opened = 0                     # … of the way home whose activation has gone through
-        self._claims = 0                     # how many ways home have the arm to themselves
+        # The number of the last interruption, and why the motion is over. The start is none: it has a number nobody ever had.
+        self._closed = (-1, texts_de.NOT_ACTIVATED_DE)
+        self._opened = -2                    # … of the way home whose activation has gone through
+        self._claims = 0                     # how many ways home have the arm to themselves, or ways to the leader
+        self._why_claimed = ""               # … and what the last of them tells whoever sends a movement
         self._entered = None                 # the one the board went into its setpoint mode for
         self._left = None                    # the one it left that mode under by itself
         self._over = None                    # the one that is being ended: it gets nothing any more
@@ -143,6 +149,11 @@ class Rail:
     @property
     def in_setpoint(self) -> bool:
         return self._entered is not None and self._entered is not self._left
+
+    @property
+    def has_a_run(self) -> bool:
+        """The arm is a cloud run's, or the board has not left its mode yet: there it refuses every motion."""
+        return self.in_setpoint or self._inferring()
 
     def _inferring(self) -> bool:
         return bool(getattr(self._server(), "on_inference", False))
@@ -171,6 +182,11 @@ class Rail:
         return why_de if number > self._opened else ""
 
     @property
+    def refusal_de(self) -> str:
+        """Why nothing may be sent to the arm now: somebody has it, or the rail is shut. Empty: it may."""
+        return self.claimed_de or self.shut_de
+
+    @property
     def is_interrupted(self) -> bool:
         """The rail is shut, and nobody has moved the arm or asked for it since."""
         return bool(self.shut_de) and self.generation == self._closed[0]
@@ -180,11 +196,11 @@ class Rail:
         """The node has ended its last movement itself, and nobody has moved the arm since."""
         return self._braked == self.generation != 0
 
-    def says(self, why_de: str) -> None:
-        """What the card says since: a shut rail refuses with the sentence that leads out now."""
+    def shut(self, why_de: str) -> None:
+        """The card says that the robot is not activated, and this is its sentence: so nothing of the node's reaches the arm until a
+        way home that begins after this. An interruption that still stands keeps its number, and this one is none of its own."""
         with self._numbers:
-            if self.shut_de:
-                self._closed = self._closed[0], why_de
+            self._closed = self._closed[0] if self.is_interrupted else next(self._changes), why_de
 
     @contextlib.contextmanager
     def turn(self, within_s: float):
@@ -212,8 +228,8 @@ class Rail:
     def _hand_over(self, message):
         """``None``, or the answer that says why the arm does not run it."""
         stops = self._readings.stops             # before the rail is looked at
-        if self._claims:
-            return Answer(False, CLAIMED, texts_de.NOT_WHILE_ACTIVATING_DE)
+        if why_de := self.claimed_de:
+            return Answer(False, CLAIMED, why_de)
         if not self.shut_de and self._alone():
             return ALONE
         told, mine = self._told, self._new_movement()                # before it is asked: who stops it meanwhile is seen
@@ -273,7 +289,7 @@ class Rail:
         if run is None or run is self._over:
             return
         stops = self._readings.stops             # before the rail is looked at
-        row, why_de = setpoint_of(message), texts_de.NOT_WHILE_ACTIVATING_DE if self._claims else self.shut_de
+        row, why_de = setpoint_of(message), self.refusal_de
         if why_de or row is None:
             self.end(run, why_de or texts_de.CLOUD_BAD_ACTION_DE)
             return
@@ -306,11 +322,11 @@ class Rail:
             return
         self._entered = None
 
-    def claim(self, since: int, over_de: str = "") -> int:
-        """The arm is a way home's until ``release``: nothing of the node's reaches it, and no movement of it is on its way any
-        more. ``over_de``: one of the node's motions was, and it is over. The number everything newer is told apart by."""
+    def claim(self, since: int, over_de: str = "", why_de: str = texts_de.NOT_WHILE_ACTIVATING_DE) -> int:
+        """The arm is a way home's, or the leader's, until ``release``: nothing of the node's reaches it, and no movement of it is on its
+        way any more. ``over_de``: one of the node's motions was, and it is over. The number everything newer is told apart by."""
         with self._lock:
-            self._claims += 1
+            self._claims, self._why_claimed = self._claims + 1, why_de
             return self._new(over_de, since)
 
     def release(self) -> None:
@@ -318,15 +334,21 @@ class Rail:
             self._claims -= 1
 
     @property
+    def claimed_de(self) -> str:
+        """Whose the arm is, for whoever sends a movement: a way home's, or the leader's. Empty: the node's."""
+        return self._why_claimed if self._claims else texts_de.LEADER_LEADS_DE if self._leads() else ""
+
+    @property
     def claimed(self) -> bool:
-        return self._claims > 0
+        """Somebody has it by ``claim``, or it follows the leader."""
+        return bool(self.claimed_de)
 
     def open(self, generation: int) -> None:
         """An activation has gone through whose way home had this number."""
         self._opened = generation
 
-    def glide(self, points, since: int, stops: int):
-        """``(its generation, None)`` or ``(None, why not)`` for the bridge's own way home, planned from a reading of
+    def glide(self, points, since: int, stops: int, purpose: str = "home"):
+        """``(its generation, None)`` or ``(None, why not)`` for a way of the bridge's own, planned from a reading of
         generation ``since`` and with its ``stops``. When somebody else has moved or stopped the arm since, or did while it was
         asked, both are ``None``.
 
@@ -339,7 +361,7 @@ class Rail:
             if self.generation != since:
                 return None, None
             mine = self._new()                   # before it is asked: who interrupts meanwhile is seen
-            answer = self._link.trajectory(JOINT_NAMES, points, "home", stops, lambda: self.generation != mine)
+            answer = self._link.trajectory(JOINT_NAMES, points, purpose, stops, lambda: self.generation != mine)
             if answer.ok and not answer.overtaken or answer.code == "busy":      # then the check of the arrival tells
                 return mine, None
             return None, None if answer.overtaken or answer.code == STOPPED_SINCE else answer

@@ -19,6 +19,7 @@ import contextlib
 import json
 import math
 from pathlib import Path
+import random
 import sys
 import time
 
@@ -115,13 +116,16 @@ class Mat:
 
 class Lesson:
     """``with Lesson(tmp_path, {20: (0.20, 0.05)}) as lesson``: the environment is up and its calibration checked; the student has not
-    pressed „Roboter aktivieren“ yet. ``texts``: ``text_programs.broker`` of the lesson's Python and Java. The arm hangs under its weight,
-    and its kit was measured on that very arm (``weigh_the_kit.py``); ``hangs=0.0``: neither. ``measured=False``: nobody has measured it yet."""
+    pressed „Roboter aktivieren“ yet. ``texts``: ``text_programs.broker`` of the lesson's Python and Java. ``leader``: where the leader
+    stands, ``when -> the six joints`` or the six; ``lesson.hand`` is it from then on. ``None``: the kit has none. The arm hangs under its
+    weight, and its kit was measured on that very arm (``weigh_the_kit.py``); ``hangs=0.0``: neither. ``measured=False``: nobody has
+    measured it yet."""
 
     def __init__(self, folder: Path, cubes=None, *, pose=(0.1, 0.95, 1.05, -0.4, 0.1, 0.6), texts=None,
-                 hangs: float = HANGS, measured: bool = True) -> None:
+                 leader=None, hangs: float = HANGS, measured: bool = True) -> None:
         self._hangs, self._measured = hangs, measured
         self._folder, self._cubes, self._pose, self._texts = folder, cubes or {}, pose, texts or contextlib.nullcontext()
+        self.hand = leader
         self._names = iter(range(1, 1000))
 
     def __enter__(self) -> "Lesson":
@@ -131,7 +135,9 @@ class Lesson:
         if self._measured:
             self.calibration.write(kit_tier.a_weighed_arm_check() if self._hangs else kit_tier.an_arm_check())
         with contextlib.ExitStack() as undone:
-            self.board = Board(self._pose, hangs=self._hangs)
+            self.board = Board(self._pose, leader=self.hand is not None, hangs=self._hangs)
+            if self.hand is not None:
+                self._holds_the_leader()
             undone.callback(self.board.close)
             self.mat = Mat(self.board.arm, self._cubes)
             self.mat.hangs = self._hangs
@@ -153,6 +159,13 @@ class Lesson:
 
     def __exit__(self, *exc) -> None:
         self._undone.__exit__(*exc)
+
+    def _holds_the_leader(self) -> None:
+        def stands(joint: int) -> float:
+            pose = self.hand(time.monotonic()) if callable(self.hand) else self.hand
+            return 2048 + pose[joint] * convert.JOINT_SIGNS[joint] * 2048 / math.pi
+        for joint, servo in enumerate(self.board.leader.servos):
+            servo.reading = lambda joint=joint: stands(joint)
 
     # ── the arm ────────────────────────────────────────────────────────────
     def pose(self) -> list:
@@ -197,6 +210,19 @@ class Lesson:
         return self.goals.moves(since) == []
 
     # ── the page's buttons ─────────────────────────────────────────────────
+    def presses_leader(self, ask: str, within_s: float = 60.0) -> dict:
+        """„Leader verbinden“ (``enable``), „Leader abschalten“ (``disable``), „Leader prüfen“ (``check``), as the station hands it on."""
+        return self.leader_answers(self.asks_leader(ask), within_s)
+
+    def asks_leader(self, ask: str) -> str:
+        """The press alone: „Stopp“ comes while „Leader verbinden“ is under way."""
+        number = f"{ask} {next(self._names)}"
+        self.page.parent.send("leader", id=number, ask=ask)
+        return number
+
+    def leader_answers(self, number: str, within_s: float = 60.0) -> dict:
+        return self.page.until(lambda: [said for said in self.page.said("leader_answer") if said["id"] == number], within_s)[0]
+
     def activates(self) -> None:
         said = self.page.call("/edubotics/activate")
         assert said["success"], said
@@ -261,6 +287,18 @@ class Lesson:
 
     def captures(self, name: str) -> dict:
         return self.page.call("/workshop/capture_pose", name=name)
+
+
+def in_a_hand(pose, rad_s: float, seed: int):
+    """A leader somebody holds at ``pose``: every joint goes slowly to and fro, with ``rad_s`` on average (rms), and trembles a little.
+    Nobody has measured a real hand yet (bench X12)."""
+    dice = random.Random(seed)
+
+    def wave(speed: float, slowest: float, quickest: float) -> tuple:
+        turns = 2 * math.pi * dice.uniform(slowest, quickest)
+        return speed * math.sqrt(2) / turns, turns, dice.uniform(0, 2 * math.pi)
+    joints = [[*(wave(rad_s / 2, 0.15, 1.5) for _ in range(4)), wave(0.1, 8.0, 11.0)] for _ in pose]
+    return lambda now: [q + sum(far * math.sin(turns * now + begins) for far, turns, begins in waves) for q, waves in zip(pose, joints)]
 
 
 def _eased(part: float) -> float:

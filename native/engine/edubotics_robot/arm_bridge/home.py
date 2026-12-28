@@ -25,8 +25,8 @@ Whoever asks takes ``set_out()`` before anything else. What stops the arm, lets 
 whatever this way home waits for at that moment: ``since`` is held against ``Rail.generation`` again before the torque comes
 on, before the latches are cleared and before the glide is sent.
 
-``/v1/home`` and ``/edubotics/home_arm`` are the driver's two names for it. They clear no latch, and they end no motion of the
-node's: that is the activation's (``clear_the_way``)."""
+An activation alone begins it. The driver's two services for it, ``/v1/home`` and ``/edubotics/home_arm``, are not here: they
+moved the arm before any press, and nobody in the native app called them."""
 
 from __future__ import annotations
 
@@ -34,13 +34,11 @@ import threading
 import time
 from typing import NamedTuple, Optional
 
-from std_srvs.srv import Trigger
-
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
 from edubotics_robot.arm_bridge.link_iface import MOVING, ON_A_PATH
 from edubotics_robot.arm_bridge.readings import begins_at
-from edubotics_robot.arm_bridge.torque import AGE_S, OVERTAKEN, READING_S
+from edubotics_robot.arm_bridge.torque import AGE_S, READING_S
 from edubotics_runtime.logger import Logger
 
 AT_REST_S = driver.node.BOOT_HOME_VERIFY_SETTLE_S     # what the driver gives an arm to come to rest
@@ -68,31 +66,19 @@ class _Reader:
         return None if sample is None else list(sample.position)
 
 
+class Arrival(NamedTuple):
+    """The arm has come home, or nearly (``warning_de``), under this number: a second try has one of its own. ``refused_de``: there is no
+    robot to activate, for nobody sees the arm or the board does not take the second try."""
+
+    generation: int
+    warning_de: str = ""
+    refused_de: str = ""
+
+
 class Home:
     def __init__(self, link, readings, rail, power, motions, closing: threading.Event) -> None:
         self._link, self._readings, self._rail, self._power = link, readings, rail, power
         self._motions, self._closing = motions, closing
-
-    def attach(self, node, group) -> None:
-        for name in (driver.node.HOME_SERVICE, driver.node.HOME_SERVICE_ALIAS):
-            node.create_service(Trigger, name, self._on_request, callback_group=group)
-
-    def _on_request(self, _request, response):
-        since = self.set_out()
-        if self._motions.under_way():
-            response.success, response.message = False, texts_de.PROGRAM_HAS_THE_ARM_DE
-            return response
-        refusal = self.begin(since)
-        glide = self.glide(since) if refusal is None else Glide(refused_de=refusal.sentence_de)
-        if glide.generation is not None:
-            threading.Thread(target=self._arrive_and_say, args=(glide.generation,), daemon=True, name="home-arrival").start()
-        response.success = glide.generation is not None
-        response.message = glide.refused_de or ("" if response.success else OVERTAKEN.sentence_de)
-        return response
-
-    def _arrive_and_say(self, generation: int) -> None:
-        if warning := self.arrived(generation):
-            _LOGGER.warning(warning)
 
     def set_out(self) -> int:
         """What everything newer is told apart by."""
@@ -128,7 +114,7 @@ class Home:
         self._rail.comes_to_rest(since)
         return self._readings.after(time.monotonic(), READING_S, lambda sample: sample.state not in ON_A_PATH)
 
-    def glide(self, since: int, clear=lambda reading: "") -> Glide:
+    def glide(self, since: int, clear) -> Glide:
         """``clear(reading)`` is asked once nothing speaks against the glide any more; a sentence of its ends it."""
         reading = stands = self._off_its_path(since)
         if reading is None:                      # an arm that brakes trails its goal by up to 0.5 rad, and its goal would go back by that
@@ -165,9 +151,8 @@ class Home:
         generation, refusal = self._rail.glide(points, since, stops)
         return Glide(generation, "" if refusal is None else refusal.sentence_de)
 
-    def arrived(self, generation: int) -> Optional[str]:
-        """Once the glide is over: ``""``, the arm is there, or a German warning. ``None``: it was somebody else's meanwhile,
-        or the board stopped it, which says so itself."""
+    def arrived(self, generation: int) -> Optional[Arrival]:
+        """Once the glide is over. ``None``: the arm was somebody else's meanwhile, or the board stopped it, which says so itself."""
         target, sends = list(driver.node.HOME_JOINTS_RAD), driver.node.BOOT_HOME_VERIFY_MAX_SENDS
         for attempt in range(sends + 1):
             end = time.monotonic() + CHECKED_AFTER_S
@@ -181,16 +166,16 @@ class Home:
                 None if reading is None else reading.position, target, driver.node.BOOT_HOME_VERIFY_TOL_RAD, attempt, sends)
             _LOGGER.info(f"the way home, try {attempt + 1}: {verdict}, joints {off} are off")
             if verdict == "arrived":
-                return ""
+                return Arrival(generation)
             if verdict == "nodata":
-                return driver.agent.MSG_NO_JOINTS
+                return Arrival(generation, refused_de=driver.agent.MSG_NO_JOINTS)
             if verdict == "resend" and self._power.has_power(reading):
                 if (refused := driver.node.boot_home_resend_refusal(reading.position, off)) is not None:
-                    return refused
+                    return Arrival(generation, refused)
                 again = self._send(reading, generation, reading.stops)
                 if again.generation is None:
-                    return again.refused_de or None
+                    return Arrival(generation, refused_de=again.refused_de) if again.refused_de else None
                 generation = again.generation
                 continue
-            return driver.agent.MSG_HOME_INCOMPLETE
+            return Arrival(generation, driver.agent.MSG_HOME_INCOMPLETE)
         return None

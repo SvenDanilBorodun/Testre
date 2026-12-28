@@ -41,6 +41,7 @@ GROUPS = {
     "_preempt_cb_group": Group(REENTRANT, 11.0, "the end of the hand guiding: 6.0 s for a jog to let go, then the torque"),
     "_hf_cb_group": Group(REENTRANT, 8.0, "who the token belongs to, asked of Hugging Face"),
     "_hf_state_group": Group(EXCLUSIVE, 0.5, "the token's lock"),
+    "_hf_worker_cb_group": Group(EXCLUSIVE, 0.1, "the Hugging Face helper is started or ended; nobody waits for it"),
     "_cloud_state_group": Group(EXCLUSIVE, 0.0, "a dictionary goes out"),
     "_heartbeat_cb_group": Group(EXCLUSIVE, 0.0, "an empty message goes out"),
     "_collision_cb_group": Group(EXCLUSIVE, 0.0, "the leader's collision stop, which the V1 does not have"),
@@ -56,10 +57,8 @@ GROUPS = {
     "bridge:hb": Group(EXCLUSIVE, 0.0, "a heartbeat is handed over, never waited for"),
     "bridge:rail": Group(EXCLUSIVE, 5.2, "a request, and before it the turn of whoever has the rail: a torque-on reads the arm in it, "
                                          "1.2 s, and asks"),
-    "bridge:svc": Group(REENTRANT, _POWER_S + 10.45,
-                        "the way home: the torque, 1.2 s for a reading, 2.25 s in which the "
-                        "servos pull a joint into its window, 1.2 s for the reading after it, 0.6 s of judging, the rail and its "
-                        "request"),
+    "bridge:svc": Group(REENTRANT, _POWER_S + 6.4, "a press: the turn of whoever has the rail, 1.2 s for a reading, then the torque; "
+                                                   "its way home has a thread of its own"),
     "bridge:tick": Group(EXCLUSIVE, _POWER_S + 7.2,
                          "the board's mode as the rail's, once the question what it found on its servos, then one try to put "
                          "the arm under power"),

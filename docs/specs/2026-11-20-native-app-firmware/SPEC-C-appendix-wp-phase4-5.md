@@ -1551,8 +1551,9 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
     `traj_too_large` (a rail message over 1 MiB of IPC payload: refused before it is sent, the running
     trajectory continues).
   - `torque.py` (`/v1/set_torque` + the legacy alias: `True` → `energise()`, `False` →
-    `torque_off()`; the answer's `message` is the result's `sentence_de`), `home.py` (`/v1/home` +
-    `/edubotics/home_arm`; Appendix 2 T13; the glide it plans is sent as `traj(…, purpose='home')`),
+    `torque_off()`; the answer's `message` is the result's `sentence_de`), `home.py` (Appendix 2 T13;
+    the glide it plans is sent as `traj(…, purpose='home')`; the driver's two services for it, `/v1/home` and
+    `/edubotics/home_arm`, came out again on 2026-12-27),
     `tower_state.py` (T14), `activation.py` (`/edubotics/activate`, `/edubotics/activation_state`,
     the profile statement T6; in this package the sequence is `home` only, and nothing starts it but
     the student's press: the `EDUBOTICS_REQUIRE_ACTIVATION=0` rollback does not exist in the native
@@ -2262,8 +2263,7 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   that needs the tower's kit.
 - **C4-12b as built (2026-12-25; `.claude/rules/native-phase4-lessons.md`).** „The fake link“ of acceptance 6, 8 and 9 is spec B's soft board
   with its simulated servos behind the real arm link, and the arm is asked, not the page. The V1 records since C5-01, from a simulated
-  leader on a line of its own; the page has no switch for it before C5-02, so acceptance 6 and 9 borrow that from `native/tests/tools/lesson_leader.py`;
-  `test_phase4_doubles.py` is red on the day it comes.
+  leader on a line of its own; since C5-02 the lessons press what a student presses (before, a double switched the teleoperation on).
   „This keeps React unchanged“ held for C4-12a; the lessons found sentences that were not true, and those changed (Appendix 2, T16 and T17).
 - **The window is our own, with WebView2 through its COM interface (`docs/decisions/D-20261225-window-through-com.md`; the C# trial the owner approved
   ran as one of three candidates, run 51690425697).** Where this package's text said pywebview, `webview2_native.py`, `load_html`, `requirements-host`
@@ -2853,7 +2853,10 @@ as data; the three German sentences of §6.6. No calibration step for students.
   with `teleop_prepare()`'s `leader_action_q` as the target — all six joints, the claw included,
   because spec B's `teleop_on()` refuses unless every one of the six is within the handover bound (spec B B14's C1:
   0.30 rad while every register cell is 50, 0.10 rad at `Acceleration` 254 without the tracker) and the PREPARE is
-  at most 10 s old. **Revision 10 (owner N2; reviewer E's C2):** the glide is planned only from a STILL leader —
+  at most 10 s old. **(2026-12-27, `D-20261227-a-start-asks-for-no-still-leader`: the wait for a still leader below is not built;
+  how far it has moved when the arm is there decides. Of the claw its goal is compared, not its reading,
+  `D-20261224-first-step-of-a-teleop-start`. And no activation fails for the leader's sake, here and below: the robot is active
+  without it, and the card says why, `D-20261227-a-leader-s-fault-costs-no-activation`.)** **Revision 10 (owner N2; reviewer E's C2):** the glide is planned only from a STILL leader —
   every joint of `TeleopPrep.leader_speed_rad_s` at most `LEADER_STILL_RAD_S` 0.05 rad/s; otherwise the bridge shows
   `LEADER_HOLD_STILL_DE` („Bitte den Leader-Arm ruhig halten.") and prepares again, for at most
   `LEADER_STILL_WAIT_S` 5 s, then activation fails with „Bitte den Leader-Arm ruhig halten und erneut aktivieren."

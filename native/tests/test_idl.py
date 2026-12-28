@@ -89,8 +89,9 @@ OVERFLOW_ANY_WIDTH = {
     ("conversion", "populate", "byte out of range"): ("B", 256),
 }
 LONG_IS_32_BITS = ctypes.sizeof(ctypes.c_long) == 4
-# Definitions whose text moved on after the reference image was built: type key -> why (none today).
-CHANGED_SINCE_REFERENCE: dict[str, str] = {}
+# Definitions whose text moved on after the reference image was built: type key -> why.
+CHANGED_SINCE_REFERENCE = {
+    "physical_ai_interfaces/srv/StartCloudInference": "the robot a model was trained for (C5-07)"}
 # Appendix 1 A6's reference image by digest, one line for every recording (C4-04's record_reference.sh records r20 too).
 CANONICAL_REFERENCE = (SCENARIOS.parent / "REFERENCE_IMAGE").read_text(encoding="utf-8").strip()
 CHILD_TIMEOUT_S = 120   # a child measured 0.1 s on a workstation: far above twice any runner's worst case
@@ -709,4 +710,4 @@ def test_r20_message_field_types_matches_the_reference():
     platform_texts = set(C_LONG_TEXTS) if LONG_IS_32_BITS else set()
     assert used == set(REFERENCE_ONLY_PUBLIC) | set(CPYTHON_TEXTS) | platform_texts, \
         "a named difference is no longer needed"
-    assert len(engine["types"]) == len(_definition_keys())
+    assert len(engine["types"]) == len(_definition_keys()) - len(CHANGED_SINCE_REFERENCE)

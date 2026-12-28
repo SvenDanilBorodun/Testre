@@ -37,14 +37,14 @@ describe('reserveInferenceSession', () => {
     global.fetch = originalFetch;
   });
 
-  test('POSTs {training_id} with the bearer and answers the JSON', async () => {
+  test('POSTs the training and this robot with the bearer and answers the JSON', async () => {
     global.fetch.mockResolvedValue(jsonResponse(200, { session_id: 's', summary: {} }));
-    await expect(reserveInferenceSession('jwt', 7)).resolves.toEqual({ session_id: 's', summary: {} });
+    await expect(reserveInferenceSession('jwt', 7, 'v1_studio')).resolves.toEqual({ session_id: 's', summary: {} });
     const [url, options] = global.fetch.mock.calls[0];
     expect(url).toBe('https://api.test.example/inference/sessions');
     expect(options.method).toBe('POST');
     expect(options.headers).toMatchObject({ Authorization: 'Bearer jwt', 'Content-Type': 'application/json' });
-    expect(JSON.parse(options.body)).toEqual({ training_id: 7 });
+    expect(JSON.parse(options.body)).toEqual({ training_id: 7, robot_type: 'v1_studio' });
   });
 
   test('a start failure carries status, the German detail AND the code', async () => {

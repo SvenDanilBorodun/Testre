@@ -299,6 +299,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/native-station-supervisor.md` | Spec C's station behind the front: the owner of every child process and its budgets, whether somebody holds the arm, `/api/system` held to the Pi agent's answers, the robot kit shared by a PC's accounts, the IT's policy, the environment of a start, the Protokoll |
 | `.claude/rules/native-kit-calibration.md` | Which stored calibration a native start takes (C4-11): the newest without a clock, what is let in, what the page is told; the tower kit's inventory of 25 rows |
 | `.claude/rules/native-arm-bridge.md` | The arm bridge: heartbeat, rail, power, home |
+| `.claude/rules/native-leader.md` | The V1's leader arm: its readings, when it leads, the way to it, what ends it |
 | `.claude/rules/native-capture.md` | Spec C's cameras: the capture process and its own OpenCV, which camera has which role, what a picture must be, the proof between camera and robot tier, the previews |
 | `.claude/rules/native-network-trust.md` | The engine's own HTTPS calls in a school's network (P17): Windows' certificate store in every process, the school's proxy through WinHTTP, what stays on loopback |
 | `.claude/rules/native-host.md` | The native app's own window (spec C, C4-12a): its table of states, the X, the logoff, a dead browser or station, what a page may do, the glue to WebView2, the exit codes for the launcher |

@@ -194,7 +194,14 @@ def test_a_file_another_program_has_is_waited_for_where_there_is_time(tmp_path, 
     s = store.Store(str(tmp_path))
     s.write(_cal())
     windows[s.path] += 1
-    threading.Timer(0.2, lambda: windows.subtract([s.path])).start()
+
+    def lets_go():
+        """Once it was in the way: on a slow disk the new file alone took longer than any time set here."""
+        end = time.monotonic() + 30
+        while not windows.refused and time.monotonic() < end:
+            time.sleep(0.005)
+        windows[s.path] -= 1
+    threading.Thread(target=lets_go, daemon=True).start()
     with platform_compat.patience(30):
         s.write(_cal(print_scale=1.0))
     assert windows.refused and s.read('v1_studio').data['print_scale'] == 1.0

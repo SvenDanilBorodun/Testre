@@ -244,7 +244,7 @@ ROWS = {
             "TOWER_WINDOW_TOLERANCE_RAD", "_TOWER_WINDOW_ROUNDING_RAD", "_TOWER_LEAN_PER_M", "_TOWER_DROOP_AXIS_LOCAL", "_TOWER_DISTAL",
             "_TOWER_LINK_GROUPS", "TOWER_CLEAR", "TOWER_REFUSED", "TOWER_UNJUDGEABLE", "TOWER_PROFILE", "_TOWER_PARTS",
             "_TOWER_AXES_SETS", "_TOWER_AXES_NORMS", "_TOWER_LINK_BOXES", "_TOWER_HOUSING", "_TOWER_HOUSING_CELLS"),
-        ran(f"{ROBOT}/arm_bridge/home.py", "Home.set_out", "Home._still"), each("answers", True, "/edubotics/activate", "/edubotics/home_arm", "/v1/home"),
+        ran(f"{ROBOT}/arm_bridge/home.py", "Home.set_out", "Home._still"), each("answers", True, "/edubotics/activate"),
         held_by(f"{RAS_TESTS}/test_feetech_tower_check.py", f"{OURS}/test_arm_bridge_home.py")),
     "T14": Row(
         "What the arm would do now, for the page",
@@ -446,8 +446,6 @@ def a_lesson(folder: Path) -> Facts:
         facts.step(ask, "/edubotics/activate")
         facts.step(a_program)
         facts.step(ask, "/workshop/jog home", mode="home", index=0, delta=0.0, target_x=0.0, target_y=0.0, target_z=0.0, duration_s=0.0)
-        for name in ("/edubotics/home_arm", "/v1/home"):     # the driver's two names for its own way home
-            facts.step(ask, name)
         facts.step(calibrates, "home")
         facts.step(the_board_s_step)
         for name, sides in tier.inside("bus()")["topics"].items():
@@ -715,6 +713,8 @@ NOT_OF_THE_KIT = {
     f"{FLOW}/tag_pose.py": "how an object lies, by its own tag", f"{SRC}/components/TagInput.js": "words for a recording",
     f"{SHOP}/SimScene.jsx": "the simulator", f"{SRC}/hooks/useSimPreview.js": "the simulator", f"{SRC}/utils/simPreview.js": "the simulator",
     f"{SRC}/components/sucher/Plate.jsx": "a frame around a picture of the page",
+    "/v1/home": "the arm container's: here an activation alone begins the way home",
+    "/edubotics/home_arm": "the arm container's: here an activation alone begins the way home",
     "/cameras/preview": "a camera's picture while it is chosen", "/cameras/preview/stop": "a camera's picture while it is chosen"}
 SERVES_EVERYBODY = {
     f"{PKG}/ros_shutdown.py": "how a node ends", f"{PKG}/utils/platform_compat.py": "files on Windows",

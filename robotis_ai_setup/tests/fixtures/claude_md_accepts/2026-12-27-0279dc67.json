@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "C5-02: the arm bridge's rule names the arm link's look at a start",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: mentions added ['native/armlink/edubotics_armlink/link.py']"
+ ]
+}

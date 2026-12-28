@@ -59,7 +59,7 @@ def test_an_arm_is_held_while_a_program_moves_it_and_while_a_student_guides_it(r
 
     from bridge_rig import message
 
-    rig.server.rail.publish(message([(1.5, [0.5, *START[1:]])]))
+    rig.free().server.rail.publish(message([(1.5, [0.5, *START[1:]])]))
     rig.until(lambda: rig.bridge.readings.newest.state == "moving")
     time.sleep(1.2)
     rig.call(SetBool, "/v1/set_torque", data=False)

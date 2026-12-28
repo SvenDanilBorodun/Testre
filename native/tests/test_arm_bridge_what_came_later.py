@@ -56,9 +56,9 @@ def switch(rig, on: bool):
 
 
 def sends_home(rig):
-    from std_srvs.srv import Trigger
-
-    return rig.call(Trigger, "/v1/home")
+    """The glide of a way home, without what comes before it."""
+    bridge = rig.bridge
+    return bridge.rail.glide([(0.0, START), (0.5, START)], bridge.rail.generation, bridge.readings.stops)
 
 
 def whats(rig) -> list:
@@ -130,7 +130,7 @@ def test_an_overtaken_press_leaves_the_card_with_what_still_stands():
         assert unwell(rig) == rig.link.latch_sentence("tracking_stop")
 
 
-@pytest.mark.parametrize("asks", ["the press", "/v1/home", "the torque service"])
+@pytest.mark.parametrize("asks", ["the press", "the torque service"])
 def test_who_lets_go_before_the_torque_is_asked_for_gets_no_torque(asks):
     """The one who asked still waits for a reading then."""
     with rig_at(asked_for=False) as rig:
@@ -138,7 +138,7 @@ def test_who_lets_go_before_the_torque_is_asked_for_gets_no_torque(asks):
         rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
         time.sleep(0.05)
         answers: list = []
-        ask = {"the press": rig.activate, "/v1/home": lambda: sends_home(rig), "the torque service": lambda: switch(rig, True)}[asks]
+        ask = {"the press": rig.activate, "the torque service": lambda: switch(rig, True)}[asks]
         asking = threading.Thread(target=lambda: answers.append(ask()))
         asking.start()
         rig.until(rig.bridge.power._asking.locked)
@@ -152,14 +152,6 @@ def test_who_lets_go_before_the_torque_is_asked_for_gets_no_torque(asks):
         assert whats(rig) == ["torque_off"] and rig.bridge.readings.newest.state == "limp"
         assert rig.state("idle")["message"] == ours.ARM_IS_LIMP_DE, "nothing is wrong with the robot"
         assert not [row for row in rig.control.rows if row["follower_code"] == "overtaken"], "nor on the System page"
-
-
-def test_the_way_home_of_a_service_that_something_overtook_says_so():
-    with rig_at() as rig:
-        rig.ready()
-        rig.link.answer("trajectory", "overtaken")
-        answer = sends_home(rig)
-        assert (answer.success, answer.message) == (False, ours.OVERTAKEN_DE)
 
 
 def test_a_reading_is_judged_before_it_wakes_who_waits_for_it():
@@ -241,17 +233,6 @@ def test_an_off_ends_what_a_torque_on_was_refused_for():
         rig.row(follower_code="ok", follower_message="")
 
 
-def test_a_way_home_for_an_arm_nobody_ever_saw_says_so():
-    from bridge_rig import Rig
-    from edubotics_robot.arm_bridge import driver
-
-    link = fake_link.FakeLink(START)
-    link.sampling = False
-    with Rig(link, asked_for=False) as rig:
-        answer = sends_home(rig)
-        assert (answer.success, answer.message) == (False, driver.agent.MSG_NO_JOINTS) and "trajectory" not in whats(rig)
-
-
 def test_a_glide_that_never_reached_the_board_is_seen_at_the_arrival():
     """Sent once more from where the arm stands, as the driver does with one that fell short."""
     with rig_at([0.6, *START[1:]]) as rig:
@@ -286,14 +267,14 @@ def test_a_mode_whose_answer_is_lost_is_taken_back():
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         rig.link.lose("mode")
         rig.server.start_a_run()
         rig.server.rail.publish(message([(0.0, START)]))
         rig.until(lambda: rig.link.state == "hold" and ("mode", ("hold",)) in rig.asked())
         rig.until(lambda: not rig.bridge.rail.in_setpoint)
         assert [reason for _, _, reason, _ in rig.server.ends] == [fake_link.sentence("busy")]
-        assert sends_home(rig).success, "the rail is free again"
+        assert sends_home(rig)[1] is None, "the rail is free again"
 
 
 def test_a_refusal_ends_with_the_first_reading_that_shows_the_arm_under_power():
@@ -327,7 +308,7 @@ def test_a_program_whose_answer_was_lost_may_have_the_arm_and_the_board_is_told_
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         before = rig.bridge.rail.generation
         rig.link.lose("trajectory")
         rig.server.rail.publish(message([(2.0, [0.3, *START[1:]])]))
@@ -341,7 +322,7 @@ def test_a_row_of_a_run_that_is_not_the_node_s_any_more_goes_nowhere():
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         rig.link.meanwhile("mode", rig.server.start_a_run)
         rig.server.start_a_run()
         rig.server.rail.publish(message([(0.0, START)]))
@@ -353,11 +334,11 @@ def test_a_row_of_a_run_that_is_not_the_node_s_any_more_goes_nowhere():
 # ── the rail has one user ────────────────────────────────────────────────────────────────────────────────────
 
 def test_two_that_move_the_arm_wait_for_each_other():
-    """A piece of a program's, in the program's own thread, while a glide is being sent from a service's."""
+    """A piece of a program's, in the program's own thread, while a glide is being sent from an activation's."""
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         inside, most, send = [], [], rig.link.trajectory
 
         def watched(*given):

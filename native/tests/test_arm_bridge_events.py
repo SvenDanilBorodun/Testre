@@ -61,7 +61,7 @@ def test_every_code_reaches_the_page_in_spec_b_s_words(rig):
         assert bool(sentence) == code.displayed
         for arrives in ("event", "refusal", "verdict"):
             events._said.clear()
-            rig.bridge.rail.open(rig.bridge.rail.generation)
+            rig.opens()
             before, said = len(rig.notices()), [sentence] if code.displayed else []
             if arrives == "event" and code.name != "boot":
                 events.on_event(Event(code.name, sentence))
@@ -233,6 +233,26 @@ def test_a_leader_s_verdict_is_a_row_and_a_leader_that_is_not_there_no_fault(rig
     assert rig.notices() == [sentence] and rig.states[-1]["state"] == "idle"
 
 
+def test_a_leader_the_arm_link_found_in_part_is_named_in_its_row(rig):
+    """A plug of one servo that is loose. No leader that could lead, so the robot is as good as one without."""
+    import fake_link
+    from edubotics_robot.arm_bridge.link_iface import Event
+
+    sentence = "Servo 13 des Leader-Arms antwortet nicht."
+
+    def scanned() -> None:
+        rig.link.on_link_state(fake_link.LinkState("ok", "absent", "ok"))
+        rig.link.on_event(Event("leader_fingerprint", sentence))
+    rig.link.on_its_thread(scanned)
+    rig.row(follower_code="ok", leader_state="absent", leader_code="leader_fingerprint", leader_message=sentence)
+    rig.until(lambda: rig.notices() == [sentence])
+    assert rig.activate().success and rig.state("active")["has_leader"] is False
+    rig.link.on_its_thread(scanned)              # behind every link state, for whoever connects later
+    rig.link.link_state("ok", "absent", "ok")
+    rig.row(leader_state="absent", leader_code="leader_absent", leader_message="")
+    assert rig.notices() == [sentence]
+
+
 # ── the rows' way to the station ─────────────────────────────────────────────────────────────────────────────
 
 def test_a_station_that_reads_nothing_holds_nobody_up(rig):
@@ -273,8 +293,7 @@ def test_what_the_bridge_serves_has_the_arm_side_s_names_and_types(monkeypatch):
             kind = getattr(entity, "msg_type", None) or entity.srv_type
             package, group = kind.__module__.split(".")[:2]
             served[getattr(entity, "srv_name", None) or entity.topic_name] = f"{package}/{group}/{kind.__name__}"
-    not_the_page_s = {"/leader/joint_trajectory": "trajectory_msgs/msg/JointTrajectory", "/v1/home": "std_srvs/srv/Trigger",
-                      "/edubotics/home_arm": "std_srvs/srv/Trigger", "/v1/set_torque": "std_srvs/srv/SetBool",
+    not_the_page_s = {"/leader/joint_trajectory": "trajectory_msgs/msg/JointTrajectory", "/v1/set_torque": "std_srvs/srv/SetBool",
                       "/dynamixel_hardware_interface/set_dxl_torque": "std_srvs/srv/SetBool",
                       "/leader/action": "trajectory_msgs/msg/JointTrajectory",            # the recorder's (C5-01)
                       "/edubotics/teleop_state": "std_msgs/msg/String"}

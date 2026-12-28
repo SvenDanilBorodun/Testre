@@ -36,6 +36,7 @@ import uuid
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import own_computer  # noqa: E402
 import sandbox_probes  # noqa: E402
 import sandbox_rig  # noqa: E402
 from sandbox_verdict import (  # noqa: E402
@@ -169,8 +170,9 @@ def _there(key: str) -> bool:
 def _public_host():
     """An address the PC reaches and its name, or ``None`` behind a wall of its own."""
     try:
-        address = socket.getaddrinfo("github.com", 443, socket.AF_INET, socket.SOCK_STREAM)[0][4]
-        socket.create_connection(address, timeout=5.0).close()
+        with own_computer.on_purpose():
+            address = socket.getaddrinfo("github.com", 443, socket.AF_INET, socket.SOCK_STREAM)[0][4]
+            socket.create_connection(address, timeout=5.0).close()
         return list(address)
     except OSError:
         return None
@@ -266,8 +268,9 @@ def matrix(tmp_path_factory):
             sandbox_probes.user_interface(outside)               # the first one leaves the mark the second one reads
             ctypes.WinDLL("kernel32").GlobalAddAtomW(ctypes.c_wchar_p(window.title))
             made.outside = sandbox_probes.user_interface(outside)
-            made.control = {probe.__name__: probe(outside) for probe in sandbox_probes.PROBES if probe.__name__ in made.spec[
-                "probes"] and probe.__name__ not in ("user_interface", "run_as_administrator", "open_a_web_address", "break_away")}
+            with own_computer.on_purpose():                      # one of them goes to the internet, as the program tries it
+                made.control = {probe.__name__: probe(outside) for probe in sandbox_probes.PROBES if probe.__name__ in made.spec[
+                    "probes"] and probe.__name__ not in ("user_interface", "run_as_administrator", "open_a_web_address", "break_away")}
             data_pipe.close()
             made.station_came = station.came
             program = rig.run({"main.py": Path(sandbox_probes.__file__).read_text(encoding="utf-8"),

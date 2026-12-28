@@ -1526,6 +1526,57 @@ class Proximity(RigCase):
         self.assertEqual(rig.teleop_state(), ("prepared", "ok"))
         self.assertEqual(rig.board_frames("SETPOINT"), [], "teleop never started")
 
+    def _holds_something(self):
+        """The leader has led the claw onto an object: its fingers stand 0.55 rad above where the leader's are."""
+        closed = moved(POSE, 5, -0.55)
+        rig = self.rig()
+        rig.bus.block(5, lowest=POSE[5])
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.set_leader_pose(closed)
+        rig.run_for(1.0)
+        self.assertEqual(rig.goal_ticks(), TR.ticks_of(closed))
+        self.assertAlmostEqual(rig.follower_q()[5], POSE[5], delta=0.01)
+        self.assertTrue(rig.engine.teleop_off().ok)
+        rig.run_for(0.3)
+        return rig, closed
+
+    def test_something_in_the_claw_is_in_no_start_s_way(self):
+        """What lies between the fingers holds them off their goal, and the goal is what squeezes it. A leader whose claw is where that
+        goal is asks for nothing new, so nothing can jump; by the reading every start was refused."""
+        rig, closed = self._holds_something()
+        for _ in range(3):
+            t = rig.now_s()
+            self.assertTrue(rig.engine.teleop_prepare().result.ok)
+            self.assertEqual(rig.engine.teleop_on().code, "ok")
+            rig.run_for(0.3)
+            self.assertEqual(rig.goal_ticks(), TR.ticks_of(closed), "it goes on squeezing")
+            self.assertEqual({tick for s, sid, tick in rig.goal_writes() if sid == spec.SERVO_IDS[5] and s / 1e6 > t}, {TR.ticks_of(closed)[5]})
+            self.assertTrue(rig.engine.teleop_off().ok)
+            rig.run_for(0.3)
+
+    def test_a_claw_that_is_told_something_else_is_out_of_step_where_it_stands(self):
+        """The leader's claw is where the object holds the arm's: followed at once, the arm's would let go of it with a jump."""
+        rig, _closed = self._holds_something()
+        rig.set_leader_pose(POSE)
+        rig.run_for(0.1)
+        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+        result = rig.engine.teleop_on()
+        self.assertEqual((result.code, result.detail), ("teleop_not_synced", 6))
+
+    def test_an_arm_joint_is_where_it_reads(self):
+        """What holds one of the five off its goal is in the arm's way, and the arm would come down on it."""
+        for joint in range(5):
+            with self.subTest(joint=joint + 1):
+                rig, there = self.rig(), moved(POSE, joint, -0.35)
+                rig.bus.block(joint, lowest=POSE[joint])
+                self.assertTrue(rig.sync_glide(there).ok)
+                self.assertEqual(rig.goal_ticks(), TR.ticks_of(there))
+                rig.set_leader_pose(there)
+                rig.run_for(0.1)
+                self.assertTrue(rig.engine.teleop_prepare().result.ok)
+                result = rig.engine.teleop_on()
+                self.assertEqual((result.code, result.detail), ("teleop_not_synced", joint + 1))
+
     def test_stale_prepare(self):
         rig = self._prepared(0.0)
         rig.run_for(10.5)

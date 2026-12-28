@@ -21,8 +21,8 @@ C4-06) before the boot; ``before_ready`` (``bootstrap``'s, the camera ingest, C4
 this thread: a node needs the context that ``main()`` makes. A tier whose ingest does not start is ready all the same, without
 a port and with a German line.
 
-The station's other events to the tier, ``orderly_end`` (C5-04) and ``session_end`` (C4-12), are not handled yet:
-each is logged and changes nothing.
+Whoever handles an event of the station's names himself for it (``on``): ``leader`` (C5-02), a student's press. ``orderly_end``
+(C5-04) and ``session_end`` (C4-12) have nobody yet: each is logged and changes nothing.
 """
 
 from __future__ import annotations
@@ -46,6 +46,7 @@ class Control:
     def __init__(self, channel: Channel) -> None:
         self._channel = channel
         self.ready_fields = {"internal_port": None, "ingest_port": None}
+        self._handlers: dict = {}
         self.stopped = threading.Event()      # a stop was asked for: ``shutdown``, the station's end, ``end_tier``
 
     @classmethod
@@ -61,6 +62,10 @@ class Control:
         shutdown.configure(self._watched(self._channel.lines()), self._on_event)
         threading.Thread(target=self._announce_ready, args=(node_name, before_ready), daemon=True,
                          name="edubotics-ready").start()
+
+    def on(self, event: str, handler) -> None:
+        """``handler(the event)``, on the thread that also brings the stop: it waits for nothing."""
+        self._handlers[event] = handler
 
     def end_tier(self) -> bool:
         """The tier's own end, as the station's ``shutdown`` would end it; ``False`` before the node's ``rclpy.init()``
@@ -111,7 +116,10 @@ class Control:
         self.stopped.set()
 
     def _on_event(self, event: dict) -> None:
-        _LOGGER.warning(f"control channel: the event {event.get('event')!r} is not handled by this robot tier")
+        if (handler := self._handlers.get(event.get("event"))) is not None:
+            handler(event)
+        else:
+            _LOGGER.warning(f"control channel: the event {event.get('event')!r} is not handled by this robot tier")
 
 
 def _names_shutdown(raw: bytes) -> bool:

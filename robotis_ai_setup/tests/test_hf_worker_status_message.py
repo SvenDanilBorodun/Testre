@@ -96,6 +96,7 @@ def _worker_with_result(task_result, mode='upload'):
     worker.current_task = {'mode': mode, 'repo_id': 'schueler/daten', 'local_path': ''}
     worker.current_progress = {'current': 0, 'total': 0, 'percentage': 0.0}
     worker.last_logged_current_progress = -1
+    worker._told, worker.last_upload_extras = None, {}
     worker.is_alive = lambda: True
     worker.get_progress_from_progress_queue = lambda: {'current': 1, 'total': 1, 'percentage': 100.0}
     worker.get_result = lambda block=False, timeout=0.1: task_result

@@ -277,7 +277,7 @@ class Lost(Base):
         """The slow duties pulse a silent board's reset: in the new image's first start that would roll a good image back."""
         looked = []
         rig = self.rig(rediscover=lambda _rig: looked.append(rig.now_s()))
-        rig.link._leader_scan = types.SimpleNamespace(poll=lambda: looked.append(rig.now_s()))     # noqa: SLF001
+        rig.link._leader_scan = types.SimpleNamespace(poll=lambda: looked.append(rig.now_s()), missing=())     # noqa: SLF001
         rig.link._leader = None                                      # noqa: SLF001
         data = rig.signed(2)
         self.assertEqual(rig.engine._request("fw_update_begin", ipc.encode_fw_begin(len(data), hashlib.sha256(data).digest(), 2))[0], "ok")  # noqa: SLF001

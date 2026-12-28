@@ -32,6 +32,7 @@ class Page:
 
     def __init__(self) -> None:
         self.heard: dict = {}
+        self.heard_at: dict = {}                 # beside it: when
         self._ids = itertools.count()
         self.answers: dict = {}
         self._loop = asyncio.new_event_loop()
@@ -70,6 +71,7 @@ class Page:
                     if said["op"] == "service_response":
                         self.answers[said["id"]] = said["values"]
                     else:
+                        self.heard_at.setdefault(said["topic"], []).append(time.monotonic())
                         self.heard.setdefault(said["topic"], []).append(said["msg"])
 
     def close(self) -> None:

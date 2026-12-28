@@ -222,5 +222,20 @@ class Rig:
         self.until(lambda: self.bridge.readings.newest and self.bridge.readings.newest.state == "hold")
         return self
 
+    def free(self) -> "Rig":
+        """``ready``, and the rail is open as an activation leaves it, without the way home and its seconds: for a test that is about
+        what comes after the press."""
+        self.ready()
+        self.opens()
+        return self
+
+    def opens(self) -> None:
+        """The rail and the card as after an activation, whose way home is newer than whatever had shut the rail."""
+        from edubotics_robot.arm_bridge import driver
+
+        self.bridge.rail.open(self.bridge.rail.claim(None))
+        self.bridge.rail.release()
+        self.bridge.activation._set(driver.agent.STATE_ACTIVE, driver.agent.MSG_ACTIVE)
+
     def notices(self) -> list:
         return [error for _, _, error in self.server.communicator.said]

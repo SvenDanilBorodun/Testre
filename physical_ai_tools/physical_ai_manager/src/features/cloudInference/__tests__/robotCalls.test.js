@@ -4,8 +4,8 @@
 // Licence Agreement; see LICENSE at the repository root.
 
 // The wire to the robot for Cloud-Inferenz. Pinned: the start request carries
-// EXACTLY task_info, session_token and edge_token (the srv's field names); only
-// the LOCAL rosbridge is called and nothing connects; an image without the
+// EXACTLY the srv's fields with their values; only the LOCAL rosbridge is
+// called and nothing connects; an image without the
 // service is `oldImage`; no answer in 10 s is `timedOut`; rosbridge's English
 // text never reaches the student and neither credential comes back in a
 // message; the stop is bounded; the state subscription forwards only valid
@@ -59,18 +59,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const request = () => ({ task_info: { task_type: 'inference', fps: 30 }, session_token: CONNECT, edge_token: EDGE });
+const request = () => ({ task_info: { task_type: 'inference', fps: 30 }, session_token: CONNECT, edge_token: EDGE, model_robot_type: 'v1_studio', model_joint_names: ['joint1', 'RL_joint'] });
 
 describe('startCloudInference', () => {
-  it('sends exactly task_info, session_token and edge_token to the start service', async () => {
+  it('sends exactly the start service\'s fields', async () => {
     const pending = startCloudInference(request());
     expect(mockCalls).toHaveLength(1);
     const { service, request: req } = mockCalls[0];
     expect(service.opts.name).toBe(START_SERVICE);
     expect(service.opts.serviceType).toBe(START_SERVICE_TYPE);
     expect(Object.keys(req)).toEqual([...START_REQUEST_KEYS]);
-    expect(req.session_token).toBe(CONNECT);
-    expect(req.edge_token).toBe(EDGE);
+    expect({ ...req }).toEqual(request());
     mockCalls[0].ok({ success: true, message: 'Cloud-Inferenz gestartet.' });
     await expect(pending).resolves.toEqual({ success: true, message: '', oldImage: false, timedOut: false });
   });

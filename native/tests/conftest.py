@@ -30,6 +30,8 @@ of these markers:
 
 A test without one of these markers, or with two, stops the run before any test runs.
 
+**No test asks anybody outside this computer** (``tools/own_computer.py``): whoever is asked for is refused, named, and turns the test red.
+
 After every file ``leaves.nothing_is_left_behind`` holds what it left in the process: threads, open files, memory. A test's own
 thread belongs to the test it began in (``tools/whose_threads.py``): whoever leaves one behind is red itself, and what it says later is no other's.
 
@@ -52,6 +54,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import own_computer  # noqa: E402
 from leaves import nothing_is_left_behind  # noqa: E402,F401  (after every test file, for all of them)
 from whose_threads import (  # noqa: E402,F401  (hooks: pytest finds them by their names)
     pytest_fixture_setup, pytest_runtest_makereport, pytest_runtest_protocol, pytest_runtest_teardown, pytest_sessionstart)
@@ -84,6 +87,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    config.pluginmanager.register(own_computer)
     if part := config.getoption("--proof-part"):
         import proof_parts
 

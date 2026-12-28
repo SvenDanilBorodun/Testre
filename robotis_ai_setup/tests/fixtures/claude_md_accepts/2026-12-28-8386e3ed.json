@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-28",
+ "reason": "whole lessons: the test's own programs go above the load, and every lesson notes where on its way a heartbeat was late (C4-12b, round 10c)",
+ "changes": [
+  ".claude/rules/native-phase4-lessons.md: paths added ['native/tests/tools/beat_path.py']",
+  ".claude/rules/native-phase4-lessons.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

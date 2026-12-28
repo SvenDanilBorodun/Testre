@@ -104,7 +104,7 @@ def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
     with led_arm.Lesson(environment) as lesson:
         refused = lesson.starts("fuehren", takes=4)
         assert refused == {"success": False, "message": record_texts_de.TELEOP_OFF_START_DE}
-        assert lesson.teleop() == {"success": True, "message": "ok"}
+        lesson.leads()
         assert lesson.starts("fuehren", takes=4)["success"]
         lesson.hand.begins()
 
@@ -243,7 +243,7 @@ def test_an_arm_that_stops_following_ends_the_session_and_keeps_what_was_saved(e
         lesson.hand.begins()
         lesson.reaches(led_arm.RECORDING, 2)
         time.sleep(0.5)
-        assert lesson.teleop(False)["success"]
+        assert lesson.presses_leader("disable")["ok"]
         lesson.ends()
         assert record_texts_de.source_stop_de("leader", None, take_dropped=True) in lesson.tier.notices()[-1]
         data = led_arm.Dataset(environment, "losgelassen")

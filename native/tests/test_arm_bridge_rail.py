@@ -40,7 +40,7 @@ def rig():
     import fake_link
 
     with Rig(fake_link.FakeLink(START)) as rig:
-        yield rig.ready()
+        yield rig.free()
 
 
 @pytest.fixture
@@ -63,7 +63,7 @@ def board():
     adapter.close = made.close
     with Rig(adapter) as rig:
         rig.board = made
-        yield rig.ready()
+        yield rig.free()
 
 
 def say(rig, *points, names=NAMES) -> None:
@@ -204,7 +204,7 @@ def ends_with_a_bad_action(rig, publish) -> None:
     rig.until(lambda: rig.asked()[-1] == ("mode", ("hold",)))
     time.sleep(0.2)
     assert [(reason, how) for _, _, reason, how in rig.server.ends] == [(ours.CLOUD_BAD_ACTION_DE, "robot_error")]
-    assert len(rows(rig)) == sent and rig.states[-1]["state"] == "idle", "the arm is well"
+    assert len(rows(rig)) == sent and rig.states[-1]["state"] == "active", "the arm is well"
 
 
 def test_a_late_tick_message_after_the_end_is_dropped(rig):
@@ -297,6 +297,45 @@ def test_a_cloud_run_does_not_take_the_arm_from_an_activation(rig):
     (_, _, reason, *_), = rig.until(lambda: rig.server.ends)
     assert reason == ours.NOT_WHILE_ACTIVATING_DE and ("mode", ("setpoint",)) not in rig.asked()
     rig.bridge.rail.release()
+
+
+@pytest.mark.parametrize("says_de", [ours.LEADER_BEGINS_DE, ours.LEADER_LEADS_DE], ids=["on the way to it", "behind it"])
+def test_a_cloud_run_reads_that_the_leader_has_the_arm(rig, monkeypatch, says_de):
+    """Its next row ends it with the leader's sentence, and never reaches the arm link."""
+    if says_de == ours.LEADER_LEADS_DE:
+        monkeypatch.setattr(rig.bridge.rail, "_leads", lambda: True)
+    else:
+        rig.bridge.rail.claim(rig.bridge.rail.generation, why_de=says_de)
+    rig.server.start_a_run()
+    say(rig, (0, START), (1 / 30, NEXT))
+    (_, _, reason, *_), = rig.until(lambda: rig.server.ends)
+    assert reason == says_de and ("mode", ("setpoint",)) not in rig.asked()
+
+
+@pytest.mark.parametrize("arm_link_stands_s", [0.0, 0.85])
+def test_a_refused_press_costs_a_cloud_run_nothing(rig, arm_link_stands_s):
+    """Whatever time the look at the arm takes: the arm link stood still at the press, and the claim behind it ended the run."""
+    rig.server.start_a_run()
+    over = threading.Event()
+
+    def drives() -> None:
+        while not over.wait(1 / 30):
+            say(rig, (0, START), (1 / 30, NEXT))
+    driver = threading.Thread(target=drives)
+    driver.start()
+    try:
+        rig.until(lambda: rig.bridge.rail.in_setpoint)
+        if arm_link_stands_s:
+            rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
+            time.sleep(0.6)                                  # the last reading is too old to press by
+            threading.Timer(arm_link_stands_s, lambda: rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", True))).start()
+        answer = rig.activate()
+        assert (answer.success, answer.message) == (False, ours.RUN_IS_ON_DE)
+        time.sleep(0.3)
+        assert rig.server.ends == [] and rig.server.on_inference
+    finally:
+        over.set()
+        driver.join(10)
 
 
 def test_a_cloud_run_that_the_link_ended_is_told_what_leads_out():

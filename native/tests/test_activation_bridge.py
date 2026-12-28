@@ -325,7 +325,7 @@ def test_a_limp_arm_is_refused_when_nobody_could_switch_it_on(rig, why):
     from edubotics_robot import texts_de
     from std_srvs.srv import SetBool
 
-    rig.ready()
+    rig.free()
     assert rig.call(SetBool, "/v1/set_torque", data=False).success
     rig.until(lambda: rig.bridge.readings.newest.state == "limp")
     asked = len(rig.asked())
@@ -339,7 +339,7 @@ def test_a_movement_that_still_goes_the_last_bit_of_its_way_is_not_stopped_by_th
     from edubotics_robot.arm_bridge import driver
     from std_srvs.srv import SetBool
 
-    rig.ready()
+    rig.free()
     asked = len(rig.asked("trajectory"))
     points = [(0.0, list(rig.link.position)), (30.0, [0.5, *rig.link.position[1:]])]
     assert rig.link.trajectory(driver.node.JOINT_NAMES, points, "program", rig.link.stops).ok
@@ -413,7 +413,7 @@ def test_a_lock_that_nobody_could_look_at_in_time_says_what_helps(rig, the_arm_l
     from edubotics_robot.arm_bridge.link_iface import LinkState
     from std_srvs.srv import SetBool
 
-    rig.ready()
+    rig.free()
     assert rig.call(SetBool, "/v1/set_torque", data=False).success
     rig.until(lambda: rig.bridge.readings.newest.state == "limp")
     rig.bridge.power._let_go = None              # by a cable, and not by the student's hand: it is looked at first
@@ -651,7 +651,7 @@ def test_a_kit_without_a_leader_activates_to_home(rig):
     assert rig.notices() == []
     rig.link.link_state("ok", "ok", "ok")
     rig.row(leader_state="ok", leader_code="ok", leader_message="")
-    assert rig.states[-1]["state"] == "active" and rig.states[-1]["has_leader"] is False, "until C5-02 nothing follows it"
+    assert rig.states[-1]["state"] == "active" and rig.states[-1]["has_leader"] is False, "it leads nothing before somebody presses"
 
 
 @pytest.mark.usefixtures("in_real_time")
@@ -718,7 +718,9 @@ def test_a_latch_needs_a_new_activation_which_clears_exactly_it(rig, latch):
     rig.link.latch(latch)
     import fake_link
 
-    assert rig.state("failed")["message"] == ours.over(fake_link.sentence(fake_link.EVENT_OF.get(latch, latch)))
+    # Spec B's asks the student to start the teleoperation again, and here it takes the activation (``Teleop.why``).
+    says = ours.TELEOP_LOST_DE if latch == "teleop_lost" else fake_link.sentence(fake_link.EVENT_OF.get(latch, latch))
+    assert rig.state("failed")["message"] == ours.over(says)
     time.sleep(0.3)
     assert rig.asked()[before:] == [], "nobody but the student clears it"
     assert rig.activate().success

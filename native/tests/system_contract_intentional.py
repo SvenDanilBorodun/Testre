@@ -48,6 +48,7 @@ MORE = {
         "last_end": "how the last start, or what it brought up, ended: the page that asked may be gone by then",
         "last_reset": "how the last reset ended, for the same reason",
         "legacy_product": "whether the WSL product is still on this PC (C7-05); a Pi never had it"},
+    ("GET", "/roboter-studio/status"): {"message": "what happens on the way to the leader: nothing restarts, the arm moves (C5-02)"},
     ("POST", "/factory-reset"): {"kit_arm_check_remains": "another account's arm check still counts for this robot"},
 }
 # (method, path): the keys only the Pi's answer has, and why the station's must not.
@@ -60,6 +61,7 @@ OTHER_TYPES = {
 }
 # Routes the Pi has not.
 OWN_ROUTES = {("POST", "/wrist-camera"): "the kit's camera on the wrist (F-25, B4)",
+              ("POST", "/leader/check"): "a leader without a calibration step has a look instead (C5-02, owner O4 Q3)",
               ("POST", "/host/close"): "the X of the app's window (C4-12); a Pi has none",
               ("POST", "/legacy-product/ack"): "„Verstanden“ on the WSL product's card (C7-05)"}
 # Routes of the agent's router the fixture has no JSON answer of.

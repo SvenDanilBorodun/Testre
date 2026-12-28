@@ -345,6 +345,9 @@ class _Server(ThreadingHTTPServer):
 @contextlib.contextmanager
 def server(root):
     """A :class:`Hub` over the empty folder ``root``, served until the block ends."""
+    with contextlib.suppress(ImportError):             # its client asks huggingface.co once a day for a list of its own, whatever the endpoint
+        from huggingface_hub.utils import _detect_agent
+        _detect_agent._registry = {}
     hub = Hub(root)
     httpd = _Server(('127.0.0.1', 0), _Handler)
     httpd.hub = hub

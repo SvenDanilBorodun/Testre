@@ -160,13 +160,14 @@ def main(argv=None, *, discover=None, clock=None) -> int:
         ports = None if args.follower == "auto" else _explicit_ports(args.follower)
         result = discovery.discover(ports=ports, clock=clock, bench=args.bench,
                                     client_factory=core.board_client_factory)
-        follower, leader, follower_code = result.follower, result.leader, result.follower_code
+        follower, leader, follower_code, missing = result.follower, result.leader, result.follower_code, result.leader_missing
         refused_device = refused(result)
         if args.leader not in ("auto", "none") and leader is None:
             found = discovery.discover(ports=_explicit_ports(args.leader), clock=clock, bench=args.bench,
                                        client_factory=core.board_client_factory)
-            leader = found.leader
-        scan = discovery.LeaderScan(owned=lambda: {core.follower_device}, clock=clock, leader=leader,
+            leader, missing = found.leader, found.leader_missing
+        scan = discovery.LeaderScan(owned=lambda: {core.follower_device}, clock=clock, leader=leader, missing=missing,
+                                    ports=None if args.leader in ("auto", "none") else _explicit_ports(args.leader),
                                     on_event=lambda code: log.info("leader %s", code))
         core.set_leader_scan(scan)
     if follower is not None and follower_code != "ok":

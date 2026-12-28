@@ -39,64 +39,27 @@ class ProcessInformation(ctypes.Structure):
     _fields_ = [("hProcess", HANDLE), ("hThread", HANDLE), ("dwProcessId", DWORD), ("dwThreadId", DWORD)]
 
 
-class CompletionPort(ctypes.Structure):
-    """JOBOBJECT_ASSOCIATE_COMPLETION_PORT."""
-
-    _fields_ = [("CompletionKey", POINTER), ("CompletionPort", HANDLE)]
-
-
 class CpuRate(ctypes.Structure):
     """JOBOBJECT_CPU_RATE_CONTROL_INFORMATION with the union's CpuRate."""
 
     _fields_ = [("ControlFlags", DWORD), ("CpuRate", DWORD)]
 
 
-class AppMemory(ctypes.Structure):
-    """APP_MEMORY_INFORMATION, since Windows 10 1511."""
+class JobAccounting(ctypes.Structure):
+    """JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION; its IO_COUNTERS count operations first and then bytes, read, written, other."""
 
-    _fields_ = [(name, ctypes.c_uint64) for name in ("AvailableCommit", "PrivateCommitUsage", "PeakPrivateCommitUsage",
-                                                     "TotalCommitUsage")]
+    _fields_ = [("Times", ctypes.c_int64 * 4), ("Processes", DWORD * 4), ("Operations", ctypes.c_uint64 * 3), ("ReadBytes", ctypes.c_uint64),
+                ("WrittenBytes", ctypes.c_uint64), ("OtherBytes", ctypes.c_uint64)]
 
-
-class JobAccounting(ctypes.Structure):       # JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION
-    class IoCounters(ctypes.Structure):
-        _fields_ = [(name, ctypes.c_uint64) for name in (
-            "ReadOperationCount", "WriteOperationCount", "OtherOperationCount", "ReadTransferCount", "WriteTransferCount",
-            "OtherTransferCount")]
-    _fields_ = [("Times", ctypes.c_int64 * 4), ("TotalPageFaultCount", DWORD), ("TotalProcesses", DWORD),
-                ("ActiveProcesses", DWORD), ("TotalTerminatedProcesses", DWORD), ("IoInfo", IoCounters)]
-
-
-class ExplicitAccess(ctypes.Structure):
-    """EXPLICIT_ACCESS_W, whose TRUSTEE_W begins with ``pMultipleTrustee``."""
-
-    _fields_ = [("grfAccessPermissions", DWORD), ("grfAccessMode", DWORD), ("grfInheritance", DWORD),
-                ("pMultipleTrustee", POINTER), ("MultipleTrusteeOperation", DWORD), ("TrusteeForm", DWORD),
-                ("TrusteeType", DWORD), ("ptstrName", POINTER)]
-
-
-class StreamData(ctypes.Structure):
-    """WIN32_FIND_STREAM_DATA: the size, and a name of MAX_PATH + 36 characters of 16 bits."""
-
-    _fields_ = [("StreamSize", ctypes.c_int64), ("cStreamName", WORD * 296)]
-
-
-NO_SEARCH = HANDLE(-1).value                 # INVALID_HANDLE_VALUE, FindFirstStreamW's „nothing found"
 
 _WIN32_CALLS = {
     "kernel32": {
         "CloseHandle": (BOOL, (HANDLE,)),
         "LocalFree": (POINTER, (POINTER,)),
-        "GetProcessInformation": (BOOL, (HANDLE, ctypes.c_int, OUT(AppMemory), DWORD)),
-        "FindFirstStreamW": (HANDLE, (TEXT, ctypes.c_int, OUT(StreamData), DWORD)),
-        "FindNextStreamW": (BOOL, (HANDLE, OUT(StreamData))),
-        "FindClose": (BOOL, (HANDLE,)),
         "SetInformationJobObject": (BOOL, (HANDLE, ctypes.c_int, POINTER, DWORD)),
         "QueryInformationJobObject": (BOOL, (HANDLE, ctypes.c_int, POINTER, DWORD, POINTER)),
         "GetCurrentProcess": (HANDLE, ()),
         "SetPriorityClass": (BOOL, (HANDLE, DWORD)),
-        "CreateIoCompletionPort": (HANDLE, (HANDLE, HANDLE, SIZE, DWORD)),
-        "GetQueuedCompletionStatus": (BOOL, (HANDLE, OUT(DWORD), OUT(SIZE), OUT(POINTER), DWORD)),
         "InitializeProcThreadAttributeList": (BOOL, (POINTER, DWORD, DWORD, OUT(SIZE))),
         "UpdateProcThreadAttribute": (BOOL, (POINTER, DWORD, SIZE, POINTER, SIZE, POINTER, POINTER)),
         "DeleteProcThreadAttributeList": (None, (POINTER,)),
@@ -106,14 +69,6 @@ _WIN32_CALLS = {
     "advapi32": {
         "ConvertStringSidToSidW": (BOOL, (TEXT, OUT(SID))),
         "FreeSid": (POINTER, (SID,)),
-        "ConvertStringSecurityDescriptorToSecurityDescriptorW": (BOOL, (TEXT, DWORD, OUT(POINTER), OUT(DWORD))),
-        "ConvertSecurityDescriptorToStringSecurityDescriptorW": (BOOL, (POINTER, DWORD, DWORD, OUT(POINTER), OUT(DWORD))),
-        "SetFileSecurityW": (BOOL, (TEXT, DWORD, POINTER)),
-        "RegSetKeySecurity": (ctypes.c_long, (HANDLE, DWORD, POINTER)),
-        "GetNamedSecurityInfoW": (DWORD, (TEXT, ctypes.c_int, DWORD, OUT(POINTER), OUT(POINTER), OUT(POINTER),
-                                          OUT(POINTER), OUT(POINTER))),
-        "SetNamedSecurityInfoW": (DWORD, (TEXT, ctypes.c_int, DWORD, SID, SID, POINTER, POINTER)),
-        "SetEntriesInAclW": (DWORD, (DWORD, OUT(ExplicitAccess), POINTER, OUT(POINTER))),
     },
     "userenv": {
         "CreateAppContainerProfile": (HRESULT, (TEXT, TEXT, TEXT, POINTER, DWORD, OUT(SID))),
@@ -143,12 +98,6 @@ def check(ok, what: str):
     if not ok:
         raise ctypes.WinError(ctypes.get_last_error(), f"{what} failed")
     return ok
-
-
-def check_code(code: int, what: str) -> None:
-    """For a call that answers its Win32 error."""
-    if code:
-        raise ctypes.WinError(code, f"{what} failed")
 
 
 def check_hresult(result: int, what: str) -> None:

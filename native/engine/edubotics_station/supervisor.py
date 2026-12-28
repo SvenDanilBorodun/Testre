@@ -625,8 +625,7 @@ class Supervisor:
         self.takes_pictures = True               # false: this tier's camera ingest did not start
         self._reading_cameras = threading.Lock()
         self.pictures = camera_pictures.Pictures(self.tell_capture)
-        self.sandbox: dict = {}                  # the broker's last word, „ready" or „unavailable", with its German message;
-        #                                          it lives on after either, and „ready" can follow „unavailable"
+        self.sandbox: dict = {}                  # the broker's word, „ready" or „unavailable" with its German message; it lives on after either
         self._next_sandbox: Optional[dict] = None    # the environment of one that waits until the last one is gone
         self._thread = threading.Thread(target=self._run, daemon=True, name="station-supervisor")
 

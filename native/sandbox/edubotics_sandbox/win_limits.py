@@ -5,11 +5,12 @@
 """What a student's program may use on Windows (spec C, C6-03): the numbers of today's container (``runner_limits.py`` and
 the ``code_runner`` service of the compose file, held equal by ``test_sandbox_limits.py``) in the words of a Job Object.
 
-A Job has no word for two of them. ``RLIMIT_NOFILE``: open files are not counted. ``RLIMIT_NPROC`` counts threads too, a Job
-only processes; what threads cost is held by the memory. Both are residuals of the sign-off (C6-04).
+A Job has no word for some of them. ``RLIMIT_NOFILE``: open files are not counted. ``RLIMIT_NPROC`` counts threads too, a Job
+only processes; what threads cost is held by the memory. Memory that programs share is counted by nobody
+(``docs/KNOWN-ISSUES.md``).
 
 ``RLIMIT_AS`` makes an allocation fail, and so does the Job's memory limit, which counts what is committed. ``RLIMIT_FSIZE``
-and the size of the container's ``/work`` have no counterpart at all: the broker measures the folder.
+and the size of the container's ``/work`` have no counterpart at all: the broker looks at the disk (``run.Run._watch``).
 """
 
 from __future__ import annotations
@@ -19,8 +20,7 @@ from typing import NamedTuple
 MIB = 1024 * 1024
 MEMORY_BYTES = {"python": 512 * MIB, "java": 1024 * MIB}     # runner_limits.RLIMIT_AS_BYTES
 MAX_PROCESSES = 32                                               # runner_limits.RLIMIT_NPROC
-FOLDER_BYTES = 64 * MIB                                      # the compose file's /work
-HIDDEN_BYTES = 256 * MIB                                     # what may go where the folder does not show it (``broker._watch``)
+WRITTEN_BYTES = 256 * MIB                                    # what a program may put on the drive
 FREE_FLOOR_BYTES = 1_000_000_000                             # of the drive: below it the recorder ends an episode, so no program runs
 CPUS = 1.0                                                   # the compose file's cpus
 JVM_RAM_BYTES = 768 * MIB                                    # its mem_limit, what a JVM there takes for the PC's

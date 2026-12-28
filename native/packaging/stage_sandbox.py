@@ -45,7 +45,6 @@ import edubotics_sources  # noqa: E402
 
 RUNNER = Path(edubotics_sources.abspath(edubotics_sources.CODE_RUNNER))
 STUDENT_START = REPO / "native" / "sandbox" / "edubotics_sandbox" / "student_start.py"
-SITECUSTOMIZE = STUDENT_START.with_name("sitecustomize.py")
 PIN = PACKAGING / "jdk.pin"
 # All of Java SE (owner 2026-12-23: a program of today's lessons runs), the compiler, and what else of the JDK a program can call
 # in today's container: the languages other than English (German numbers and months), the codings, the default random numbers.
@@ -88,9 +87,8 @@ def stage_python(base: Path, target: Path) -> None:
         raise Refused(f"{base.parent / 'site'} has no tzdata: it is stage_base.ps1's site of the engine")
     for folder in zones:
         shutil.copytree(folder, target / "Lib" / folder.name, ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copyfile(SITECUSTOMIZE, target / "Lib" / SITECUSTOMIZE.name)
     _compile(target / "Lib")
-    # „import site": without it a program has no exit(), quit() or help(), and SITECUSTOMIZE is not read.
+    # „import site": without it a program has no exit(), quit() or help().
     (target / "python313._pth").write_text("".join(line + "\n" for line in (*PTH, "import site")), encoding="utf-8")
 
 

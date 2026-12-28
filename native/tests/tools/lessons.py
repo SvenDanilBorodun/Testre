@@ -55,7 +55,7 @@ def held(lesson: str, school: dict, folder: Path, python: Path, record_property,
     if code and sys.platform == "win32":
         import sandbox_rig
 
-        ours["EDUBOTICS_E2E_SANDBOX"] = str(sandbox_rig.windows_runtime())
+        ours["EDUBOTICS_E2E_SANDBOX"] = str(sandbox_rig.granted_runtime())
     ran = _playwright(school, "-g", re.escape(lesson) + "$", **ours)
     assert ran.returncode == 0, "\n".join((ran.stdout[-60000:], ran.stderr[-4000:]))
     (test,) = [test for spec in _specs(json.loads((folder / "lessons.json").read_text("utf-8"))) for test in spec["tests"]]

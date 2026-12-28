@@ -6,7 +6,7 @@
 (``test_sandbox_broker.py`` holds the two equal), a plain process where Windows has a contained one.
 
 So the broker, today's supervisor under it, the student's side and the robot's library are the real ones, in real processes,
-and only the wall is missing. What Windows would say about a job is put into ``Job.messages`` by the test. The pipe of a run
+and only the wall is missing. What Windows would count of a job's is ``Job.counted``, for the test to say. The pipe of a run
 is a unix socket behind the name the container would open, and it is lost where Windows loses one (``ContainersFolder``); the
 control pipe is the driver's model of C6-02 (``fake_win_pipes.Kernel``), in this process.
 """
@@ -16,11 +16,9 @@ from __future__ import annotations
 import contextlib
 import os
 from pathlib import Path
-import queue
 import shutil
 import signal
 import socket
-import stat
 import subprocess
 import sys
 import tempfile
@@ -30,7 +28,9 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "native" / "engine"))
 sys.path.insert(0, str(REPO / "native" / "sandbox"))
 import edubotics_sources  # noqa: E402
-from edubotics_sandbox import self_test, win_spawn  # noqa: E402
+from edubotics_sandbox import self_test  # noqa: E402
+from edubotics_proc.sandbox import package_sid  # noqa: E402
+from edubotics_sandbox.win_spawn import Container  # noqa: E402
 from edubotics_sandbox.todays import code_transport  # noqa: E402
 
 RUNNER = Path(edubotics_sources.abspath(edubotics_sources.CODE_RUNNER))
@@ -48,28 +48,19 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
 
-NOTHING_YET = win_spawn.Standing(turned_away=0, written=0)
-
-
 class Job:
     """A process group per program instead of a Job Object."""
 
     made: list = []
 
     def __init__(self, limits) -> None:
-        self.limits, self.messages, self.programs, self.closed = limits, queue.Queue(), [], False
-        self.standing_now = NOTHING_YET      # what ``standing`` answers
+        self.limits, self.programs, self.closed = limits, [], False
+        self.counted = 0                     # what ``written`` answers
         Job.made.append(self)
 
-    def next_message(self, timeout_s: float):
+    def written(self) -> int:
         assert not self.closed, "a closed job was asked"
-        with contextlib.suppress(queue.Empty):
-            return self.messages.get(timeout=timeout_s)
-        return None
-
-    def standing(self):
-        assert not self.closed, "a closed job was asked"
-        return self.standing_now
+        return self.counted
 
     def terminate(self) -> None:
         assert not self.closed, "a closed job was ended"
@@ -90,9 +81,6 @@ class _Program(subprocess.Popen):
         if super().wait(timeout) == -signal.SIGKILL:
             self.returncode = 1
         return self.returncode
-
-    def shared(self) -> int:
-        return 0
 
 
 class ContainersFolder:
@@ -150,12 +138,11 @@ def spawn(argv: list, *, container, job: Job, cwd: str, env: dict, inherit=(), s
 def open_container(folder: str):
     """Windows makes the container's folder with a temp folder in it, whether there is one already or not."""
     os.makedirs(os.path.join(folder, "Temp"), exist_ok=True)
-    return win_spawn.Container(win_spawn.package_sid(), folder)
+    return Container(package_sid(), folder)
 
 
 def pipe_to_child():
-    theirs, ours = os.pipe()
-    return theirs, open(ours, "wb", buffering=0)
+    return os.pipe()
 
 
 def close_handle(handle: int) -> None:
@@ -234,7 +221,6 @@ def install(monkeypatch, broker, folder: str):
     for name in ("Job", "spawn", "pipe_to_child", "close_handle"):
         monkeypatch.setattr(broker.win_spawn, name, globals()[name])
     monkeypatch.setattr(self_test, "Outside", Outside)
-    monkeypatch.setattr(broker.win_acl, "_lets_in", lambda sid, path: bool(os.stat(path).st_mode & stat.S_IRUSR))
     monkeypatch.setattr(broker.win_spawn, "open_container", lambda: open_container(folder))
     monkeypatch.setattr(broker.code_transport, "_winapi", kernel.winapi)
     monkeypatch.setattr(broker.code_transport, "listen_for_run", listen_for_run)

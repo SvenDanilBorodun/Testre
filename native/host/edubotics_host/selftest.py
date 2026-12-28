@@ -10,12 +10,12 @@ version becomes the one that starts, and so do the IT („EduBotics prüfen“) 
 * **What loads more only when it is used is used**: the robot's node with LeRobot and torch, a film written and read, a pass through torch
   without a model, a table, a tag detector; and in the capture process its own OpenCV.
 * **The app is started as a pupil starts it**, its page has to come up and take the X, and everything has to be gone after it.
-* **One Python and one Java program run in the container and into its wall** (the broker's own test). Where they cannot, the app works all
-  the same and says so; that fails nothing.
+* **One Python and one Java program run in the container and into its wall** (``edubotics_sandbox/self_test.py``). Where they cannot, the
+  app works all the same and says so; that fails nothing.
 
 The last two belong to an account and a desktop. Where there is none (an IT tool installs as SYSTEM), or where the app is running, which
-both would disturb, the station alone is started and ended, and the ordinary start says the rest: the window's panels, and the broker at
-every start of the environment.
+both would disturb, the station alone is started and ended, and the ordinary start says the rest: the window's panels, and the sandbox at
+every program.
 
 Everything the app writes goes into a folder of its own that is deleted again; only where the IT has named the account's folder (``DataRoot``)
 it is that one, as in a lesson, and the self-test sees whether it can be used. What is printed holds no name of a person, a PC or a
@@ -46,7 +46,7 @@ FILES_S = 600.0          # 400 files behind a virus scanner, on a disk that has 
 WINDOW_S = 300.0         # machine.START_S, PAGE_S and app_window.BROWSER_S, one after the other, ANSWERS_S, and room
 ANSWERS_S = 60.0         # from the moment the page is there until its script hears the X: 0.5 s and more on GitHub's Windows
 BETWEEN_S = 1.5          # two of our clicks: above host.DEAF_S
-PROGRAMS_S = 300.0       # twice self_test.TRIAL_S for each of the two
+PROGRAMS_S = 300.0       # self_test.TRIAL_S for each of the two, and room
 STATION_S = 60.0
 WAITING = ("starting", "still looking", "late")          # of machine.Screen.name; the page comes after them
 ASKS = "close question"                                  # the host's own: the page did not take the X
@@ -263,26 +263,20 @@ def tell_window_of(pid: int, message: int, button: int = 0) -> None:
 
 
 def programs() -> Part:
-    """The broker as the station starts it. What it says of this PC is the sentence a pupil would read."""
+    """``edubotics_sandbox/self_test.py`` in a process of its own, and its one line."""
     from edubotics_host import texts_de
-    from edubotics_proc import channel, sandbox, spawn
+    from edubotics_proc import spawn
 
-    control, theirs = channel.pair()
-    try:
-        broker = spawn.spawn_child(sandbox.broker_argv(theirs.number, HOME / "sandbox"), inherit_handles=[theirs.number],
-                                   env={**os.environ, **sandbox.named_pipe()})
-    finally:
-        theirs.close()
-    Lines(broker.stdout, broker.stderr)
-    try:
-        said = control.receive(PROGRAMS_S) or {"event": "nothing", "message": texts_de.PROGRAMS_SILENT_DE}
-        control.send("shutdown")
-    except (EOFError, OSError):
-        said = {"event": "nothing", "message": texts_de.PROGRAMS_SILENT_DE}
-    _ends_within(broker, 30.0)
-    broker.kill()
-    broker.wait()
-    return Part("programs", said.get("message", ""), False, () if said == {"event": "ready", "message": ""} else (_without_folders(json.dumps(said, ensure_ascii=False)),))
+    child = spawn.spawn_child(spawn.python_argv("-m", "edubotics_sandbox.self_test", "--runtime", str(HOME / "sandbox")))
+    out, errors = Lines(child.stdout), Lines(child.stderr)
+    line = _next(out.said, time.monotonic() + PROGRAMS_S)
+    child.kill()                                 # and with it whatever it started
+    child.wait()
+    if line is None:
+        last = [line for line in iter(lambda: _next(errors.said, time.monotonic() + 5.0), None)][-1:]
+        return Part("programs", texts_de.PROGRAMS_SILENT_DE, False, tuple(map(_without_folders, last)))
+    said = json.loads(line)
+    return Part("programs", said["message"], False, (_without_folders(said["detail"]),) if said["detail"] else ())
 
 
 # ── all of it ────────────────────────────────────────────────────────────────────────────────────────────────

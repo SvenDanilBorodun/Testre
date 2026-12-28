@@ -239,7 +239,7 @@ class Lesson:
 
             if sys.platform == "win32":
                 sandbox_rig.granted_window_station()
-                values["SANDBOX_FOLDER"] = os.environ.get("EDUBOTICS_E2E_SANDBOX") or str(sandbox_rig.windows_runtime())
+                values["SANDBOX_FOLDER"] = os.environ.get("EDUBOTICS_E2E_SANDBOX") or str(sandbox_rig.granted_runtime())
             else:
                 values["TIER"] += f"; import lesson_code; lesson_code.serves({str(folder / 'programs')!r}, {sandbox_rig.java_home()!r})"
         self.app = Window(folder / "anna", self.home, values, python, web, parts) if parts else Station(folder / "anna", values, python=python, web=web)

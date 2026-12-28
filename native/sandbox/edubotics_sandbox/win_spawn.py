@@ -5,8 +5,7 @@
 """The wall around a student's program on Windows (spec C, C6-03): an AppContainer in a Job Object. The standard library only.
 
 **The AppContainer** is another security principal than the user: no network, no file, no other process, Low integrity,
-except where an access list names its package SID (``win_acl``: the sandbox's own folder; ``code_transport``: the run's
-pipe). It gets no capability, whatever a program would like to do. Its name is ONE constant (``CONTAINER_NAME``) and the SID
+except where an access list names its package SID (the sandbox's own folder; ``code_transport``: the run's pipe). It gets no capability, whatever a program would like to do. Its name is ONE constant (``CONTAINER_NAME``) and the SID
 follows from the name alone, so one entry of the per-machine installer serves every account; its profile, with the one
 folder it may write, is each account's own.
 
@@ -36,8 +35,7 @@ import weakref
 
 from edubotics_proc import jobs
 from edubotics_proc.sandbox import CONTAINER_NAME, package_sid
-from edubotics_sandbox import win_acl, win_api, win_limits
-from edubotics_sandbox.todays import code_transport
+from edubotics_sandbox import win_api, win_limits
 from edubotics_sandbox.win_api import api, check, check_hresult
 
 if sys.platform == "win32":
@@ -53,9 +51,7 @@ _CREATE_NO_WINDOW = 0x08000000
 _STARTF_USESTDHANDLES = 0x00000100
 _FILE_SHARE_READ_WRITE = 0x3
 
-_UI_RESTRICTIONS, _ASSOCIATE_COMPLETION_PORT, _ACCOUNTING, _EXTENDED_LIMITS, _CPU_RATE_CONTROL = 4, 7, 8, 9, 15   # JOBOBJECTINFOCLASS
-_APP_MEMORY = 2                              # PROCESS_INFORMATION_CLASS
-ACTIVE_PROCESS_LIMIT = 3                     # JOB_OBJECT_MSG_…
+_UI_RESTRICTIONS, _ACCOUNTING, _EXTENDED_LIMITS, _CPU_RATE_CONTROL = 4, 8, 9, 15        # JOBOBJECTINFOCLASS
 
 
 class Container(NamedTuple):
@@ -77,8 +73,8 @@ def step_back() -> None:
 
 
 def open_container() -> Container:
-    """The account's container, made at its first use; its folder is made anew whenever it is not there (measured: run
-    51416650373). ``OSError`` where the PC allows none."""
+    """The account's container, made at its first use. Where its folder is gone Windows makes that anew, and with it the container's two
+    places in the user's registry (runs 51416650373, 52249521539). ``OSError`` where the PC allows none."""
     made = win_api.SID()
     try:
         check_hresult(api().CreateAppContainerProfile(CONTAINER_NAME, CONTAINER_NAME, CONTAINER_NAME, None, 0,
@@ -87,7 +83,6 @@ def open_container() -> Container:
     except OSError as error:
         if error.winerror != _ALREADY_EXISTS:
             raise
-    win_acl.take_its_registry(code_transport.current_user_sid())
     sid, folder = package_sid(), win_api.POINTER()
     check_hresult(api().GetAppContainerFolderPath(sid, ctypes.byref(folder)), "GetAppContainerFolderPath")
     try:
@@ -96,19 +91,11 @@ def open_container() -> Container:
         api().CoTaskMemFree(folder)
 
 
-class Standing(NamedTuple):
-    """How a job stands, by its own counters."""
-
-    turned_away: int                         # the processes that were one too many
-    written: int                             # the bytes it wrote to anything, a pipe included
-
-
 class Job:
     """The Job Object of one run, with every limit set before anything is in it."""
 
     def __init__(self, limits: win_limits.Limits) -> None:
         self.handle = jobs.new_job()
-        self._port = None
         try:
             basic = jobs._types()[0]()
             basic.BasicLimitInformation.LimitFlags = win_limits.LIMIT_FLAGS
@@ -118,9 +105,6 @@ class Job:
             self._set(_EXTENDED_LIMITS, basic)
             self._set(_UI_RESTRICTIONS, win_api.DWORD(win_limits.UI_LIMITS))
             self._set(_CPU_RATE_CONTROL, win_api.CpuRate(win_limits.CPU_HARD_CAP, limits.cpu_rate))
-            self._port = check(api().CreateIoCompletionPort(jobs.INVALID_HANDLE_VALUE, None, 0, 1),
-                               "CreateIoCompletionPort")
-            self._set(_ASSOCIATE_COMPLETION_PORT, win_api.CompletionPort(None, self._port))
         except BaseException:
             self.close()
             raise
@@ -129,30 +113,19 @@ class Job:
         check(api().SetInformationJobObject(self.handle, kind, ctypes.byref(value), ctypes.sizeof(value)),
               f"SetInformationJobObject({kind})")
 
-    def next_message(self, timeout_s: float) -> Optional[int]:
-        """What Windows says about the job within ``timeout_s`` (``JOB_OBJECT_MSG_…``), or ``None``. Microsoft promises the
-        delivery of none of these, so nothing is concluded from a silence: ``standing`` knows."""
-        message, key, value = win_api.DWORD(), win_api.SIZE(), win_api.POINTER()
-        if api().GetQueuedCompletionStatus(self._port, ctypes.byref(message), ctypes.byref(key), ctypes.byref(value),
-                                           math.ceil(timeout_s * 1000)):
-            return message.value
-        return None
-
-    def standing(self) -> Standing:
+    def written(self) -> int:
+        """The bytes it wrote to anything, a pipe included."""
         counted = win_api.JobAccounting()
         check(api().QueryInformationJobObject(self.handle, _ACCOUNTING, ctypes.byref(counted), ctypes.sizeof(counted), None),
               "QueryInformationJobObject")
-        return Standing(counted.TotalTerminatedProcesses, counted.IoInfo.WriteTransferCount)
+        return counted.WrittenBytes
 
     def terminate(self) -> None:
         """End every process in it."""
         jobs.terminate(self.handle)
 
     def close(self) -> None:
-        for handle in (self.handle, self._port):
-            if handle:
-                api().CloseHandle(handle)
-        self.handle = self._port = None
+        api().CloseHandle(self.handle)
 
 
 class Contained:
@@ -174,16 +147,6 @@ class Contained:
             self.returncode = code - 2 ** 32 if code >= 2 ** 31 else code
         return self.returncode
 
-    def shared(self) -> int:
-        """The shared memory that everything in its job holds, in bytes, which the job's own limit does not count."""
-        found = win_api.AppMemory()
-        if not api().GetProcessInformation(self._process, _APP_MEMORY, ctypes.byref(found), ctypes.sizeof(found)):
-            error = ctypes.WinError(ctypes.get_last_error(), "GetProcessInformation")
-            if _winapi.WaitForSingleObject(self._process, 0) == _winapi.WAIT_TIMEOUT:
-                raise error
-            return 0                         # it ended between two looks
-        return found.TotalCommitUsage - found.PrivateCommitUsage
-
     def communicate(self, timeout: float):
         """All it wrote and its end, both within ``timeout``."""
         deadline = time.monotonic() + timeout
@@ -198,10 +161,11 @@ class Contained:
         return b"".join(read), None
 
 
-def pipe_to_child():
-    """A pipe for the program to read: the HANDLE it inherits, and the file this side writes."""
-    theirs, ours = _winapi.CreatePipe(None, 0)
-    return theirs, open(msvcrt.open_osfhandle(ours, 0), "wb", buffering=0)
+def pipe_to_child() -> tuple[int, int]:
+    """A pipe for the program to read: the HANDLE it inherits, and the descriptor this side writes. It holds hundreds of changed
+    breakpoints, should the program not read for a while."""
+    theirs, ours = _winapi.CreatePipe(None, 1 << 16)
+    return theirs, msvcrt.open_osfhandle(ours, 0)
 
 
 def close_handle(handle: int) -> None:

@@ -16,7 +16,8 @@
 ;
 ;   1. the new version is unpacked into a folder of its own beside the others. Never into the one that starts, also when it is the
 ;      same version once more: then it is app-<version>b, and the next time app-<version> again
-;   2. for a PC: the robot's common folder gets its access list (edubotics_proc.kit_calib), the sandbox's folder the container's
+;   2. the sandbox's folder gets the container's entry (edubotics_sandbox.win_acl), and for a PC the robot's common folder its access
+;      list (edubotics_proc.kit_calib)
 ;   3. the new version tests itself on this PC (edubotics_host.selftest), and where it fails it goes again, and says why
 ;   4. EduBotics.exe and then current.txt are replaced, each in one step: from here on the new version starts
 ;   5. every other version goes but the one before, unless something of it runs. The next installation begins with taking that away, so
@@ -437,15 +438,12 @@ end;
 function MakeItTheOne: Boolean;
 begin
   Result := False;
-#ifdef Machine
   Status('{#PREPARING_DE}');
+#ifdef Machine
   if not RunNew('edubotics_proc.kit_calib --apply-installer-acl "' + KitRoot + '\kit"', Reason) then
     exit;
-  if not RunNew('edubotics_sandbox.win_acl --grant-runtime "' + ExpandConstant('{app}\app-') + NewFolder + '\sandbox"', Reason) then begin
-    Reason := '{#NOT_STARTED_DE}';      { its own words are English and in the log }
-    exit;
-  end;
 #endif
+  RunNew('edubotics_sandbox.win_acl --grant-runtime "' + ExpandConstant('{app}\app-') + NewFolder + '\sandbox"', Reason);     { without it Python and Java do not start: the self-test says so, and the app works }
   Status('{#CHECKING_DE}');
   if not RunNew('edubotics_host.selftest', Reason) then
     exit;

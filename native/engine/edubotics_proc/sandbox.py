@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """What the station and the sandbox of the students' programs (spec C, C6-03) have to agree on: the container's name and SID
-(the robot tier's ``CODE_PACKAGE_SID``), the broker's command line and the exit code that says „not on this PC". It is here
+(the robot tier's ``CODE_PACKAGE_SID``) and the broker's command line. It is here
 because the sandbox leans on the engine and the engine on nothing beside it (``test_import_roots.py``): the broker is a
 process of its own. What the two say to each other is in ``edubotics_sandbox/broker.py``'s own words."""
 
@@ -16,7 +16,6 @@ import struct
 from edubotics_proc import spawn
 
 CONTAINER_NAME = "EduBotics.Station.Sandbox"     # never another one: the installer's grant and every PC's profile hang on it
-EXIT_UNAVAILABLE = 3
 
 
 def package_sid() -> str:

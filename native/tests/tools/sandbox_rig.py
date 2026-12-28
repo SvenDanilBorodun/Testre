@@ -91,7 +91,6 @@ def windows_runtime() -> Path:
 
 
 STAGE_SAID: list = []                        # why the stage as the product makes it failed (test_sandbox_windows.py)
-CONTAINER_SAID: list = []                    # and why the container's registry key could not be taken (…_next_program.py)
 
 
 def _stage(root: Path, change: str):
@@ -104,9 +103,9 @@ def _stage(root: Path, change: str):
 
 @functools.cache
 def granted_runtime() -> Path:
-    """The same with the container's entry, written once: it goes to every file of the stage."""
+    """The same with the container's entry, as an installer leaves it."""
     runtime = windows_runtime()
-    win_acl.grant_runtime(sandbox.package_sid(), runtime)
+    win_acl.grant_runtime(runtime)
     return runtime
 
 
@@ -263,7 +262,7 @@ class Rig:
         self.container, self.runtime = container, runtime
         self.of_before = self._moved_away()  # locked against its owner on purpose, by a test: an administrator's to remove
         self.address = "\\\\.\\pipe\\edubotics-test-" + secrets.token_hex(16)
-        self.broker = product.Broker(container, product.Runtime(str(runtime)), self.address)
+        self.broker = product.Broker(product.Runtime(str(runtime)), self.address)
         self.broker.bind()
         self._thread = threading.Thread(target=self.broker.serve_forever, daemon=True, name="broker")
         self._thread.start()
@@ -315,11 +314,6 @@ def rig(monkeypatch, folder: Path):
     kernel = None
     if WINDOWS:
         granted_window_station()
-        try:
-            win_spawn.open_container()
-        except OSError as error:             # its registry key cannot be taken: a red of its own, not of every other test
-            CONTAINER_SAID.append(repr(error))
-            monkeypatch.setattr(win_acl, "take_its_registry", lambda user: None)
         container, runtime = win_spawn.open_container(), granted_runtime()
     else:
         kernel = fake_sandbox.install(monkeypatch, product, str(

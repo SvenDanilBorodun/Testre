@@ -94,6 +94,7 @@ try {
     $who = Get-Pupil
     # The checkout is the runner's alone; what runs as the pupil may lie in it.
     & icacls.exe ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))) /grant '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "the checkout could not be opened to the pupil ($LASTEXITCODE)" }
     if ($NoNetwork) {
         $sid = (Get-LocalUser -Name $UserName).SID.Value
         New-NetFirewallRule -DisplayName $Rule -Direction Outbound -Action Block -Profile Any -LocalUser "D:(A;;CC;;;$sid)" -ErrorAction Stop | Out-Null

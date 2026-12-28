@@ -8,6 +8,7 @@ user on a desktop, in ``.github/workflows/native-build.yml``. The installer for 
 from __future__ import annotations
 
 import contextlib
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -219,27 +220,32 @@ def test_a_version_that_still_runs_is_not_unpacked_over(pc):
 
 # ── cut off ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-CUTS = 24
+CUTS = 12                # while it unpacks, and as many from there to its end
+BEGINS, UNPACKED, TESTED = "Starting the installation process", "Installation process succeeded", "edubotics_host.selftest: "
+
+
+def lasts_of(log: str) -> tuple:
+    """How long that installation unpacked, and how long it took from there to its last line, by its own log."""
+    when = {name: next(datetime.fromisoformat(line[:23]) for line in log.splitlines() if name in line) for name in (BEGINS, UNPACKED, "Log closed.")}
+    return (when[UNPACKED] - when[BEGINS]).total_seconds(), (when["Log closed."] - when[UNPACKED]).total_seconds()
 
 
 def test_wherever_it_is_cut_off_the_old_version_starts(pc, record_property):
     """The whole tree of processes killed at moments spread over the whole installation: a power cut, as far as a program can play one."""
     pc.install("4.0.0")
-    begun = time.monotonic()
-    assert pc.setup("slow").wait(WITHIN_S) == 0
-    lasts = time.monotonic() - begun
-    record_property("lasts_s", round(lasts, 1))
+    lasts = {name: lasts_of(pc.install(name)) for name in ("slow", "4.0.0", "slow")}
     met, phases = [], []
-    for cut in range(CUTS):
+    for cut in range(2 * CUTS):
         before = pc.current()
         other = "slow" if before.startswith("4.0.0") else "4.0.0"
+        unpacks, goes_on = lasts[other]
         process = pc.setup(other)
-        time.sleep(lasts * (cut + 0.5) / CUTS)
+        pc.until(lambda: process.log.exists() and BEGINS in process.log.read_text("utf-8-sig", "replace"), "the setup does not begin")
+        time.sleep(unpacks * (cut + 0.5) / CUTS if cut < CUTS else unpacks + goes_on * (cut - CUTS + 0.5) / CUTS)
         family.end(process.pid)
         process.wait(30)
-        said = process.log.read_text("utf-8-sig", "replace") if process.log.exists() else ""
-        phases.append("before" if "Starting the installation process" not in said else "unpacking" if "Installation process succeeded" not in said
-                      else "self-test" if "edubotics_host.selftest: " not in said else "after")
+        said = process.log.read_text("utf-8-sig", "replace")
+        phases.append("unpacking" if UNPACKED not in said else "self-test" if TESTED not in said else "after")
         after = pc.current()
         there = pc.versions()
         met.append((before, after, there))
@@ -247,8 +253,8 @@ def test_wherever_it_is_cut_off_the_old_version_starts(pc, record_property):
         if after != before:
             assert after.startswith({"slow": "4.0.3", "4.0.0": "4.0.0"}[other]), met
         assert pc.starts() == f"app-{after}", met
-    print("cut off:", {phase: phases.count(phase) for phase in ("before", "unpacking", "self-test", "after")}, met)
-    assert phases.count("unpacking") > 2 and phases.count("self-test") > 2, phases
+    print("cut off:", {phase: phases.count(phase) for phase in ("unpacking", "self-test", "after")}, lasts, met)
+    assert phases.count("unpacking") > CUTS // 3 and phases.count("self-test") > 2, phases
     pc.install("4.0.2")
     assert pc.current() == "4.0.2" and len(pc.versions()) == 2 and pc.starts() == "app-4.0.2"
 

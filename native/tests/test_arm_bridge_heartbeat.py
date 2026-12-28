@@ -102,7 +102,7 @@ def test_an_arm_link_that_is_gone_is_counted_and_nothing_else(link):
         rig.until(lambda: beats(link))
         link.die()
         rig.until(lambda: rig.bridge.heartbeat.lost > 5)
-        assert not [what for what, _ in rig.asked() if what not in ("energise",)]
+        assert not rig.asked("energise", "stop_on_path")
 
 
 def test_the_heartbeats_end_with_the_context_whatever_the_node_still_does(link):

@@ -714,7 +714,7 @@ def test_a_latch_needs_a_new_activation_which_clears_exactly_it(rig, latch):
     rig.ready()
     rig.activate()
     rig.state("active")
-    before = len(rig.asked())
+    before = len(rig.asked("stop_on_path"))      # that is due whenever the card says that the robot is not activated
     rig.link.latch(latch)
     import fake_link
 
@@ -722,10 +722,10 @@ def test_a_latch_needs_a_new_activation_which_clears_exactly_it(rig, latch):
     says = ours.TELEOP_LOST_DE if latch == "teleop_lost" else fake_link.sentence(fake_link.EVENT_OF.get(latch, latch))
     assert rig.state("failed")["message"] == ours.over(says)
     time.sleep(0.3)
-    assert rig.asked()[before:] == [], "nobody but the student clears it"
+    assert rig.asked("stop_on_path")[before:] == [], "nobody but the student clears it"
     assert rig.activate().success
     rig.state("active")
-    since = [(what, given) for what, given in rig.asked()[before:] if what != "energise"]
+    since = [(what, given) for what, given in rig.asked("stop_on_path")[before:] if what != "energise"]
     cleared = [] if latch in ("runaway", "servo_torque_lost", "idle_torque_off") and rig.link.latches == frozenset() and \
         since[0][0] != "clear_latch" else [("clear_latch", ((latch,),))]
     assert since[:-1] == cleared and since[-1][0] == "trajectory"
@@ -826,10 +826,10 @@ def test_an_arm_that_is_let_go_during_the_glide_is_not_pulled_back(rig):
     rig.activate()
     rig.until(lambda: rig.bridge.readings.newest.state == "moving")
     assert rig.call(SetBool, "/v1/set_torque", data=False).success
-    before = rig.asked()
+    before = rig.asked("stop_on_path")
     assert rig.state("idle", 1), "nobody waits for an arm in the student's hand, and it is not at home"
     time.sleep(4.5)
-    assert rig.asked() == before and rig.bridge.readings.newest.state == "limp"
+    assert rig.asked("stop_on_path") == before and rig.bridge.readings.newest.state == "limp"
 
 
 @pytest.mark.usefixtures("in_real_time")
@@ -875,9 +875,9 @@ def test_the_dead_connection_is_said_at_once_with_the_sentence_of_the_link(rig):
     rig.ready()
     rig.link.die()
     rig.state("failed")
-    before, begun = rig.asked(), time.monotonic()
+    before, begun = rig.asked("stop_on_path"), time.monotonic()
     answer = rig.activate()
     assert (answer.success, answer.message) == (False, texts_de.sentence("armlink_gone"))
     assert time.monotonic() - begun < 0.5
     time.sleep(0.3)
-    assert rig.asked() == before, "a link that is gone is asked nothing"
+    assert rig.asked("stop_on_path") == before, "a link that is gone is asked for nothing"

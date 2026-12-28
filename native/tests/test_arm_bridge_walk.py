@@ -365,7 +365,8 @@ def test_who_lets_go_between_the_last_look_and_the_torque_on_keeps_a_limp_arm(mo
         meets.adapter.energise = behind_the_off
         meets.rig.activate()
         time.sleep(0.5)
-        assert [name for name, *_ in meets.orders()] == ["TORQUE_OFF"] and meets.is_limp()
+        orders = [name for name, *_ in meets.orders()]       # and the stop that is due: the card says that the robot is not activated
+        assert orders[0] == "TORQUE_OFF" and set(orders[1:]) <= {"STOP"} and meets.is_limp()
         assert meets.rig.states[-1]["state"] == "idle"
 
 

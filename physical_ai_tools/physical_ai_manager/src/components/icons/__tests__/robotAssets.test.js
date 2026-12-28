@@ -42,7 +42,7 @@ describe('robotGlyphName: a profile maps to its OWN robot, an unknown one to non
   it.each([
     ['omx_full', 'omx_full', 'omx_f', 'omx_l'],
     ['omx_follower', 'omx_f', 'omx_f', null],
-    ['v1_studio', 'v1', 'v1', null],
+    ['v1_studio', 'v1', 'v1', 'v1_l'],
   ])('%s → robot %s, arm %s, leader %s', (profile, robot, arm, leader) => {
     expect(robotGlyphName(profile)).toBe(robot);
     expect(robotGlyphName(profile, 'robot')).toBe(robot);
@@ -82,17 +82,21 @@ describe('robotGlyphName: a profile maps to its OWN robot, an unknown one to non
 });
 
 describe('phasePicture: only a profile that reaches the screen has one', () => {
-  it('omx_full has all three kinds; the URL points into /robots', () => {
+  it.each([['omx_full'], ['v1_studio']])('%s has its three phase pictures, of itself; the URL points into /robots', (profile) => {
+    const files = { warmup: 'rec-warmup', reset: 'rec-reset', collision: 'collision' };
     for (const kind of PHASE_KINDS) {
-      const pic = phasePicture('omx_full', kind);
-      expect(pic).not.toBeNull();
-      expect(pic.url).toBe(`/robots/${PHASE_PICTURES.omx_full[kind].file}`);
-      expect(pic.file).toMatch(/^[a-z]+(-[a-z]+)?-omx_full\.webp$/);
+      const pic = phasePicture(profile, kind);
+      expect(pic.file).toBe(`${files[kind]}-${profile}.webp`);
+      expect(pic.url).toBe(`/robots/${pic.file}`);
+      // the page pins its chips, the hand and the arrow to these
+      expect(Object.keys(pic.anchors).sort()).toEqual({
+        warmup: ['follower', 'handle', 'leader'], reset: ['home'], collision: ['ghost', 'obstacle'],
+      }[kind]);
     }
   });
 
-  it.each(['omx_follower', 'v1_studio', ...NOT_A_PROFILE])(
-    '%j has no phase picture (recording and the collision e-stop are omx_full only)',
+  it.each(['omx_follower', ...NOT_A_PROFILE])(
+    '%j has no phase picture (no leader, so neither a recording nor the collision e-stop)',
     (profile) => {
       for (const kind of PHASE_KINDS) expect(phasePicture(profile, kind)).toBeNull();
     }
@@ -122,6 +126,15 @@ const WP_ART_TOWER_STRIPS = {
   'v1_tower_hint_forward_light.webp': { bytes: 114284, sha256: '97ee2bead57b87850e25e912ee935858ca0957472c17a6572bf263a227dd5c4e' },
   'v1_tower_hint_fall.webp': { bytes: 112504, sha256: '00bc248f8c73c2b90ffe80b4644b0df91166b94721aa8687cacfa2325cc589c2' },
   'v1_tower_hint_fall_light.webp': { bytes: 122132, sha256: 'eb2b0be84e4f8bd3c3263ccde88d56d858ea2f20fb9313b306cea72a5b9b8b38' },
+};
+
+// What tools/frontend-harness/v1_pictures.py made. In glyphs.png the V1's leader alone is its work: the cells before it are
+// older, pixel for pixel.
+const V1_PICTURES = {
+  'rec-warmup-v1_studio.webp': { bytes: 10986, sha256: 'd82f78946d4a77526ed5b2a15e4f248a037729c6811a7c51281b852390188d9f' },
+  'rec-reset-v1_studio.webp': { bytes: 207804, sha256: '1b649bfdd2946a7e9e1713c90a4deac1663545314e8f92c5679c65e10738c503' },
+  'collision-v1_studio.webp': { bytes: 12164, sha256: '7483c5265d1e880243ed29ec4a18e2ae009907034cdcc102f26e0d1ff035239a' },
+  'glyphs.png': { bytes: 8406, sha256: 'a86ad8c2772baaa5f1fafa6addca2259dad3e84c45d0a245a63791e417756073' },
 };
 
 describe('towerHintPicture: only the V1 has the camera-tower hint', () => {
@@ -166,7 +179,7 @@ describe('towerHintPicture: only the V1 has the camera-tower hint', () => {
 describe('the shipped files are the ones robotAssets.js describes', () => {
   it('glyphs.png is one row of GLYPH_ORDER.length square cells', () => {
     const { w, h, bytes } = imageSize(path.join(ROBOTS, GLYPH_FILE));
-    expect(GLYPH_ORDER).toEqual(['omx_full', 'omx_f', 'v1', 'omx_l']);
+    expect(GLYPH_ORDER).toEqual(['omx_full', 'omx_f', 'v1', 'omx_l', 'v1_l']);
     expect(h).toBe(GLYPH_CELL_PX);
     expect(w).toBe(GLYPH_CELL_PX * GLYPH_ORDER.length);
     expect(bytes).toBeLessThan(20 * 1024); // a handful of KB: it is an icon
@@ -185,6 +198,12 @@ describe('the shipped files are the ones robotAssets.js describes', () => {
       expect(pic.frames).toBe(kind === 'reset' ? 24 : 1);
     }
   );
+
+  it.each(Object.entries(V1_PICTURES))('%s: the render byte for byte', (file, { bytes, sha256 }) => {
+    const data = fs.readFileSync(path.join(ROBOTS, file));
+    expect(data.length).toBe(bytes);
+    expect(crypto.createHash('sha256').update(data).digest('hex')).toBe(sha256);
+  });
 
   it('record.css steps through the reset strip\'s 24 frames and holds it on its last one; warm-up is a still', () => {
     const css = fs.readFileSync(path.resolve(__dirname, '../../Record/record.css'), 'utf8');

@@ -50,31 +50,33 @@ beforeEach(() => {
 });
 
 describe('CollisionModal — the remedy picture', () => {
-  it('after two failed homing attempts shows the real follower render, with the arrow as a registry icon', async () => {
-    mockState = state('stopped', 'omx_full');
+  it.each([['omx_full'], ['v1_studio']])('%s: after two failed homing attempts shows the real follower render, with the arrow as a registry icon', async (profile) => {
+    mockState = state('stopped', profile);
     const { container } = render(<CollisionModal />);
     expect(container.querySelector('[data-robot-picture]')).toBeNull();
     await failTwice();
     const pic = screen.getByRole('img', { name: 'Hindernis aus dem Bewegungsbereich des Arms entfernen' });
-    expect(pic).toHaveAttribute('data-robot-picture', PHASE_PICTURES.omx_full.collision.file);
-    expect(pic.querySelector('img').getAttribute('src')).toBe(`/robots/${PHASE_PICTURES.omx_full.collision.file}`);
+    expect(pic).toHaveAttribute('data-robot-picture', PHASE_PICTURES[profile].collision.file);
+    expect(pic.querySelector('img').getAttribute('src')).toBe(`/robots/${PHASE_PICTURES[profile].collision.file}`);
     expect(pic.querySelector('svg[data-icon="arrowRight"]')).not.toBeNull();
+    // A low window has no room for it: the Notentriegelung under it would lie below the edge.
+    expect(pic).toHaveClass('[@media(max-height:760px)]:hidden');
     // No illustration is drawn by hand any more: every svg left is a registry icon.
     expect(container.querySelector('svg:not([data-icon])')).toBeNull();
   });
 
-  it('the arrow sits between the obstacle and its ghost, pointing from the one to the other', async () => {
-    mockState = state('stopped', 'omx_full');
+  it.each([['omx_full'], ['v1_studio']])('%s: the arrow sits between the obstacle and its ghost, pointing from the one to the other', async (profile) => {
+    mockState = state('stopped', profile);
     render(<CollisionModal />);
     await failTwice();
-    const { obstacle, ghost } = PHASE_PICTURES.omx_full.collision.anchors;
+    const { obstacle, ghost } = PHASE_PICTURES[profile].collision.anchors;
     const arrow = screen.getByRole('img', { name: /Hindernis/ }).querySelector('span'); // eslint-disable-line testing-library/no-node-access
     expect(parseFloat(arrow.style.left)).toBeCloseTo(((obstacle[0] + ghost[0]) / 2) * 100, 3);
     expect(parseFloat(arrow.style.top)).toBeCloseTo(((obstacle[1] + ghost[1]) / 2) * 100, 3);
     expect(arrow.style.transform).toContain('rotate(');
   });
 
-  it.each(['', 'omx_follower', 'v1_studio'])(
+  it.each(['', 'omx_follower', 'v1'])(
     'a profile with no collision picture (%j) shows none — the advice text stays',
     async (profile) => {
       mockState = state('stopped', profile);

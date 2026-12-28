@@ -4,14 +4,14 @@
 // Licence Agreement; see LICENSE at the repository root.
 //
 // The small picture of the Aufwärmen / Zurücksetzen overlay, rendered from the
-// REAL robot (the shipped URDFs, poses from the server's own IK —
-// tools/frontend-harness/render-robot-pictures.sh), of the robot the student
-// started with.
+// REAL robot (its URDF, poses from the server's own IK; robotAssets.js says by
+// what), of the robot the student started with.
 //   * Warm-up: ONE still of the Leader-Arm and the Follower-Arm in the
 //     Grundstellung. Nothing moves: the student only takes the Leader in the
 //     hand and waits for „Los!" (moving it is for the episode). A hand (the
 //     registry's `hand`, then `grab`) opens, comes to the Leader's handle,
 //     closes and holds while a ring pulses around it (record.css, `.rec-pic-handle`).
+//     The V1's Leader waits in its holder: let go, it falls.
 //   * Reset: 24 frames, stepped by CSS: both arms glide back to the Grundstellung
 //     (no object), and the „Ausgangslage" chip shows once they are there.
 // No live WebGL context (the Windows PCs have no GPU) and no three.js: one lazy

@@ -38,7 +38,9 @@ import { phasePicture, robotGlyphName } from './icons/robotAssets';
 // ghost where it belongs; the arrow between them is a registry icon laid over
 // the image at anchors measured in the render. Bundled with the app, no
 // hot-link (classrooms are offline). A profile with no such picture (or none
-// known yet) shows none — never another robot.
+// known yet) shows none — never another robot. A window too low for it (a
+// 768 px screen at 125 %) shows none either: with it the last button, the
+// Notentriegelung, lay under the window's edge.
 function RemedyPicture({ profile }) {
   const pic = phasePicture(profile, 'collision');
   if (!pic) return null;
@@ -46,7 +48,7 @@ function RemedyPicture({ profile }) {
   const angle = Math.atan2((ghost[1] - obstacle[1]) * pic.height, (ghost[0] - obstacle[0]) * pic.width);
   return (
     <div
-      className="relative w-full max-w-xs"
+      className="relative w-full max-w-xs [@media(max-height:760px)]:hidden"
       style={{ aspectRatio: `${pic.width} / ${pic.height}` }}
       role="img"
       aria-label="Hindernis aus dem Bewegungsbereich des Arms entfernen"

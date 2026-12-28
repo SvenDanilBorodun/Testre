@@ -469,7 +469,7 @@
   14% { transform: translateX(0); animation-timing-function: steps(23, end); }
   78%, 100% { transform: translateX(-95.8333%); }
 }
-/* Warm-up: the hand that takes the Leader. Pinned to the Leader's last link (`.rec-pic-handle`, a zero-size
+/* Warm-up: the hand that takes the Leader. Pinned to the Leader's handle (`.rec-pic-handle`, a zero-size
  * anchor; every child is centred on it by its own negative margin so the animations are free to use transform).
  * 3.2 s loop: an open hand fades in below-right of the handle, comes up to it, closes (the closed hand takes
  * over), holds still while a ring pulses twice, then everything fades and starts again. */

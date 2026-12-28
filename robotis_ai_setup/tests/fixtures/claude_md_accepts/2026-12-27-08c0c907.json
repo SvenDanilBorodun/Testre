@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "C7-05, second look: up to 2.41.17 even a Nein does not keep the earlier product's data",
+ "changes": [
+  ".claude/rules/native-station-supervisor.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

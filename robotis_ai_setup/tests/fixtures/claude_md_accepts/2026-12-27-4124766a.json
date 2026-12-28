@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "C7-05 after its check: each notice is read by itself, and the earlier product does not ask before it deletes",
+ "changes": [
+  ".claude/rules/native-station-supervisor.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -1174,6 +1174,21 @@ C4-10c and C6-01b.
   (1) is absent and (2) or (3) is present, the card shows `LEGACY_PRODUCT_DATA_ONLY_DE` („Auf diesem PC liegen noch
   Daten der früheren EduBotics-Version für dieses Konto. Die frühere Version ist nicht mehr installiert; ohne sie
   können diese Datensätze nicht mehr hochgeladen werden.") instead.
+  **As built, 2026-12-27.** The states are as above; the sentences are not, because three of them were not true or left out what a
+  school needs. (a) An uninstall leaves signal (3)'s file behind, so after the RIGHT way (uploaded, uninstalled with „Ja") the
+  card would have said that data is still here and lost: signal (3) alone now has a sentence of its own, `LEGACY_PRODUCT_GONE_DE`,
+  and `LEGACY_PRODUCT_DATA_ONLY_DE` belongs to signal (2) (see (g) for their names now). (b) That sentence said that such datasets can no longer be uploaded: the
+  uninstaller itself promises that they are there again after a new installation, and so does the card now. (c) The new app knows
+  no OMX, and the OMX is what most schools have: each sentence says that it needs the earlier version. (d) Whenever Windows does
+  not answer for one signal and the program was not found, the text is `LEGACY_PRODUCT_MAYBE_DE`. (e) `legacy_product` has a third
+  key, `message`, the sentences of the card; its title is the page's own, „Frühere EduBotics-Version", which is true in all four
+  cases. (f) The route is LOCAL and the card is for `zone === 'local'` (Appendix 4 B4, revision 7), not „any session".
+  (g) `legacy_notice_ack` is a list of the notices that were read, not one `true` for all four (the check of 2026-12-27): „is still
+  installed", clicked away in the first week, silenced „not installed any more, and data is left here", the one that says how
+  recordings come back. The four texts are `texts_de.LEGACY_PRODUCT_DE`, by the names `found`, `maybe`, `data only`, `gone`.
+  (h) „Its uninstaller asks before it deletes its disk" above is not so: Inno Setup judges the `Check:` of an `[UninstallRun]` entry
+  while it INSTALLS, so up to 2.41.17 the question comes then, and an uninstall after a „Ja" deletes without one, on a PC first installed with
+  2.6.1 or older even after a „Nein". The guide has the earlier version updated to 2.41.18 first.
 - **dependsOn** C7-01 (the native installer's own identity and data root exist, so the detector can
   never mistake the native app for the old product) · **externalGates** `SCHOOL-PC` (one PC with the
   WSL product installed: the card appears; one without: it does not)

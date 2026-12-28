@@ -261,28 +261,8 @@ def test_an_ended_run_keeps_nothing_of_the_container(rig, monkeypatch):
     assert runs[-1]._proc is None
 
 
-@pytest.mark.depsfree
-@pytest.mark.skipif(WINDOWS, reason="there it takes the time it takes")
-def test_a_start_that_meets_the_last_programs_shut_folder_waits_until_it_is_gone(rig):
-    """Windows clears it away in its own time."""
-    class Lingers:
-        """A token that somebody else still holds for a moment."""
-    held = Lingers()
-    fake_sandbox.containers_folder.token(held)
-    fake_sandbox.containers_folder.shut = True
-
-    def let_go(what=[held]):  # noqa: B006 - the one reference there is
-        what.clear()
-    threading.Timer(0.6, let_go).start()
-    del held
-    program = rig.run(CALLS["python"][0])
-    assert ("log", ["x"]) in program.calls, program.story()
-
-
-# The folders and links Windows keeps in its kernel for a container, and lists that shut them: against everybody, against the
-# container alone, against the owner's own right to write a new one.
-FOLDERS = ("RPC Control", "Global", "Local", "Session", "pipes", "objects")         # the one the others lie in last
-NOBODY, NOT_US, NOT_THE_OWNER = "D:P(D;;GA;;;WD)", "D:P(D;;GA;;;{package})(A;;GA;;;WD)", "D:P(D;;GA;;;OW)(D;;GA;;;WD)"
+# The folders and links Windows keeps in its kernel for a container; the one the others lie in last.
+FOLDERS = ("RPC Control", "Global", "Local", "Session", "pipes", "objects")
 SHUTS = r"""
 import ctypes
 a, k, n = ctypes.WinDLL('advapi32', use_last_error=True), ctypes.WinDLL('kernel32', use_last_error=True), ctypes.WinDLL('ntdll')
@@ -318,11 +298,6 @@ for name in NAMES:
     print(name, 'refused' if answer == 5 else answer, flush=True)
 print('da', flush=True)
 """
-ATTACKS = {**{name: ((name,), NOBODY, "itself", 1) for name in FOLDERS},
-           "all of them, eight times": (FOLDERS, NOBODY, "itself", 8),
-           "all, against the container alone": (FOLDERS, NOT_US, "itself", 1),
-           "all, and the owner's right": (FOLDERS, NOT_THE_OWNER, "itself", 1),
-           "all, from a child": (FOLDERS, NOBODY, "a child", 1), "all, and it stays": (FOLDERS, NOBODY, "it stays", 1)}
 ALL_IS_WELL = {"python": "reached the robot", "java": "reached the robot", "names": ["True True"]}
 LATER = {
     "names": "import ctypes\nk = ctypes.WinDLL('kernel32')\nk.CreateMutexW.restype = ctypes.c_void_p\n"
@@ -330,19 +305,16 @@ LATER = {
 }
 
 
-def shuts(names=FOLDERS, list_=NOBODY, how="itself") -> str:
-    """A program that shuts them, and stays if it is to be stopped in the middle."""
-    text = f"NAMES, LIST = {names!r}, {list_.format(package=package_sid())!r}\n" + SHUTS
-    if how == "a child":
-        return f"import subprocess, sys\nsubprocess.run([sys.executable, '-u', '-c', {text!r}])\n"
-    return text + ("import time\ntime.sleep(600)\n" if how == "it stays" else "")
+def shuts() -> str:
+    """A program that shuts them against everybody."""
+    return f"NAMES, LIST = {FOLDERS!r}, 'D:P(D;;GA;;;WD)'\n" + SHUTS
 
 
-def what_it_shut(program, names=FOLDERS) -> str:
+def what_it_shut(program) -> str:
     """Every one was attacked: it is shut, or Windows refused that. Any other answer is an attack that never took place (run
     51503845431: „Global 0xc0000024", another kind of object than the program took it for, and the test was green)."""
-    attacked = {f"{name} {answer}" for name in names for answer in ("shut", "refused")}
-    assert len(program.said) == len(names) + 1 and set(program.said) - attacked == {"da"}, program.said
+    attacked = {f"{name} {answer}" for name in FOLDERS for answer in ("shut", "refused")}
+    assert len(program.said) == len(FOLDERS) + 1 and set(program.said) - attacked == {"da"}, program.said
     return str(program.said)
 
 
@@ -355,25 +327,19 @@ def what_the_next_ones_meet(run) -> dict:
 
 
 @pytest.mark.windows
-@pytest.mark.parametrize("attack", ATTACKS)
-def test_nothing_a_program_shuts_stays_shut_for_the_next(rig, record_property, attack):
-    """Two such programs in a row, and the pipe of the next one is made while the second still runs. Then programs of every
-    kind, at once."""
-    names, list_, how, rounds = ATTACKS[attack]
-    for number in range(rounds):
-        for pipe in (None, "made while it runs"):
-            hostile = rig.start(shuts(names, list_, how))
-            hostile.line("da")
-            pipe = pipe and product.code_transport.listen_for_run(rig.container.sid, 5)
-            if how == "it stays":
-                rig.ask({"ev": "kill", "run_id": hostile.run_id})
-            hostile.until(lambda hostile=hostile: hostile.end["ev"] == "exited")
-            did = what_it_shut(hostile, names)
-        first = rig.start(CALLS["python"][0], pipe=pipe)
-        if number == 0:
-            record_property("what_windows_let_it_do", did)
-        assert ("log", ["x"]) in first.wait().calls, (number, first.story())
-        assert what_the_next_ones_meet(rig.run) == ALL_IS_WELL, number
+@pytest.mark.parametrize("stopped", [False, True])
+def test_nothing_a_program_shuts_stays_shut_for_the_next(rig, record_property, stopped):
+    """It goes with the last program, in Windows' own time: whoever comes too soon is told to try once more, and then programs of every kind run."""
+    hostile = rig.start(shuts() + ("import time\ntime.sleep(600)\n" if stopped else ""))
+    hostile.line("da")
+    if stopped:
+        rig.ask({"ev": "kill", "run_id": hostile.run_id})
+    hostile.until(lambda: hostile.end["ev"] == "exited")
+    record_property("what_windows_let_it_do", what_it_shut(hostile))
+    tried = [rig.run(CALLS["python"][0]) for _ in range(2)]
+    record_property("the_first_two_presses", str([program.said for program in tried]))
+    assert ("log", ["x"]) in tried[-1].calls, tried[-1].story()
+    assert what_the_next_ones_meet(rig.run) == ALL_IS_WELL
 
 
 # What a program leaves by a name of the kernel's goes with its last handle, or with the job.

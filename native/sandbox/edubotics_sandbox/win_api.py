@@ -58,8 +58,6 @@ _WIN32_CALLS = {
         "LocalFree": (POINTER, (POINTER,)),
         "SetInformationJobObject": (BOOL, (HANDLE, ctypes.c_int, POINTER, DWORD)),
         "QueryInformationJobObject": (BOOL, (HANDLE, ctypes.c_int, POINTER, DWORD, POINTER)),
-        "GetCurrentProcess": (HANDLE, ()),
-        "SetPriorityClass": (BOOL, (HANDLE, DWORD)),
         "InitializeProcThreadAttributeList": (BOOL, (POINTER, DWORD, DWORD, OUT(SIZE))),
         "UpdateProcThreadAttribute": (BOOL, (POINTER, DWORD, SIZE, POINTER, SIZE, POINTER, POINTER)),
         "DeleteProcThreadAttributeList": (None, (POINTER,)),

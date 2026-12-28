@@ -66,12 +66,6 @@ class Container(NamedTuple):
         return os.path.dirname(os.path.dirname(os.path.dirname(self.folder)))
 
 
-def step_back() -> None:
-    """This process behind the engine, like the programs it starts: it is in no program's job, and an endless output keeps
-    it as busy as the program that writes it."""
-    check(api().SetPriorityClass(api().GetCurrentProcess(), win_limits.BELOW_NORMAL_PRIORITY_CLASS), "SetPriorityClass")
-
-
 def open_container() -> Container:
     """The account's container, made at its first use. Where its folder is gone Windows makes that anew, and with it the container's two
     places in the user's registry (runs 51416650373, 52249521539). ``OSError`` where the PC allows none."""
@@ -100,7 +94,7 @@ class Job:
             basic = jobs._types()[0]()
             basic.BasicLimitInformation.LimitFlags = win_limits.LIMIT_FLAGS
             basic.BasicLimitInformation.ActiveProcessLimit = limits.processes
-            basic.BasicLimitInformation.PriorityClass = win_limits.BELOW_NORMAL_PRIORITY_CLASS
+            basic.BasicLimitInformation.PriorityClass = win_limits.NORMAL_PRIORITY_CLASS
             basic.JobMemoryLimit = limits.memory
             self._set(_EXTENDED_LIMITS, basic)
             self._set(_UI_RESTRICTIONS, win_api.DWORD(win_limits.UI_LIMITS))

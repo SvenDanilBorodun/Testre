@@ -128,7 +128,6 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     # A program that cannot start is this process's to report, not a dialog of Windows on the desktop; children inherit it.
     msvcrt.SetErrorMode(msvcrt.SEM_FAILCRITICALERRORS | msvcrt.SEM_NOGPFAULTERRORBOX | msvcrt.SEM_NOOPENFILEERRORBOX)
-    win_spawn.step_back()
     broker = Broker(Runtime(os.path.abspath(args.runtime)), os.environ[code_transport.CONTROL_PIPE_ENV])
     broker.bind()
     says = {"event": "ready"}

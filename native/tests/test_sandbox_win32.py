@@ -234,7 +234,7 @@ def test_a_job_has_every_limit_before_it_has_a_program(job_windows):
     assert (limits_kind, ui_kind, cpu_kind) == (9, 4, 15)
     basic = limits.BasicLimitInformation
     assert (basic.LimitFlags, basic.ActiveProcessLimit, basic.PriorityClass, limits.JobMemoryLimit) == (
-        win_limits.LIMIT_FLAGS, 32, 0x4000, 512)
+        win_limits.LIMIT_FLAGS, 32, 0x20, 512), "an ordinary program's place, and none of its own choice"
     assert ui.value == 0xFF and (cpu.ControlFlags, cpu.CpuRate) == (5, 1250)
 
 
@@ -260,15 +260,6 @@ def test_a_job_says_what_its_programs_wrote(job_windows):
     fake.QueryInformationJobObject = lambda *_: 0
     with pytest.raises(OSError):
         job.written()
-
-
-def test_the_broker_steps_behind_the_engine(monkeypatch):
-    calls = []
-    fake = types.SimpleNamespace(GetCurrentProcess=lambda: 0x99,
-                                 SetPriorityClass=lambda process, kind: calls.append((process, kind)) or 1)
-    monkeypatch.setattr(win_spawn, "api", lambda: fake)
-    win_spawn.step_back()
-    assert calls == [(0x99, 0x4000)]
 
 
 def test_the_exit_code_is_the_programs(monkeypatch):

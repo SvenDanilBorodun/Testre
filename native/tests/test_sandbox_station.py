@@ -237,7 +237,7 @@ def test_a_program_that_prints_without_end_leaves_the_robots_clock_alone(station
 
     broker = station(sandbox_rig.granted_runtime())
     assert broker.hears() == {"event": "ready"}, broker.log
-    assert ctypes.WinDLL("kernel32").GetPriorityClass(ctypes.c_void_p(int(broker.process._handle))) == 0x4000
+    assert ctypes.WinDLL("kernel32").GetPriorityClass(ctypes.c_void_p(int(broker.process._handle))) == 0x20
     conn = _start(broker.address, "print('da')\nwhile True:\n    print('x' * 200)\n")
     _lines(conn, 1)
     over, came = threading.Event(), []

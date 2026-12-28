@@ -46,7 +46,6 @@ class StartedBroker:
         end.close()
         monkeypatch.setitem(sys.modules, "msvcrt", types.SimpleNamespace(
             SetErrorMode=lambda mode: 0, SEM_FAILCRITICALERRORS=1, SEM_NOGPFAULTERRORBOX=2, SEM_NOOPENFILEERRORBOX=0x8000))
-        monkeypatch.setattr(win_spawn, "step_back", lambda: None)
         self.rig, self.address = rig, rig.address + "-main"
         monkeypatch.setenv(product.code_transport.CONTROL_PIPE_ENV, self.address)
         argv, self.code = ["--control", str(number), "--runtime", str(rig.runtime)], []
@@ -152,7 +151,6 @@ def test_without_a_part_of_the_room_nothing_runs_and_a_pupil_reads_what_to_do(ri
         rig.broker.clean = False
     if missing == "somebody holds the last one's file":
         rig.broker.clean = False
-    monkeypatch.setattr(run, "START_TRIES", 2, raising=False)
     with monkeypatch.context() as here:
         here.setattr(win_spawn, "spawn", lambda *how, **more: (started.append(how), spawn(*how, **more))[1])
         here.setattr(owner, name, refuse)
@@ -179,6 +177,26 @@ def test_a_program_windows_could_not_load_is_told_from_one_that_crashed(rig, mon
         assert program.said == [] and program.end == {"ev": "exited", "code": status - 2 ** 32}, program.story()
 
 
+@pytest.mark.stack
+@pytest.mark.parametrize("wrote, file", [("", ""), ("Error: Failed to load C:\\app\\jdk\\bin\\server\\jvm.dll", ""),
+                                         ("Main.java:3: Fehler: Unzulässiger Ausdrucksbeginn", "Main.java")])
+def test_a_compiler_that_names_no_file_of_his_met_something_of_the_pcs(rig, monkeypatch, wrote, file, caplog):
+    """What javac said on Windows with its folder shut, with one file of it shut (run 52284377286), and of a pupil's own mistake."""
+    spawn = win_spawn.spawn
+
+    def compiler(argv, **options):
+        path = Path(options["cwd"], "javac.py")
+        path.write_text(f"print({wrote!r})\nraise SystemExit(1)\n", encoding="utf-8")
+        return spawn([product.Runtime(str(rig.runtime)).python, "-I", "-X", "utf8", "-u", str(path)], **options)
+    monkeypatch.setattr(win_spawn, "spawn", compiler)
+    program = rig.run(RUNS["java"], "java")
+    if file:
+        assert program.end == {"ev": "compile_error", "file": file, "line": 3, "text": "Unzulässiger Ausdrucksbeginn"}
+    else:
+        assert program.said == [texts_de.NOT_HERE_DE.format(language="Java")] and program.end["kind"] == "refused", program.story()
+        assert "does not run on this PC" in caplog.text and repr(wrote)[1:-1] in caplog.text, "for the IT"
+
+
 # ── and at once ────────────────────────────────────────────────────────────
 
 @pytest.mark.depsfree
@@ -203,6 +221,17 @@ def test_a_start_right_after_the_end_waits_for_nobodys_look(rig, monkeypatch):
     rig.run("print('eins')\n")
     began = time.monotonic()
     assert rig.run("print('zwei')\n").said == ["zwei"] and time.monotonic() - began < 15.0
+
+
+@pytest.mark.depsfree
+def test_a_print_without_end_keeps_nobody_busy_with_reading_it(rig):
+    """More than anybody is shown is read slowly, and the program waits with its next line: reading it at full speed took a processor beside
+    the program's own, and everything else on a full PC stood still for a quarter of a second (run 52284377286)."""
+    program = rig.start("import time\nend, lines = time.monotonic() + 2.0, 0\nwhile time.monotonic() < end:\n    print('x' * 200)\n    lines += 1\n"
+                        "import robot\nrobot.log(lines)\n")
+    lines = int(program.called("log")[0])
+    program.wait()
+    assert run.L.STDOUT_BURST_LINES < lines < 20_000, "at full speed it is hundreds of thousands"
 
 
 @pytest.mark.depsfree

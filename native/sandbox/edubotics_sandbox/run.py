@@ -28,7 +28,7 @@ from edubotics_sandbox.todays import L, supervisor
 
 WATCH_EVERY_S = 0.25                         # the disk is looked at this often; a fast one takes 500 MB in it
 STAGE_TRIES = 5                              # for a folder somebody holds, while the student waits
-START_TRIES, START_PAUSE_S = 20, 0.1
+DROP_PAUSE_S = 0.005                         # after 4 KB of lines nobody is shown
 # Windows' loader ends a program with one of these before its first line: what it needs cannot be read, is not there, or is none.
 NEVER_BEGAN = {status - 2 ** 32 for status in (0xC0000022, 0xC000007B, 0xC0000135, 0xC0000142)}
 _log = logging.getLogger("edubotics_sandbox")
@@ -63,7 +63,6 @@ class Run(supervisor.Run):
         self._broker, self._runtime = broker, broker.runtime
         self._data_socket = envelope["rpc_pipe"]
         self._job: Optional[win_spawn.Job] = None
-        self._program: Optional[win_spawn.Contained] = None         # the last one started: javac's or his own
         self._watcher: Optional[threading.Thread] = None
         self._why: Optional[tuple] = None    # „refused" or „killed", and what the student reads: we did not start it, or ended it
 
@@ -75,17 +74,24 @@ class Run(supervisor.Run):
     # ── what the robot tier hears ───────────────────────────────────────────
 
     def send(self, event: dict) -> None:
-        """An end that is ours is told as such; what javac wrote as it died is no compile error."""
+        """An end that is ours is told as such, and so is a program that never came to its first line. A compile error that names no
+        file of his is none: javac was ended, or could not read something of its own."""
         if event["ev"] in ("exited", "compile_error"):
-            if self._why is None and self._program is not None and self._program.returncode in NEVER_BEGAN:
-                _log.error("%s: Windows ended %s with %#x before its first line", self.run_id, self._program.args[0],
-                           self._program.returncode + 2 ** 32)
+            never_began = not event["file"] if event["ev"] == "compile_error" else event["code"] in NEVER_BEGAN
+            if self._why is None and never_began:
+                _log.error("%s does not run on this PC: %s", self.run_id, event)
                 self._why = "refused", self._not_here()
             if self._why is not None:
                 kind, line = self._why
                 super().send({"ev": "stdout", "lines": [line]})
                 event = {"ev": "exited", "code": 1 if kind == "refused" else supervisor.KILLED_CODE, "kind": kind}
         super().send(event)
+
+    def _on_drop(self) -> None:
+        """More lines than anybody is shown are read slowly, and the program waits with its next one. At full speed an endless ``print``
+        kept a processor busy here beside its own, and on a full PC the page stood still for it (run 52284377286)."""
+        super()._on_drop()
+        time.sleep(DROP_PAUSE_S)
 
     def _not_here(self) -> str:
         return texts_de.NOT_HERE_DE.format(language=self.language.capitalize())
@@ -121,22 +127,15 @@ class Run(supervisor.Run):
     def _spawn(self, argv: list[str], *, env: dict, cwd: str, stdout, stderr, inherit=()) -> win_spawn.Contained:
         if self._why is not None:
             raise OSError(self._why[1])
-        # The folders Windows keeps in its kernel for a container go with its last program, in Windows' own time, and a program
-        # may have shut them against everybody: until they are gone the next start is refused.
-        for attempt in range(START_TRIES):
-            try:
-                self._program = win_spawn.spawn(argv, container=self._broker.container, job=self._job, cwd=cwd,
-                                                env={**self._windows_names(), **env}, inherit=inherit,
-                                                stderr_to_stdout=stderr == subprocess.STDOUT)
-                break
-            except OSError as error:
-                if not isinstance(error, PermissionError) or attempt + 1 == START_TRIES or self._killed.is_set():
-                    self._why = "refused", self._not_here()
-                    raise
-                time.sleep(START_PAUSE_S)
+        try:
+            program = win_spawn.spawn(argv, container=self._broker.container, job=self._job, cwd=cwd, env={**self._windows_names(), **env},
+                                      inherit=inherit, stderr_to_stdout=stderr == subprocess.STDOUT)
+        except OSError:
+            self._why = "refused", self._not_here()
+            raise
         if self._killed.is_set() or self._why is not None:          # an end came while there was nothing to end
             self._job.terminate()
-        return self._program
+        return program
 
     def _windows_names(self) -> dict:
         """What every program of Windows needs: without SYSTEMROOT it finds no library, and without LOCALAPPDATA no contained
@@ -200,7 +199,7 @@ class Run(supervisor.Run):
             self._watcher.join()
         with self._kill_lock:                # a „Stopp" that comes this late finds no job
             job, self._job = self._job, None
-        self._proc = self._program = None    # with its handle the program's token goes, and with that the container's folders
+        self._proc = None                    # with its handle the program's token goes, and with that the container's folders
         if job is not None:
             job.close()
         try:

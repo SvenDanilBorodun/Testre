@@ -31,7 +31,7 @@ ACTIVE_PROCESS = 0x0008
 JOB_MEMORY = 0x0200
 PRIORITY_CLASS = 0x0020
 LIMIT_FLAGS = KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION | ACTIVE_PROCESS | JOB_MEMORY | PRIORITY_CLASS
-BELOW_NORMAL_PRIORITY_CLASS = 0x4000                         # what keeps the engine's 30 Hz beside a full load (spike S3)
+NORMAL_PRIORITY_CLASS = 0x0020                               # among the PC's other programs: what holds the arm and what the student sees go first
 UI_LIMITS = 0x00FF                                           # every JOB_OBJECT_UILIMIT_ there is
 CPU_HARD_CAP = 0x1 | 0x4                                     # ENABLE | HARD_CAP
 

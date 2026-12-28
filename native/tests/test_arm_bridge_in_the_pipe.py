@@ -14,6 +14,7 @@ second it stood. A quick PC works through them in no time and saw nothing of thi
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 import sys
 import threading
@@ -93,17 +94,18 @@ def limp(lesson) -> bool:
 
 # ── a click ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("rad, seconds, stood_s", [(0.8, 4.0, 1.6), (0.8, 4.0, 2.8), (0.6, 1.0, 2.8)])
+@pytest.mark.parametrize("rad, seconds, longer_s", [(0.8, 4.0, 0.6), (0.8, 4.0, 1.8), (0.6, 1.0, 1.8)])
 @a_lesson
-def test_a_movement_that_lay_in_the_pipe_while_the_board_only_held_moves_nothing(lesson, a_slow_pc, record_property, rad, seconds, stood_s):
-    """The short one ran to its end: the bridge braked what it saw move, and saw it when all was over."""
+def test_a_movement_that_lay_in_the_pipe_while_the_board_only_held_moves_nothing(lesson, a_slow_pc, record_property, rad, seconds, longer_s):
+    """The short one ran to its end: the bridge braked what it saw move, and saw it when all was over. ``longer_s``: so much longer than the
+    student needs to read that it came to nothing."""
     a_slow_pc()
     ends: list = []
     with family.standing_still(lesson.wire.arm_link.pid):
         time.sleep(0.1)
         threading.Thread(target=lambda: ends.append(lesson.student.jogs(rad, seconds)), daemon=True).start()
         lesson.rig.until(lambda: lesson.rig.bridge.rail.shut_de)
-        time.sleep(stood_s - 1.0)
+        time.sleep(longer_s)
         since = lesson.goals.now()
     lesson.rig.until(lambda: ends)
     time.sleep(seconds + 1.5)
@@ -119,7 +121,7 @@ def test_a_movement_that_lay_in_the_pipe_while_the_board_only_held_moves_nothing
 
 @a_lesson
 def test_a_way_home_the_card_has_given_up_moves_nothing(lesson, a_slow_pc, monkeypatch, record_property):
-    """The card says „fehlgeschlagen“, and the arm drove home behind it. The student presses again as soon as he can: that one goes home."""
+    """The card says „fehlgeschlagen“, and the arm drove home behind it."""
     assert lesson.student.jogs(0.8, 2.0).success
     a_slow_pc()
     asked = Asked(lesson.rig.bridge.rail._link, monkeypatch, "trajectory")
@@ -154,20 +156,15 @@ def test_a_way_home_that_comes_out_of_the_pipe_in_time_is_one(lesson, monkeypatc
 def test_who_presses_again_at_once_is_not_stopped_for_the_press_before(lesson, a_slow_pc, monkeypatch, what):
     """From the very moment the arm link goes on, as fast as somebody can press. The stop that keeps the old order away comes before all that
     this press asks for, and never behind it."""
-    link, bridge = lesson.rig.bridge.rail._link, lesson.rig.bridge
     if what == "the torque":
         assert lesson.student.guides(True).success
         lesson.rig.until(lambda: limp(lesson))
     else:
         assert lesson.student.jogs(0.8, 2.0).success
     a_slow_pc()
-    asked = Asked(link, monkeypatch, "energise" if what == "the torque" else "trajectory")
-    if what == "a click":
-        threading.Thread(target=lambda: lesson.student.jogs(-0.6, 1.0), daemon=True).start()
-    else:
-        assert what == "the torque" or lesson.rig.activate().success
-    if what == "the torque":
-        threading.Thread(target=lesson.rig.activate, daemon=True).start()
+    asked = Asked(lesson.rig.bridge.rail._link, monkeypatch, "energise" if what == "the torque" else "trajectory")
+    presses = (lambda: lesson.student.jogs(-0.6, 1.0)) if what == "a click" else lesson.rig.activate
+    threading.Thread(target=presses, daemon=True).start()
     with asked, family.standing_still(lesson.wire.arm_link.pid):
         asked.lies_in_the_pipe()
         lesson.rig.until(lambda: lesson.rig.states[-1]["state"] == "failed", 20)
@@ -179,7 +176,7 @@ def test_who_presses_again_at_once_is_not_stopped_for_the_press_before(lesson, a
     state = lesson.rig.until(lambda: lesson.rig.states[-1]["state"] in ("active", "failed") and lesson.rig.states[-1], 30)
     assert (state["state"], state["message"]) == ("active", driver.agent.MSG_ACTIVE), "in one go"
     assert lesson.goals.standing() == pytest.approx(HOME, abs=0.01) and lesson.goals.largest_step(since) < 0.05
-    assert lesson.student.jogs(0.2, 1.0).success and not bridge.rail.shut_de
+    assert lesson.student.jogs(0.2, 1.0).success and not lesson.rig.bridge.rail.shut_de
 
 
 # ── the torque ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -232,12 +229,12 @@ class InTheTier:
         self._asked, self._goes = folder / "asked", folder / "goes"
         self.before = HOLDS.format(what=what, word=word, asked=str(self._asked), goes=str(self._goes))
 
+    @contextlib.contextmanager
     def lies_in_the_pipe_of(self, lesson):
         lesson.tier.until(self._asked.exists, 30.0)
-        still = family.standing_still(lesson.arm_link.process.pid)
-        still.__enter__()
-        self._goes.touch()
-        return still
+        with family.standing_still(lesson.arm_link.process.pid):
+            self._goes.touch()
+            yield
 
 
 def furthest_since(lesson, since: float) -> float:
@@ -270,16 +267,13 @@ def test_a_way_to_the_leader_nobody_answered_moves_nothing(tmp_path, press):
             number = lesson.asks_leader("enable")
         else:
             assert tier.call("/edubotics/activate")["success"]
-        still = held.lies_in_the_pipe_of(lesson)
-        try:
+        with held.lies_in_the_pipe_of(lesson):
             if press == "Leader verbinden":
                 assert lesson.leader_answers(number)["ok"] is False
             else:
                 tier.state("failed", 30.0)
             time.sleep(0.3)
             since = time.monotonic()
-        finally:
-            still.__exit__(None, None, None)
         time.sleep(4.0)
         assert furthest_since(lesson, since) < MOVED_RAD, "of 0.7 rad"
         assert kernel(lesson) == "hold"
@@ -302,18 +296,13 @@ def test_a_model_whose_first_order_nobody_answered_moves_nothing(tmp_path):
             self._before = f"{self._before}\n{held.before}"
     with a_cloud.Cloud() as cloud, Lesson(tier_environment(tmp_path, EDUBOTICS_WRIST_CAMERA="1"), cloud) as lesson:
         assert a_cloud.start(lesson.tier)["success"]
-        still = held.lies_in_the_pipe_of(lesson)
-        try:
+        with held.lies_in_the_pipe_of(lesson):
             lesson.is_over(20.0)
             time.sleep(0.3)
             since = time.monotonic()
-        finally:
-            still.__exit__(None, None, None)
         time.sleep(2.0)
         assert furthest_since(lesson, since) < MOVED_RAD and kernel(lesson) == "hold"
-        assert lesson.tier.notices(), "he has read why"
-        if lesson.tier.cards()[-1]["state"] != "active":
-            lesson.activates()
+        assert len(lesson.tier.notices()) == 1 and lesson.tier.cards()[-1]["state"] == "active", lesson.tier.notices()
         assert lesson.runs(2.0)["told"] == []
 
 

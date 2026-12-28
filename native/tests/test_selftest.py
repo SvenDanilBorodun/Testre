@@ -162,6 +162,9 @@ def test_what_the_station_says_of_this_pc_is_said_and_names_nobody(app, monkeypa
     app([selftest.SAID + "Traceback", selftest.SAID + r"EduBotics kann nicht starten: Der Ordner D:\Schule\Jörg Müller ist belegt.", "starting -> sentence"])
     part = selftest.window()
     assert part.fails and part.says == r"EduBotics kann nicht starten: Der Ordner D:\Schule\%USERNAME% ist belegt."
+    monkeypatch.setenv("USERNAME", "IT")
+    assert selftest._without_the_name(r"Den Ordner D:\pc-IT dürfen auch andere lesen. Bitte die IT bitten.") == (
+        r"Den Ordner D:\pc-%USERNAME% dürfen auch andere lesen. Bitte die IT bitten.")
     log = (REPO / "native/host/edubotics_host/host.py").read_text("utf-8")
     assert f'self.log(f"{selftest.SAID}{{line}}")' in log, "what the self-test reads is what the host writes"
 
@@ -258,7 +261,7 @@ def test_whose_folder_is_moved_and_whose_is_not(tmp_path, monkeypatch):
     from edubotics_station import policy
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
-    for root, moved in ((tmp_path / "Local" / "EduBoticsStation", True), (tmp_path / "eb-daten" / "anna", False)):
+    for root, moved in ((tmp_path / "Local" / "EduBoticsStation", True), (tmp_path / "eb-daten" / "anna", False), (tmp_path / "Local" / "anna", False)):
         monkeypatch.setattr(policy, "read", lambda *_, root=root, **__: policy.Policy(True, False, "managed", root, root, root))
         assert selftest.lock_of_the_app() == (None, moved)
         (root / "run").mkdir(parents=True)

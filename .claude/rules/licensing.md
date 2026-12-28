@@ -15,8 +15,10 @@ paths:
   - "robotis_ai_setup/tests/test_native_protocol_headers.py"
   - "native/host/edubotics_host/webview2_api*"
   - "native/packaging/THIRD_PARTY_NOTICES.txt"
+  - "native/packaging/python-*-licenses.rst"
 # Named in this rule but governed by another one: no load from these.
 mentions:
+  - "native/packaging/python.pin"
   - "robotis_ai_setup/tests/test_licence_headers.py"
   - "native/packaging/stage_host.py"
   - "native/packaging/webview2.pin"
@@ -46,5 +48,5 @@ _The licence files, manifests, generated licence lists, fonts. Loaded automatica
 
   Both fail the build on an empty result.
 - **Somebody else's part in the native app's source tree keeps their notice, has their licence beside it, and is named in `robotis_ai_setup/tests/test_native_protocol_headers.py`**; every other source under `native/` carries ours. Two kinds: vendored byte for byte (`THIRD_PARTY`: rclpy's scheduler, `VENDORED.md`), and made by a tool out of their description (`GENERATED`: `webview2_api.py`, out of Microsoft's IDL by `stage_host.py`). The second may hold nothing but its two tables, in the tool's own form, with the digest the tool writes into `webview2.pin`: code of ours has no place under their notice. A new one of either kind joins that test, never its list of skipped folders.
-- **The native app has a list of its own**, `native/packaging/THIRD_PARTY_NOTICES.txt`, in `licences\` of the app beside the EULA and one generated list for each of its two package folders (`stage_app.py::lay_licences`; numpy lies in both, in two versions). What no package manager knows is named in it by hand, and `test_stage_app.py::test_every_part_of_others_is_named` holds it to those two names, the ROS definitions of `native/engine/edubotics_idl/std/` and what the stage scripts fetch. The installer's `THIRD_PARTY_NOTICES.txt` is today's product's and the Pi's, and names nothing they do not carry.
+- **The native app has a list of its own**, `native/packaging/THIRD_PARTY_NOTICES.txt`, in `licences\` of the app beside the EULA and one generated list for each of its two package folders (`stage_app.py::lay_licences`; numpy lies in both, in two versions). `native/packaging/python-3.13.18-licenses.rst` is CPython's own `Doc/license.rst` of `python.pin`'s version, byte for byte: the interpreter's `LICENSE.txt` names none of the libraries in it. A new pin needs its page. What no package manager knows is named in it by hand, and `test_stage_app.py::test_every_part_of_others_is_named` holds it to those two names, the ROS definitions of `native/engine/edubotics_idl/std/` and what the stage scripts fetch. The installer's `THIRD_PARTY_NOTICES.txt` is today's product's and the Pi's, and names nothing they do not carry.
 - **Every font in `public/fonts` and `tools/fonts`** ships beside its OFL text (`test_licence_headers.py::FontLicences`). The two faces in `tools/fonts` are static instances of the teacher web's own Inter Tight, made by `tools/fonts/derive_inter_tight.py` (no outline changed; Inter Tight names no Reserved Font Name), for the kit PDFs that embed their glyphs (the safety poster), which the OFL permits.

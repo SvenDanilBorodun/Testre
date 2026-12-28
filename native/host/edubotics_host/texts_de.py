@@ -124,6 +124,10 @@ INSTALLER_DE = {
                          "eigener Kalibrierung. Bitte sie dort unter „Installierte Apps“ entfernen. Jetzt trotzdem für alle installieren?"),
     "runs": APP_DE + " läuft gerade auf diesem PC. Bitte es zuerst schließen, auch in anderen angemeldeten Konten.",
     "in use": "Ein anderes Programm benutzt gerade eine Datei von " + APP_DE + ". Bitte kurz warten und dann noch einmal installieren.",
+    "as admin": ("Dieses Installationspaket installiert " + APP_DE + " nur für ein einziges Windows-Konto, und es läuft gerade mit "
+                 "Administratorrechten. Nur dieses Konto bekommt das Symbol:"),
+    "go on": "Trotzdem für dieses Konto installieren?",
+    "and more": "und weitere:",
     "no person": ("Dieses Installationspaket ist für das Konto einer Person. Für den ganzen PC bitte das andere benutzen: "
                   "EduBotics_Setup_Machine.exe."),
     "these stay": ("Diese Ordner mit Aufnahmen, Modellen und Einstellungen bleiben auf diesem PC. Wer sie nicht mehr braucht, löscht sie bitte "

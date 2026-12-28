@@ -101,7 +101,7 @@ def test_the_access_lists_have_one_home():
 
 def test_the_pointer_moves_after_the_self_test_and_nothing_else_moves_it():
     body = OURS[OURS.index("function MakeItTheOne"):OURS.index("procedure CurStepChanged")]
-    order = [body.index(step) for step in ("--apply-installer-acl", "--grant-runtime", "edubotics_host.selftest", "ReplaceLauncher", "WriteCurrent(NewFolder)", "OthersRun(")]
+    order = [body.index(step) for step in ("--apply-installer-acl", "--grant-runtime", "edubotics_host.selftest", "ReplaceLauncher", "WriteCurrent(NewFolder)", "DeleteVersions(")]
     assert order == sorted(order)
     assert OURS.count("WriteCurrent(") == 2 and OURS.count("current.txt'));") == 1 and "REPLACE_AND_WAIT = $9;" in OURS
     assert "FlushFileBuffers(Target)" in OURS, "after a power cut an empty line is no version"
@@ -200,6 +200,10 @@ def ready(tmp_path, monkeypatch) -> dict:
     (tmp_path / "firmware.pin").write_text("7\n")
     monkeypatch.setattr(release_gate, "VERSION_FILE", tmp_path / "VERSION")
     monkeypatch.setattr(fetch_firmware, "PIN", tmp_path / "firmware.pin")
+    monkeypatch.setattr(fetch_firmware, "NATIVE", tmp_path / "native")
+    monkeypatch.setattr(fetch_firmware, "RELEASES", tmp_path / "native/firmware/releases")
+    (tmp_path / "native/firmware/releases/7").mkdir(parents=True)
+    (tmp_path / "native/firmware/releases/7/SIGNED-MANIFEST.json").write_text("{}")
     monkeypatch.setattr(release_gate.unmeasured, "entries", lambda: [])
     return {"REACT_APP_CLOUD_API_URL": "https://api.example.org", "REACT_APP_SUPABASE_URL": "https://db.example.org", "REACT_APP_SUPABASE_ANON_KEY": "x" * 40}
 
@@ -212,6 +216,8 @@ def test_each_reason_holds_it_back(ready, monkeypatch):
     assert len(release_gate.reasons("v4.0.1", ready)) == 1
     assert len(release_gate.reasons("v4.0.0", {**ready, "REACT_APP_SUPABASE_URL": "https://supabase.ci.test"})) == 1
     assert len(release_gate.reasons("v4.0.0", {**ready, "REACT_APP_CLOUD_API_URL": ""})) == 1
+    fetch_firmware.PIN.write_text("8\n")
+    assert "releases/8/SIGNED-MANIFEST.json is not there" in release_gate.reasons("v4.0.0", ready)[0], "the database would be changed before anybody saw it"
     fetch_firmware.PIN.write_text("none\n")
     assert "firmware.pin is none" in release_gate.reasons("v4.0.0", ready)[0]
     monkeypatch.setattr(release_gate.unmeasured, "entries", lambda: [{"constant": "JOINT_SIGNS"}])

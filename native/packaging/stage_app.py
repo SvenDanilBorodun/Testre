@@ -43,7 +43,7 @@ import import_roots  # noqa: E402
 import stage_sandbox  # noqa: E402
 import third_party_python_notices as notices  # noqa: E402
 
-RUNTIME_PIN = PACKAGING / "vcruntime.pin"
+RUNTIME_PIN, PYTHON_PIN = PACKAGING / "vcruntime.pin", PACKAGING / "python.pin"
 NOTICES_DE = PACKAGING / "THIRD_PARTY_NOTICES.txt"
 EULA = REPO / "robotis_ai_setup" / "installer" / "assets"
 APP, WEB, LICENCES, BUILD = "app", "web", "licences", "build.json"
@@ -173,13 +173,15 @@ def lay_runtime(redist: Path, stage: Path) -> None:
 
 
 def lay_licences(stage: Path) -> None:
-    """Our own licence, what stands in ``THIRD_PARTY_NOTICES.txt``, and what no list can be written for by hand: each Python package
-    with the licence it brings, and the interpreter's."""
+    """Our own licence, what stands in ``THIRD_PARTY_NOTICES.txt``, CPython's own page on the libraries in it (Doc/license.rst of its version:
+    the interpreter's LICENSE.txt names none of them), and what no list can be written for by hand: each Python package with the licence it
+    brings, and the interpreter's."""
     target = stage / LICENCES
     target.mkdir()
     shutil.copyfile(EULA / "license.txt", target / "LICENSE.txt")
     shutil.copyfile(NOTICES_DE, target / NOTICES_DE.name)
     shutil.copytree(EULA / "licenses", target / "licenses")
+    shutil.copyfile(PACKAGING / f"python-{json.loads(PYTHON_PIN.read_text('utf-8'))['version']}-licenses.rst", target / "PYTHON.txt")
     base = stage / "python" / "LICENSE.txt"
     for name in SITES:                                       # numpy lies in both, in two versions
         packages = notices.collect(notices.md.distributions(path=[str(stage / name)]))

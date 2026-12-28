@@ -1146,9 +1146,11 @@
     "robotis_ai_setup/tests/test_third_party_notices.py",
     "robotis_ai_setup/tests/test_native_protocol_headers.py",
     "native/host/edubotics_host/webview2_api*",
-    "native/packaging/THIRD_PARTY_NOTICES.txt"
+    "native/packaging/THIRD_PARTY_NOTICES.txt",
+    "native/packaging/python-*-licenses.rst"
    ],
    "mentions": [
+    "native/packaging/python.pin",
     "robotis_ai_setup/tests/test_licence_headers.py",
     "native/packaging/stage_host.py",
     "native/packaging/webview2.pin",
@@ -1179,7 +1181,7 @@
     "e3b0c44298fc1c14",
     "5fe3937967cafd66",
     "ff3f28f65342fbb9",
-    "44eadb3ca812057d",
+    "1c333235f4d9a245",
     "a06c74b4c5872ff9",
     "e3b0c44298fc1c14"
    ]

@@ -185,26 +185,44 @@ begin
       end;
 end;
 
-{ Every app-* folder but the two that are named. Tells whether one of them runs, or takes away those that do not. }
-function OthersRun(Keep, KeepToo: String; TakeAway: Boolean): Boolean;
+{ Every version but the two that are named. }
+function Others(Keep, KeepToo: String): TArrayOfString;
 var
   Found: TFindRec;
   Name: String;
 begin
-  Result := False;
+  SetArrayLength(Result, 0);
   if FindFirst(ExpandConstant('{app}\app-*'), Found) then
     try
       repeat
         Name := Copy(Found.Name, 5, Length(Found.Name));
-        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (Name <> Keep) and (Name <> KeepToo) then
-          if Runs(Name) then
-            Result := True
-          else if TakeAway then
-            DelTree(ExpandConstant('{app}\') + Found.Name, True, True, True);
+        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (Name <> Keep) and (Name <> KeepToo) then begin
+          SetArrayLength(Result, GetArrayLength(Result) + 1);
+          Result[GetArrayLength(Result) - 1] := Name;
+        end;
       until not FindNext(Found);
     finally
       FindClose(Found);
     end;
+end;
+
+function OneRuns(Names: TArrayOfString): Boolean;
+var
+  Number: Integer;
+begin
+  Result := False;
+  for Number := 0 to GetArrayLength(Names) - 1 do
+    Result := Result or Runs(Names[Number]);
+end;
+
+{ But those that run: they go the next time. }
+procedure DeleteVersions(Names: TArrayOfString);
+var
+  Number: Integer;
+begin
+  for Number := 0 to GetArrayLength(Names) - 1 do
+    if not Runs(Names[Number]) then
+      DelTree(ExpandConstant('{app}\app-') + Names[Number], True, True, True);
 end;
 
 { ── before anything is written ── }
@@ -220,29 +238,47 @@ end;
 #endif
 
 #ifdef Machine
-{ Where the accounts of this PC have it, a line each. }
-function OfTheAccounts(Name: String): String;
+{ Where the accounts of this PC have it, a line each. A computer room keeps an account of everybody: a box with all of them would be higher
+  than the screen, and its button outside. }
+function OfTheAccounts(Name, NotThis: String): String;
 var
   Found: TFindRec;
   Profiles, Path: String;
+  Number: Integer;
 begin
   Result := '';
+  Number := 0;
   Profiles := ExtractFileDir(ExpandConstant('{%PUBLIC}'));
   if FindFirst(Profiles + '\*', Found) then
     try
       repeat
         Path := Profiles + '\' + Found.Name + '\' + Name;
-        if FileOrDirExists(Path) then
-          Result := Result + #13#10 + Path;
+        if FileOrDirExists(Path) and (CompareText(Path, NotThis) <> 0) then begin
+          Number := Number + 1;
+          if Number <= 10 then
+            Result := Result + #13#10 + Path;
+        end;
       until not FindNext(Found);
     finally
       FindClose(Found);
     end;
+  if Number > 10 then
+    Result := Result + #13#10 + '{#AND_MORE_DE} ' + IntToStr(Number - 10);
 end;
 
 function KitRoot: String;
 begin
   Result := ExpandConstant('{commonappdata}\{#DATA_FOLDER}');
+end;
+#endif
+
+#ifndef Machine
+{ „Als Administrator ausführen“ with the IT's password: the IT's account gets it, and the teacher finds no icon. }
+function InitializeSetup: Boolean;
+begin
+  Result := True;
+  if IsAdmin and not WizardSilent then
+    Result := MsgBox('{#AS_ADMIN_DE}' + #13#10#13#10 + GetUserNameString + #13#10#13#10 + '{#GO_ON_DE}', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 #endif
 
@@ -260,7 +296,7 @@ begin
   end;
 #endif
 #ifdef Machine
-  if OfTheAccounts('{#PlaceInAProfile}\current.txt') <> '' then
+  if OfTheAccounts('{#PlaceInAProfile}\current.txt', '') <> '' then
     if SuppressibleMsgBox('{#FOR_ONE_IS_THERE_DE}', mbConfirmation, MB_YESNO, IDYES) <> IDYES then begin
       Result := '{#APP_NAME} {#NOT_INSTALLED_DE}.';
       exit;
@@ -285,7 +321,7 @@ begin
     end;
     Sleep(100);
   end;
-  WasHere := RegKeyExists(HKA, '{#UninstallKey}');
+  WasHere := FileExists(ExpandConstant('{app}\EduBotics.exe'));         { which comes only behind a self-test that was passed }
   Name := '{#APP_VERSION}';
   if Old = Name then
     Name := Name + 'b';
@@ -294,7 +330,7 @@ begin
     Result := '{#RUNS_DE}'
   else begin
     if Old <> '' then
-      OthersRun(Old, Name, True);
+      DeleteVersions(Others(Old, Name));
     if GetSpaceOnDisk64(ExtractFileDrive(ExpandConstant('{app}')) + '\', Free, Total) and (Free div 1048576 < {#NeedsMB}) then
       Result := '{#NO_ROOM_DE} {#NeedsMB}. {#FREE_ROOM_DE} ' + IntToStr(Free div 1048576) + '.'
     else
@@ -348,6 +384,8 @@ end;
 function Moved(Before, After: String): Boolean;
 begin
   Result := MoveFileEx(Before, After, REPLACE_AND_WAIT) <> 0;
+  if not Result then
+    Log(Before + ' does not become ' + After + ': ' + SysErrorMessage(DLLGetLastError));
 end;
 
 { In one step, and on the disk before it counts: after a power cut there is the old line or the new one, never half of one. }
@@ -412,12 +450,10 @@ begin
   if not RunNew('edubotics_host.selftest', Reason) then
     exit;
   Reason := '{#NOT_STARTED_DE}';
-  if not ReplaceLauncher or not WriteCurrent(NewFolder) then begin
-    Log('the new version could not be made the one that starts: ' + SysErrorMessage(DLLGetLastError));
+  if not ReplaceLauncher or not WriteCurrent(NewFolder) then
     exit;
-  end;
   Result := True;
-  OthersRun(NewFolder, Old, True);
+  DeleteVersions(Others(NewFolder, Old));
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -477,7 +513,7 @@ end;
 
 function InitializeUninstall: Boolean;
 begin
-  Result := not OthersRun('', '', False);
+  Result := not OneRuns(Others('', ''));
   if not Result then begin
     Log('{#RUNS_DE}');
     if not UninstallSilent then
@@ -509,7 +545,9 @@ begin
     Ask('{#DELETE_DATA_DE}', Own);
 #ifdef Machine
   Ask('{#DELETE_KIT_DE}', KitRoot);
-  Stays := Stays + OfTheAccounts('AppData\Local\{#DATA_FOLDER}');
+  if DirExists(Own) then
+    Stays := Stays + #13#10 + Own;
+  Stays := Stays + OfTheAccounts('AppData\Local\{#DATA_FOLDER}', Own);
 #else
   if (Stays <> '') and DirExists(Own) then
     Stays := Stays + #13#10 + Own;

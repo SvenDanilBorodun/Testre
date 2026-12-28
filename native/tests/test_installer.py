@@ -221,6 +221,18 @@ def test_a_first_version_that_does_not_work_leaves_nothing(pc):
     assert pc.value("DisplayName") is None and not Path(os.environ["USERPROFILE"], "Desktop", f"{texts_de.APP_DE}.lnk").exists()
 
 
+def test_a_first_installation_that_was_cut_off_and_then_does_not_work_leaves_nothing(pc):
+    """Inno Setup's own entry is there before the self-test has passed: it was taken for an app that works (the check of 2026-12-28)."""
+    process = pc.setup("slow")
+    pc.until(lambda: process.log.exists() and UNPACKED in process.log.read_text("utf-8-sig", "replace"), "the setup does not unpack")
+    family.end(process.pid)
+    process.wait(30)
+    assert pc.current() == "" and pc.value("DisplayName"), "cut off where it was meant to be"
+    pc.install("broken", ends_with=10)
+    assert not pc.place.exists(), f"left: {pc.versions()}"
+    assert pc.value("DisplayName") is None and not Path(os.environ["USERPROFILE"], "Desktop", f"{texts_de.APP_DE}.lnk").exists()
+
+
 def test_the_same_version_once_more_repairs_it_beside_the_one_that_starts(pc):
     pc.install("4.0.0")
     (pc.place / "app-4.0.0" / "app" / "edubotics_host" / "__main__.py").unlink()

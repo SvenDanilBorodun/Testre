@@ -32,8 +32,14 @@ def reasons(tag: str, environ) -> list[str]:
         found.append(f"the tag is {tag} and VERSION says {version}")
     if left := unmeasured.entries():
         found.append(f"{len(left)} values wait for the bench (native/bench/unmeasured.json), the first is {left[0]['constant']}")
-    if fetch_firmware.pinned() is None:
-        found.append("firmware.pin is none: the app would carry no firmware for the board")
+    try:
+        build = fetch_firmware.pinned()
+        if build is None:
+            found.append("firmware.pin is none: the app would carry no firmware for the board")
+        else:
+            fetch_firmware.manifest(build)
+    except (fetch_firmware.Refused, OSError, ValueError) as error:
+        found.append(str(error))
     for name in OF_THE_PAGE:
         if not environ.get(name) or PLACEHOLDER in environ[name]:
             found.append(f"{name} is not set: the page would find no cloud")

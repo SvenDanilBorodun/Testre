@@ -183,9 +183,9 @@ def test_a_removal_says_which_recordings_stay_and_where(pc, data_root):
 
     pc.install("4.0.0")
     own = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation")
-    probe = Path(os.environ["PUBLIC"]).parent / "eb-probe"
-    theirs = probe / "AppData/Local/EduBoticsStation"
-    for folder in (own, theirs):
+    probes = [Path(os.environ["PUBLIC"]).parent / f"eb-probe-{number:02}" for number in range(12)]                 # a computer room
+    theirs = [probe / "AppData" / "Local" / "EduBoticsStation" for probe in probes]
+    for folder in (own, *theirs):
         (folder / "datasets").mkdir(parents=True, exist_ok=True)
     with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, POLICY, 0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
         if data_root:
@@ -197,13 +197,33 @@ def test_a_removal_says_which_recordings_stay_and_where(pc, data_root):
             family.end(process.pid)
             if data_root:
                 winreg.DeleteValue(key, "DataRoot")
-            shutil.rmtree(probe)
+            for probe in probes:
+                shutil.rmtree(probe)
             shutil.rmtree(own)
     print(*said, sep="\n")
     asked = [text for text in said if texts_de.INSTALLER_DE["delete data"].split("?")[0] in text]
     stays = [text for text in said if texts_de.INSTALLER_DE["these stay"].split(".")[0] in text]
-    assert len(stays) == 1 and str(theirs) in stays[0] and str(own) in stays[0] and (data_root in stays[0])
+    assert len(stays) == 1 and str(own) in stays[0] and data_root in stays[0]
+    assert sum(str(folder) in stays[0] for folder in theirs) == 10 and stays[0].endswith(f"{texts_de.INSTALLER_DE['and more']} 2"), stays[0]
     assert [str(own) in text for text in asked] == ([] if data_root else [True]), "where the IT has them nothing is asked that would be untrue"
+
+
+@pytest.mark.parametrize("button", [boxes.NO, boxes.YES])
+def test_the_one_for_an_account_asks_whose_it_is_when_an_administrator_opens_it(pc, button):
+    """„Als Administrator ausführen“ with the IT's password: the IT's account got it, and the teacher found no icon."""
+    process = subprocess.Popen([str(pc.setups / "4.0.0" / "EduBotics_Setup_User.exe"), "/NORESTART"])
+    try:
+        said = " ".join(boxes.answer(lambda: family.pids_of(process.pid), button, enter=boxes.NO).split())
+        assert texts_de.INSTALLER_DE["as admin"].split(".")[0] in said and os.environ["USERNAME"].lower() in said.lower()
+        if button == boxes.NO:
+            assert process.wait(WITHIN_S) != 0 and not Path(os.environ["LOCALAPPDATA"], "Programs", "EduBotics Station").exists()
+        else:
+            end = time.monotonic() + WITHIN_S
+            while not boxes.windows_of(family.pids_of(process.pid), "TWizardForm"):
+                assert time.monotonic() < end, "it does not go on"
+                time.sleep(0.1)
+    finally:
+        family.end(process.pid)
 
 
 def test_the_one_for_an_account_is_not_for_windows_own(pc):

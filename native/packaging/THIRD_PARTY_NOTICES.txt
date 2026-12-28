@@ -20,7 +20,9 @@ Alle Ordner sind vom Programmordner aus genannt (app-<Version>).
 1.1 Python (Ordner python, python-capture und sandbox\python)
     CPython in der Fassung von python-build-standalone, Python Software
     Foundation License, mit OpenSSL, libffi, SQLite, zlib, bzip2, xz,
-    expat und mpdecimal. Der Text steht in python\LICENSE.txt.
+    expat und mpdecimal. Der Text für Python steht in python\LICENSE.txt,
+    die Texte für diese Bibliotheken stehen in licences\PYTHON.txt.
+    SQLite, xz und bzip2 verlangen keinen Text.
 
 1.2 Python-Pakete (Ordner site und site-capture)
     Jedes Paket mit Version, Lizenz und Lizenztexten steht in

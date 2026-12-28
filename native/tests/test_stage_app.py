@@ -247,6 +247,15 @@ def test_the_parity_check_reads_the_bytecode_python_no_longer_compares(made):
 
 # ── the licences ─────────────────────────────────────────────────────────────────────────────────────────────
 
+def test_the_libraries_in_the_interpreter_bring_their_words(made):
+    """python-build-standalone's LICENSE.txt is Python's alone. CPython's own page of this very version has the others; a new pin needs its page."""
+    text = (made / "licences" / "PYTHON.txt").read_text("utf-8")
+    for name, words in {"OpenSSL": "Apache License", "expat": "Thai Open Source Software Center", "libffi": "Red Hat, Inc and others",
+                        "zlib": "Jean-loup Gailly and Mark Adler", "libmpdec": "Stefan Krah"}.items():
+        assert f"\n{name}\n" in text and words in text, name
+    assert "licences\\PYTHON.txt" in (made / "licences" / "THIRD_PARTY_NOTICES.txt").read_text("utf-8")
+
+
 def test_every_part_of_others_is_named(made):
     """What no package manager knows is named by hand, and this holds the text to the tree: the vendored and the made files, the
     definitions of ROS, and what the other stage scripts fetch."""

@@ -148,8 +148,8 @@ def _without_folders(text: str) -> str:
 
 
 def _without_the_name(sentence: str) -> str:
-    """The station may name the account's folder; what stands here is sent on."""
-    return sentence.replace(os.environ.get("USERNAME") or "\0", "%USERNAME%")
+    """The station may name the account's folder; what stands here is sent on. In a path alone: an account may be called „IT“."""
+    return re.sub(r"([\\/][^\\/\s]*?)" + re.escape(os.environ.get("USERNAME") or "\0"), r"\1%USERNAME%", sentence)
 
 
 def station() -> Part:
@@ -318,7 +318,7 @@ def lock_of_the_app() -> tuple:
 
     root = policy.read(Path(__file__).resolve(), os.environ, policy.Account(ports.user_sid(), ports.account_name())).user_root
     path = root / "run" / "host.lock"
-    return HostLock(path) if path.is_file() else None, root.is_relative_to(os.environ["LOCALAPPDATA"])
+    return HostLock(path) if path.is_file() else None, root == Path(os.environ["LOCALAPPDATA"], policy.STATION)
 
 
 def run(desktop: bool) -> list:

@@ -227,13 +227,6 @@
   },
   {
    "file": ".claude/rules/react-app-core.md",
-   "citation": "cm-content",
-   "count": 1,
-   "kind": "external",
-   "reason": "CodeMirror's runtime CSS class, counted in the built chunks."
-  },
-  {
-   "file": ".claude/rules/react-app-core.md",
    "citation": "grep -l codemirror build/static/js/*.js",
    "count": 1,
    "kind": "not-tracked",

@@ -6,7 +6,7 @@
 cable (``robot_stand``), the tower's camera before a simulated kit (``kit_camera``) and the real student build. The spec has the browser;
 this has everything else, and the truth of it.
 
-    python lesson_rig.py <folder> [--web <the build>] [--window <parts>] [--measured] [--fallen-back] [--leader]
+    python lesson_rig.py <folder> [--web <the build>] [--window <parts>] [--measured] [--fallen-back] [--leader] [--code]
 
 Its first line is ``{"ready": {"origin": …, "key": …}}``, with the app's own window ``{"origin": …, "tools": …}``. Then a line
 ``{"id": n, "do": "arm"}`` is answered by ``{"id": n, "said": …}``, what ``does_arm`` returns. The end of its input ends all of it, and its
@@ -29,6 +29,7 @@ import time
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import product_path  # noqa: E402,F401
+import beat_path  # noqa: E402
 import capture_rig  # noqa: E402
 import family  # noqa: E402
 import full_pc  # noqa: E402
@@ -46,6 +47,7 @@ LOOK_S = 3.0                             # at who has the processors
 LINES = 80                               # of each log, for whoever reads a red lesson
 GOES_S = 10.0                            # a process that was told to end while the station did, the browser's among them
 TAKES_S = 300.0                          # 3 s for two takes on a workstation
+CUBES = {20: (0.20, 0.05)}               # one, where the arm reaches it: its tag, and where it lies on the mat
 FALLEN_BACK = (0.5836, 0.0, 1.4155, 0.5674, 0.0, 0.0)     # toward the tower: one of ``v1_limp_starts_b.json``'s refused starts
 STANDS_S = 60.0                          # an arm that was told to stop
 CLIPS_S = 1.0                            # the mat check looks at pictures of the last moment, and saw the target 0.2 s after it was gone
@@ -204,14 +206,15 @@ def who_stays(started: list, within_s=None) -> list:
 
 
 class Lesson:
-    def __init__(self, folder: Path, web: Path, python: Path, *, parts=None, measured=False, fallen_back=False, leader=False) -> None:
+    def __init__(self, folder: Path, web: Path, python: Path, *, parts=None, measured=False, fallen_back=False, leader=False, code=False) -> None:
         self.folder = folder
         self.target = False                      # is the clip-on target on the arm
-        self.pictures: dict = {}                 # when each was made
+        self.pictures: dict = {}                 # when each was made, by the clock on the wall, which the page has as well
+        self.began = time.monotonic()
         self.held_still: list = []               # from when to when we kept the robot tier from doing anything
         self.let_go = None                       # when the app was told to let go of the arm
         self.beside = full_pc.Beside(folder)
-        self.robot = robot_stand.Apart(*[FALLEN_BACK] if fallen_back else [], leader=leader)
+        self.robot = robot_stand.Apart(*[FALLEN_BACK] if fallen_back else [], leader=leader, cubes=CUBES if code else None)
         self.truth = kit_camera.Truth(self._tells)
         self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port}])
         # The account's folder. On Windows as short as a real one: below a longer one no recording would fit, and the station says so.
@@ -220,13 +223,25 @@ class Lesson:
         if measured:
             self._was_measured(self.home / "EduBoticsStation" / "kit")
         self._hub = contextlib.nullcontext()
-        values = {"ARM_LINK": robot_stand.arm_link_at(self.robot.url, self.robot.leader), "CAMERAS": str(folder / "pc")}
+        self.beats = folder / "beats"            # what each hand on a heartbeat's way noted (``beat_path``)
+        self.beats.mkdir()
+        tools, notes = str(Path(__file__).resolve().parent), f"import beat_path; beat_path.in_the_{{}}({str(self.beats)!r})"
+        values = {"ARM_LINK": robot_stand.arm_link_at(self.robot.url, self.robot.leader, f"sys.path.append({tools!r}); {notes.format('arm_link')}"),
+                  "CAMERAS": str(folder / "pc"), "TIER": notes.format("tier")}
         if leader:
             (folder / "hub").mkdir()
             self._hub = loopback_hub.server(folder / "hub")
             self.hub = self._hub.__enter__()
             # The station hands no such name on, or a school's variable would get the students' tokens.
-            values["TIER"] = f"import os; os.environ.update(HF_ENDPOINT={self.hub.endpoint!r}, HF_HUB_DISABLE_XET='1')"
+            values["TIER"] += f"; import os; os.environ.update(HF_ENDPOINT={self.hub.endpoint!r}, HF_HUB_DISABLE_XET='1')"
+        if code:
+            import sandbox_rig
+
+            if sys.platform == "win32":
+                sandbox_rig.granted_window_station()
+                values["SANDBOX_FOLDER"] = os.environ.get("EDUBOTICS_E2E_SANDBOX") or str(sandbox_rig.windows_runtime())
+            else:
+                values["TIER"] += f"; import lesson_code; lesson_code.serves({str(folder / 'programs')!r}, {sandbox_rig.java_home()!r})"
         self.app = Window(folder / "anna", self.home, values, python, web, parts) if parts else Station(folder / "anna", values, python=python, web=web)
 
     def _was_measured(self, kit_root: Path) -> None:
@@ -242,8 +257,8 @@ class Lesson:
         (own / "arm_check.json").write_text(json.dumps(record), "utf-8")
 
     def _tells(self, number: int) -> dict:
-        self.pictures[number] = time.monotonic()
-        return {"joints": self.joints()[:5], "target": self.target}
+        self.pictures[number] = time.time()
+        return {"joints": self.joints()[:5], "target": self.target, "cubes": self.robot.mat and self.robot.mat["lie"]}
 
     def joints(self) -> list:
         return self.robot.poses[-1][1]
@@ -327,6 +342,10 @@ class Lesson:
         since = time.monotonic() - within_s
         return kit_camera.nearest_mm([pose[:5] for at, pose in list(self.robot.poses) if at >= since], across, down)
 
+    def does_cubes(self) -> dict:
+        """Which cubes lie where, which one the claw has, and what was done with them (``lesson_code.mat``)."""
+        return self.robot.mat
+
     def does_calibration(self) -> dict:
         """What the arm check has stored of this kit, held against the kit: how far its camera is from where it stands, in mm, and its focal
         length off in percent."""
@@ -347,9 +366,9 @@ class Lesson:
         """Somebody takes the leader and turns it to and fro, or lays it down. Whether the arm follows is the app's."""
         self.robot.lead(on)
 
-    def does_age(self, number: int) -> float:
-        """How old that picture is, in seconds."""
-        return time.monotonic() - self.pictures[number]
+    def does_ages(self, shown: list) -> list:
+        """``shown``: ``[when, in ms, and the number of the picture]``. How old each was then, in seconds."""
+        return [at / 1000 - self.pictures[number] for at, number in shown]
 
     def does_places(self) -> dict:
         """Windows: the priority class of each of the app's programs; the browser's are many."""
@@ -415,19 +434,26 @@ class Lesson:
         """The exit code of each of the station's children of that name that is gone, by the station's own log."""
         return [int(code) for line in self.app.output for code in re.findall(rf"the {name} \(process \d+\) ended with code (-?\d+)", line)]
 
+    def does_worked(self) -> list:
+        """Who has had this PC's processors since the lesson began, the test's own programs and Windows' scanner among them."""
+        return self.beside.during(self.began, time.monotonic())
+
     def does_log(self) -> list:
         self.beside.marks()
         time.sleep(LOOK_S)
         return [*self.beside.worked(), *self.app.output[-5 * LINES:]]
 
-    def does_alone(self) -> float:
+    def does_alone(self) -> dict:
         """The longest the board was without a heartbeat, in seconds: at 1.0 it stops the arm. It counts up to now, or up to where the app was told to
-        let go: one that never came back is no small gap. For as long as we kept the tier from it, it is not the app's."""
+        let go: one that never came back is no small gap. For as long as we kept the tier from it, it is not the app's. ``at``: when that was, on the
+        clock the logs have, ``where``: on which part of its way (``beat_path``), and ``then``: who had the PC's processors."""
         until = self.let_go or time.monotonic()
         beats = [at for at in list(self.robot.beats) if at < until]
         assert beats, "the board has never heard anybody"
-        return max(after - before - sum(max(0.0, min(after, woke) - max(before, froze)) for froze, woke in self.held_still)
-                   for before, after in zip(beats, [*beats[1:], until]))
+        seconds, before, after = max((after - before - sum(max(0.0, min(after, woke) - max(before, froze)) for froze, woke in self.held_still), before, after)
+                                     for before, after in zip(beats, [*beats[1:], until]))
+        return {"seconds": seconds, "at": time.strftime("%H:%M:%S", time.localtime(time.time() - time.monotonic() + before)),
+                "where": beat_path.where(self.beats, before, after), "then": self.beside.during(before, after)}
 
 
 def _child(word: str):
@@ -460,6 +486,9 @@ def who_is_left(mark: Path) -> list:
 
 
 def main() -> None:
+    from edubotics_proc import spawn
+
+    spawn.this_process_goes(spawn.HIGH)          # nor is this one a program of this PC (``lesson.mjs``)
     asked = argparse.ArgumentParser()
     asked.add_argument("folder", type=Path)
     asked.add_argument("--web", type=Path, help="without it the student build is made here")
@@ -467,6 +496,7 @@ def main() -> None:
     asked.add_argument("--measured", action="store_true", help="the arm check was done on another day")
     asked.add_argument("--fallen-back", action="store_true", help="the arm lies toward the tower")
     asked.add_argument("--leader", action="store_true", help="the arm has a leader, which lies in its holder until somebody takes it (robot_stand.py)")
+    asked.add_argument("--code", action="store_true", help="a class that writes code: a cube lies on the mat, and Python and Java run (lesson_code)")
     asked.add_argument("--python", type=Path, default=Path(sys.executable))
     given = asked.parse_args()
     given.folder = given.folder.resolve()
@@ -485,7 +515,7 @@ def main() -> None:
         f"this Python starts {theirs}. Once: {given.python} -I {ours / 'packaging' / 'import_roots.py'} --write-pth")
     web = given.web or student_build.build(given.folder / "web")
     with Lesson(given.folder, web, given.python, parts=given.window, measured=given.measured, fallen_back=given.fallen_back,
-                leader=given.leader) as lesson:
+                leader=given.leader, code=given.code) as lesson:
         say(ready=lesson.app.ready())
         for line in sys.stdin:
             order = json.loads(line)

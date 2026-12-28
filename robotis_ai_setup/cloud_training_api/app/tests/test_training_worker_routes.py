@@ -330,7 +330,7 @@ class TheChangeOfTheTrainerImage(WorkerBase):
     def test_a_handler_that_changes_again_names_the_one_in_production_first(self):
         """The test above stays green when training_handler.py changes once more after the release, and the API of that change would refuse
         the image production runs then. So: put the hash of that image's handler into EARLIER_HANDLER_SHA256, then the new one here."""
-        self.assertEqual(_REAL_HANDLER_ACCESSOR(), "2b86f3cddfdffe5ab25da6551b0430c18f7e044e9afd777a72fe1b3d589bec02",
+        self.assertEqual(_REAL_HANDLER_ACCESSOR(), "cab46c8a2a21daffe2195697d33f9cb90a230b808ec77361c9c45ade2fed0772",
                          "the handler changed again: name the one production runs in EARLIER_HANDLER_SHA256 first")
 
     async def _starts(self, handler, attempt=1):

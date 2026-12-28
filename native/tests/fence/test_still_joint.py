@@ -67,7 +67,7 @@ def recorded(root: Path, recordings: list, joints=JOINTS) -> None:
 
 
 def middle_one(first: np.ndarray) -> np.ndarray:
-    return min(first, key=lambda pose: np.abs(pose - np.median(first, axis=0)).max())
+    return min(first, key=lambda pose: np.abs(pose - np.median(first, axis=0)).sum())
 
 
 @pytest.fixture()
@@ -181,6 +181,23 @@ def test_a_start_is_a_pose_in_which_a_recording_began(worker, tmp_path, number):
     stats = as_lerobot_reads_it()
     assert [float(stats["episode_start_middle"][name]) for name in JOINTS] in [state[0].tolist() for state, _, _ in recordings]
     assert float(stats["episode_start_spread"]["joint1"]) == 0.5
+
+
+@pytest.mark.reference
+@pytest.mark.parametrize("seed", [2, 4, 5])
+def test_a_claw_that_begins_open_in_half_the_takes_does_not_choose_the_start(worker, tmp_path, seed):
+    """An ordinary class, but in the first take the arm stood elsewhere. Every take is as far from the middle in the claw as any other, so
+    by the furthest joint alone the claw's noise chooses, and in these classes it chose that first take."""
+    chance, recordings = np.random.default_rng(seed), takes(3, 8)
+    first = np.c_[np.array([0, 0.64, 0.64, 0, 0]) + chance.normal(0, 0.03, (8, 5)), np.tile([0.0, 0.8], 4) + chance.normal(0, 0.01, 8)].astype(np.float32)
+    first[0, :4] += 0.3
+    assert np.abs(first - np.median(first, axis=0)).max(axis=1).argmin() == 0, "not such a class"
+    for (state, _, _), pose in zip(recordings, first):
+        state[0] = pose
+    recorded(tmp_path / DATASET, recordings)
+    worker._prepare_statistics(DATASET, None, lambda line: None)
+    stats = as_lerobot_reads_it()
+    assert [float(stats["episode_start_middle"][name]) for name in JOINTS] in first[1:].tolist()
 
 
 def checkpoint_s_statistics(folder: Path) -> Path:

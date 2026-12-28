@@ -1734,8 +1734,9 @@ def _prepare_statistics(dataset_name: str, revision: str | None, log) -> None:
             log(f"{feature}: scaled as if it moved by {MIN_JOINT_SPREAD} rad, because it hardly moves in the recordings: {still}")
             stats[feature]["std"] = np.maximum(spread, MIN_JOINT_SPREAD)
     first = np.stack(data.hf_dataset.select(data.meta.episodes["dataset_from_index"])["observation.state"])
-    # The one nearest to the middle of them all, whole: joint by joint the middle can be a pose nobody recorded.
-    middle = first[np.abs(first - np.median(first, axis=0)).max(axis=1).argmin()]
+    # The one nearest to the middle of them all, whole: joint by joint the middle can be a pose nobody recorded. All joints
+    # together: by the furthest one alone, a claw that begins open in half the takes would choose.
+    middle = first[np.abs(first - np.median(first, axis=0)).sum(axis=1).argmin()]
     apart = np.quantile(np.abs(first - middle), 0.9, axis=0)
     names = [name.replace("/", "_") for name in names]      # LeRobot reads a slash in a name as a level of its own
     stats[START_MIDDLE] = dict(zip(names, middle.tolist()))

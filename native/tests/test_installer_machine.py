@@ -20,7 +20,7 @@ import pytest
 sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(Path(__file__).resolve().parents[1] / "host"),
                 str(Path(__file__).resolve().parents[1] / "engine"), str(Path(__file__).resolve().parents[1] / "sandbox")]
 import boxes  # noqa: E402
-import family  # noqa: E402
+import process_tree  # noqa: E402
 import small_app  # noqa: E402
 from edubotics_host import texts_de  # noqa: E402
 from edubotics_proc import kit_calib, sandbox  # noqa: E402
@@ -49,7 +49,7 @@ class Pc:
         process = subprocess.Popen([str(self.place / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
         assert process.wait(WITHIN_S) == 0
         end = time.monotonic() + WITHIN_S
-        while family.pids_of(process.pid):       # it goes on in a copy of itself
+        while process_tree.pids_of(process.pid):       # it goes on in a copy of itself
             assert time.monotonic() < end, "the uninstaller does not end"
             time.sleep(0.05)
         assert not self.place.exists(), "the program is still there"
@@ -192,9 +192,9 @@ def test_a_removal_says_which_recordings_stay_and_where(pc, data_root):
             winreg.SetValueEx(key, "DataRoot", 0, winreg.REG_SZ, data_root)
         process = subprocess.Popen([str(pc.place / "unins000.exe"), "/NORESTART"])
         try:
-            said = boxes.answer_all(lambda: family.pids_of(process.pid), lambda text: boxes.YES if "entfernen" in text else boxes.NO if "?" in text else boxes.OK)
+            said = boxes.answer_all(lambda: process_tree.pids_of(process.pid), lambda text: boxes.YES if "entfernen" in text else boxes.NO if "?" in text else boxes.OK)
         finally:
-            family.end(process.pid)
+            process_tree.end(process.pid)
             if data_root:
                 winreg.DeleteValue(key, "DataRoot")
             for probe in probes:
@@ -213,17 +213,17 @@ def test_the_one_for_an_account_asks_whose_it_is_when_an_administrator_opens_it(
     """„Als Administrator ausführen“ with the IT's password: the IT's account got it, and the teacher found no icon."""
     process = subprocess.Popen([str(pc.setups / "4.0.0" / "EduBotics_Setup_User.exe"), "/NORESTART"])
     try:
-        said = " ".join(boxes.answer(lambda: family.pids_of(process.pid), button, enter=boxes.NO).split())
+        said = " ".join(boxes.answer(lambda: process_tree.pids_of(process.pid), button, enter=boxes.NO).split())
         assert texts_de.INSTALLER_DE["as admin"].split(".")[0] in said and os.environ["USERNAME"].lower() in said.lower()
         if button == boxes.NO:
             assert process.wait(WITHIN_S) != 0 and not Path(os.environ["LOCALAPPDATA"], "Programs", "EduBotics Station").exists()
         else:
             end = time.monotonic() + WITHIN_S
-            while not boxes.windows_of(family.pids_of(process.pid), "TWizardForm"):
+            while not boxes.windows_of(process_tree.pids_of(process.pid), "TWizardForm"):
                 assert time.monotonic() < end, "it does not go on"
                 time.sleep(0.1)
     finally:
-        family.end(process.pid)
+        process_tree.end(process.pid)
 
 
 def test_the_one_for_an_account_is_not_for_windows_own(pc):

@@ -16,7 +16,7 @@ import time
 import pytest
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1] / "sandbox")]
-from test_installed_app import boxes, click, family, place, self_test, texts_de, until_it_says  # noqa: E402,F401  (fixtures)
+from test_installed_app import boxes, click, process_tree, place, self_test, texts_de, until_it_says  # noqa: E402,F401  (fixtures)
 from edubotics_sandbox import texts_de as sandbox_texts  # noqa: E402
 
 pytestmark = pytest.mark.pupil
@@ -38,7 +38,7 @@ def test_where_the_it_has_named_the_folder_everything_works_time_and_again(place
         assert (root / os.environ["USERNAME"] / "run" / "host.lock").is_file(), "the folder the IT has named is the one that is used"
     process = click()
     until_it_runs = time.monotonic() + 60
-    while not family.pids_of(process.pid)[1:]:
+    while not process_tree.pids_of(process.pid)[1:]:
         assert time.monotonic() < until_it_runs
         time.sleep(0.1)
     time.sleep(5)
@@ -61,7 +61,7 @@ def test_with_the_container_shut_the_app_works_and_says_what_does_not(place):  #
 
 def test_where_smart_app_control_is_on_an_unsigned_app_says_so_and_starts_nothing(click):  # noqa: F811
     process = click()
-    said = " ".join(boxes.answer(lambda: family.pids_of(process.pid), boxes.OK).split())
+    said = " ".join(boxes.answer(lambda: process_tree.pids_of(process.pid), boxes.OK).split())
     assert texts_de.SAC_BLOCKS_PILOT_DE in said and process.wait(60) == 0
 
 
@@ -78,7 +78,7 @@ def test_the_check_for_a_person_ends_as_a_text_to_send(place):  # noqa: F811
         shown = subprocess.run(["tasklist.exe", "/FI", f"USERNAME eq {os.environ['USERNAME']}", "/FO", "CSV"], capture_output=True, text=True).stdout
         assert "notepad" in shown.lower(), shown
     finally:
-        family.end(process.pid)
+        process_tree.end(process.pid)
         subprocess.run(["taskkill.exe", "/F", "/FI", f"USERNAME eq {os.environ['USERNAME']}", "/IM", "notepad.exe"], capture_output=True)
 
 
@@ -96,4 +96,4 @@ def test_a_program_a_rule_of_the_school_blocks_is_said_at_the_click(place):  # n
         assert texts_de.POLICY_BLOCK_DE in said, said
         assert process.wait(60) == 4
     finally:
-        family.end(process.pid)
+        process_tree.end(process.pid)

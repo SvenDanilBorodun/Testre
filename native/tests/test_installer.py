@@ -22,7 +22,7 @@ import pytest
 sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(Path(__file__).resolve().parents[1] / "host"),
                 str(Path(__file__).resolve().parents[1] / "engine")]
 import boxes  # noqa: E402
-import family  # noqa: E402
+import process_tree  # noqa: E402
 import small_app  # noqa: E402
 import wizard  # noqa: E402
 from edubotics_host import texts_de  # noqa: E402
@@ -97,7 +97,7 @@ class Pc:
         """The uninstaller ends early and goes on in a copy of itself, which asks for the recordings last."""
         process = subprocess.Popen([str(self.place / "unins000.exe"), *(how or ("/VERYSILENT", "/SUPPRESSMSGBOXES")), "/NORESTART"])
         code = process.wait(WITHIN_S)
-        self.until(lambda: not family.pids_of(process.pid), "the uninstaller does not end", WITHIN_S)
+        self.until(lambda: not process_tree.pids_of(process.pid), "the uninstaller does not end", WITHIN_S)
         return code
 
     def record(self) -> dict:
@@ -135,7 +135,7 @@ def pc():
     if ours.data.exists():
         ours.end()
     for process in ours.started:
-        family.end(process.pid)
+        process_tree.end(process.pid)
         process.wait(30)
     if (ours.place / "unins000.exe").exists():
         ours.uninstall()
@@ -171,7 +171,7 @@ def test_what_a_teacher_reads_and_clicks_in_the_setup(pc, name, ends_with):
     pictures.mkdir(parents=True, exist_ok=True)
     process = pc.setup(name, "/LANG=german")
     pc.started.append(process)
-    pages = wizard.go_through(lambda: family.pids_of(process.pid), pictures)
+    pages = wizard.go_through(lambda: process_tree.pids_of(process.pid), pictures)
     code = process.wait(WITHIN_S)
     print(*(f"--- page {number}\n{text}" for number, text in enumerate(pages, 1)), sep="\n")
     assert code == ends_with and len(pages) >= 3
@@ -225,7 +225,7 @@ def test_a_first_installation_that_was_cut_off_and_then_does_not_work_leaves_not
     """Inno Setup's own entry is there before the self-test has passed: it was taken for an app that works (the check of 2026-12-28)."""
     process = pc.setup("slow")
     pc.until(lambda: process.log.exists() and UNPACKED in process.log.read_text("utf-8-sig", "replace"), "the setup does not unpack")
-    family.end(process.pid)
+    process_tree.end(process.pid)
     process.wait(30)
     assert pc.current() == "" and pc.value("DisplayName"), "cut off where it was meant to be"
     pc.install("broken", ends_with=10)
@@ -339,7 +339,7 @@ def test_wherever_it_is_cut_off_the_old_version_starts(pc, record_property):
         process = pc.setup(other)
         pc.until(lambda: process.log.exists() and BEGINS in process.log.read_text("utf-8-sig", "replace"), "the setup does not begin")
         time.sleep(unpacks * (cut + 0.5) / CUTS if cut < CUTS else unpacks + goes_on * (cut - CUTS + 0.5) / CUTS)
-        family.end(process.pid)
+        process_tree.end(process.pid)
         process.wait(30)
         said = process.log.read_text("utf-8-sig", "replace")
         phases.append("unpacking" if UNPACKED not in said else "self-test" if TESTED not in said else "after")
@@ -361,7 +361,7 @@ def test_a_setup_window_that_is_closed_leaves_the_old_version(pc):
     process = pc.setup("slow", "/SILENT")
 
     def pids() -> list:
-        return family.pids_of(process.pid)
+        return process_tree.pids_of(process.pid)
     pc.until(lambda: len(pc.versions()) > 1 and boxes.windows_of(pids(), "TWizardForm"), "the setup does not unpack")
     boxes.close(boxes.windows_of(pids(), "TWizardForm")[0])
     said = boxes.answer(pids, boxes.YES)
@@ -515,14 +515,14 @@ def test_the_recordings_go_only_with_a_yes(pc, button, held, stays):
     pc.started.append(process)
 
     def answers(press: int, **more) -> str:
-        return " ".join(boxes.answer(lambda: family.pids_of(process.pid), press, **more).split())
+        return " ".join(boxes.answer(lambda: process_tree.pids_of(process.pid), press, **more).split())
     assert "entfernen" in answers(boxes.YES), "Windows' own question comes first"
     assert texts_de.INSTALLER_DE["delete data"].split("?")[0] in answers(button, enter=boxes.NO), "one question, at the uninstall"
     assert not pc.versions() and pc.value("DisplayName") is None, "the program is gone before anybody is asked"
     if held:
         assert texts_de.INSTALLER_DE["not all deleted"].split(".")[0] in answers(boxes.OK)
     answers(boxes.OK)                            # Inno Setup's last word
-    pc.until(lambda: not family.pids_of(process.pid), "the uninstaller does not end")
+    pc.until(lambda: not process_tree.pids_of(process.pid), "the uninstaller does not end")
     in_use.close()
     assert not pc.place.exists() and pc.data.exists() is stays and other.is_dir()
     assert held or pc.recordings() == (recorded if stays else {})

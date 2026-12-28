@@ -22,7 +22,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(Path(__file_
                 str(Path(__file__).resolve().parents[1] / "engine"), str(Path(__file__).resolve().parents[1] / "packaging"),
                 str(Path(__file__).resolve().parents[1] / "sandbox")]
 import boxes  # noqa: E402
-import family  # noqa: E402
+import process_tree  # noqa: E402
 import stage_app  # noqa: E402
 from edubotics_host import app_window, machine, selftest, single_instance, texts_de  # noqa: E402
 
@@ -91,13 +91,13 @@ def click(place):
         return started[-1]
     yield start
     for process in started:
-        family.end(process.pid)
+        process_tree.end(process.pid)
         process.wait(60)
 
 
 def panel_of(process) -> str:
     """The texts of the app's own window."""
-    for handle in boxes.windows_of(family.pids_of(process.pid), single_instance.WINDOW_CLASS):
+    for handle in boxes.windows_of(process_tree.pids_of(process.pid), single_instance.WINDOW_CLASS):
         return boxes.text_of(handle)
     return ""
 
@@ -166,7 +166,7 @@ def test_the_ordinary_start_shows_the_page_and_takes_the_x(place, click):
         assert time.monotonic() < shown + 180, said()
         if selftest.TAKEN not in said():
             asks = said().rstrip().endswith(f"-> {selftest.ASKS}")
-            for handle in boxes.windows_of(family.pids_of(process.pid), single_instance.WINDOW_CLASS):
+            for handle in boxes.windows_of(process_tree.pids_of(process.pid), single_instance.WINDOW_CLASS):
                 boxes.press(handle, app_window.BUTTON_IDS[machine.STAY]) if asks else boxes.close(handle)
         time.sleep(selftest.BETWEEN_S)
     print(f"the page {shown - begun:.1f} s after the click\n{said()}")

@@ -36,7 +36,7 @@ paths:
   - "native/tests/test_a_pc_with_a_fault.py"
   - "native/tests/tools/small_app.py"
   - "native/tests/tools/boxes.py"
-  - "native/tests/tools/family.py"
+  - "native/tests/tools/process_tree.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "native/packaging/stage_base.ps1"

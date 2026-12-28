@@ -204,7 +204,7 @@ def ends_with_a_bad_action(rig, publish) -> None:
     rig.until(lambda: rig.asked()[-1] == ("mode", ("hold",)))
     time.sleep(0.2)
     assert [(reason, how) for _, _, reason, how in rig.server.ends] == [(ours.CLOUD_BAD_ACTION_DE, "robot_error")]
-    assert len(rows(rig)) == sent and rig.states[-1]["state"] == "idle", "the arm is well"
+    assert len(rows(rig)) == sent and rig.states[-1]["state"] == "active", "the arm is well"
 
 
 def test_a_late_tick_message_after_the_end_is_dropped(rig):

@@ -31,6 +31,7 @@ import 'blockly/blocks';
 import * as De from 'blockly/msg/de';
 import { beforeAll, describe, expect, it } from 'vitest';
 import api from '../code/robot_api.json';
+import { newRowBlock } from '../blocks/__tests__/_apiBlocks';
 import { registerMotionBlocks } from '../blocks/motion';
 import { registerPerceptionBlocks, setObjectCatalogOptions } from '../blocks/perception';
 import { registerDestinationBlocks } from '../blocks/destinations';
@@ -40,6 +41,7 @@ import { registerControlBlocks } from '../blocks/control';
 import { registerCounterBlocks } from '../blocks/counters';
 import { registerTrajectoryBlocks } from '../blocks/trajectories';
 import { BLOCK_ONLY_FIELDS, generatePython } from '../pythonCodeGen';
+import { CLEAR_VIEW_CHOICE, HOME_CHOICE_FIELD } from '../blocks/homeChoice';
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'preview-api-cases.json');
 const REGEN = !['', '0', undefined].includes(process.env.EDUBOTICS_REGEN_PREVIEW_CASES);
@@ -97,6 +99,10 @@ function inputNamesOf(type) {
 }
 
 function rowBlock(row, filled) {
+  // „Arm aus dem Bild fahren" is the block of the Grundstellung with its other choice.
+  if (row.block_type === 'edubotics_clear_view') {
+    return { type: 'edubotics_home', fields: { [HOME_CHOICE_FIELD]: CLEAR_VIEW_CHOICE } };
+  }
   const inputs = {};
   const names = inputNamesOf(row.block_type);
   if (filled) {
@@ -226,7 +232,7 @@ describe('the preview of every robot block is a call of the real text API', () =
       const unmapped = [];
       const blockOnly = new Set();
       for (const row of ROWS) {
-        const b = ws.newBlock(row.block_type);
+        const b = newRowBlock(ws, row);
         const inputs = b.inputList.filter((i) => i.name).map((i) => i.name);
         const fields = b.inputList.flatMap((i) => i.fieldRow.filter((f) => f.name).map((f) => f.name));
         for (const p of row.params) {
@@ -239,19 +245,20 @@ describe('the preview of every robot block is a call of the real text API', () =
       }
       expect(unmapped).toEqual([]);
       // Exactly these fields carry no parameter (the Tempo dropdown, the pin's
-      // drive-to row and button, the reference block's „Ziel"/„Position" label).
+      // drive-to row and button, the reference block's „Ziel"/„Position" label,
+      // the Grundstellung's choice).
       expect([...blockOnly].sort()).toEqual([...BLOCK_ONLY_FIELDS].sort());
-      expect([...BLOCK_ONLY_FIELDS].sort()).toEqual(['DRIVE_BTN', 'DRIVE_TO_ROW', 'GESCHWINDIGKEIT', 'KIND']);
+      expect([...BLOCK_ONLY_FIELDS].sort()).toEqual(['DRIVE_BTN', 'DRIVE_TO_ROW', 'GESCHWINDIGKEIT', 'KIND', 'WOHIN']);
     } finally {
       ws.dispose();
     }
   });
 
-  it('robot_api.json carries 32 handler rows with a block type and one code-only row', () => {
-    expect(api.methods).toHaveLength(33);
+  it('robot_api.json carries 33 handler rows with a block type and one code-only row', () => {
+    expect(api.methods).toHaveLength(34);
     const handlerRows = api.methods.filter((m) => m.table !== 'code');
     const codeOnly = api.methods.filter((m) => m.table === 'code');
-    expect(handlerRows).toHaveLength(32);
+    expect(handlerRows).toHaveLength(33);
     expect(codeOnly.map((m) => m.name)).toEqual(['zeige']);
     for (const m of api.methods) {
       expect(typeof m.doc_de).toBe('string');

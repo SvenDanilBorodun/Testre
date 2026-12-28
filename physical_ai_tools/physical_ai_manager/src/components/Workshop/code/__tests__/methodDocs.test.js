@@ -31,7 +31,7 @@ const byName = (name) => METHOD_DOCS.byName[name];
 describe('the data', () => {
   it('is every public row in table order, and the two types', () => {
     expect(METHOD_DOCS.methods.map((m) => m.name)).toEqual(docs.methods.map((m) => m.name));
-    expect(METHOD_DOCS.methods).toHaveLength(33);
+    expect(METHOD_DOCS.methods).toHaveLength(34);
     expect(METHOD_DOCS.types.map((t) => t.name)).toEqual(['Greifziel', 'Greifobjekt']);
     expect(METHOD_DOCS.methods.some((m) => m.name.startsWith('__'))).toBe(false);
   });

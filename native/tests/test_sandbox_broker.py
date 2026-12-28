@@ -75,10 +75,10 @@ def test_a_fault_is_reported_at_its_file_and_line_in_a_folder(rig):
 @needs_java
 @pytest.mark.parametrize("files, file, line, text", [
     ({"Main.java": "public class Main {\n  public static void main(String[] a) {\n    int x = ;\n  }\n}\n"},
-     "Main.java", 3, "illegal start of expression"),
+     "Main.java", 3, "Unzulässiger Ausdrucksbeginn"),
     ({"Main.java": "public class Main {\n  public static void main(String[] a) {\n    tiere.Hund.belle();\n  }\n}\n",
       "tiere/Hund.java": "package tiere;\npublic class Hund {\n  public static void belle() {\n    lauter();\n  }\n}\n"},
-     "tiere/Hund.java", 4, "cannot find symbol — symbol: method lauter()"),
+     "tiere/Hund.java", 4, "Symbol nicht gefunden — Symbol: Methode lauter()"),
 ])
 def test_a_compile_error_has_javacs_words_file_and_line(rig, files, file, line, text):
     assert rig.run(files, "java").end == {"ev": "compile_error", "file": file, "line": line, "text": text}
@@ -326,16 +326,13 @@ def test_pythons_own_pipes_work_as_they_do_today(rig):
 
 
 @needs_java
-def test_a_compile_error_is_english_on_a_german_pc(rig, monkeypatch):
-    """The JDK has javac's messages in German, and its report is read by its English words. A German Windows makes the JVM
-    German like these two flags, which come before the broker's own."""
-    broken = {"Main.java": "public class Main {\n  public static void main(String[] a) {\n    fehlt();\n  }\n}\n"}
-    german = ("-Duser.language=de", "-Duser.country=DE", *run.L.JAVA_FLAGS)
-    monkeypatch.setattr(run.L, "JAVA_FLAGS", german)
+@pytest.mark.parametrize("machine", ["de", "en", "fr"])
+def test_a_compile_error_is_german_on_every_pc(rig, monkeypatch, machine):
+    """The machine's own language makes the JVM speak it like this flag, which comes before the broker's own."""
+    broken = {"Main.java": "public class Main {\n  public static void main(String[] a) {\n    int größe = fehlt();\n  }\n}\n"}
+    monkeypatch.setattr(run.L, "JAVA_FLAGS", (f"-Duser.language={machine}", *run.L.JAVA_FLAGS))
     assert rig.run(broken, "java").end == {"ev": "compile_error", "file": "Main.java", "line": 3,
-                                           "text": "cannot find symbol — symbol: method fehlt()"}
-    monkeypatch.setattr(win_limits, "JAVA_FLAGS", tuple(flag for flag in win_limits.JAVA_FLAGS if "user." not in flag))
-    assert rig.run(broken, "java").end["file"] == "", "the control: without them the report is not found"
+                                           "text": "Symbol nicht gefunden — Symbol: Methode fehlt()"}
 
 
 @pytest.mark.depsfree

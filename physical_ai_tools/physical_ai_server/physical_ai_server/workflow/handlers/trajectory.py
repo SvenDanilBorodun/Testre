@@ -48,11 +48,13 @@ import threading
 from typing import Any
 
 from physical_ai_server.workflow.handlers.motion import (
+    TowerCheckStopped,
     WorkflowError,
-    _hold_motion_lock,
-    _release_motion_lock,
     _require_seeded_start_pose,
     _warn_unreadable_zones,
+    home,
+    home_from_observation,
+    moves_the_arm,
     tower_path_verdict,
     tower_refusal,
 )
@@ -594,13 +596,17 @@ def _unknown_recording_de(ctx, name: str) -> str:
     return _UNKNOWN_RECORDING_DE.format(name=name)
 
 
+_REPLAY_OVER_HOME_DE = 'Der Arm fährt über die Grundstellung zum Anfang der Bewegung.'
+
+
+@moves_the_arm
 def replay_trajectory(ctx, args: dict[str, Any]) -> None:
     """„Aufnahme abspielen" — replay a recorded hand-guided trajectory named
     ``args['name']`` from ``ctx.trajectories`` at ``args['speed']`` (default 1.0).
 
     Fails loud (German ``WorkflowError``) on an unknown name / empty recording.
     Re-segments through the velocity floor (see :func:`resegment_trajectory`),
-    holds ``ctx.motion_lock`` for the publish (so a hat handler can't interleave),
+    judges and drives under one hold of ``ctx.motion_lock`` (:func:`moves_the_arm`),
     and polls ``ctx.should_stop`` between chunks so a Stop halts it. Works in sim
     too (``ctx.publisher`` is the SimArm sink)."""
     from physical_ai_server.workflow.handlers.motion import (
@@ -640,10 +646,6 @@ def replay_trajectory(ctx, args: dict[str, Any]) -> None:
     _require_seeded_start_pose(ctx)
     current = list(getattr(ctx, 'last_full_joints', None) or [])
     lead_in = current if len(current) >= n + 1 else None
-    if lead_in is not None:
-        refuse_wrapped_lead_in(
-            lead_in, points[0], getattr(getattr(ctx, 'ik', None), 'joint_limits', None),
-            num_arm_joints=n)
 
     # Floor guard for the synthetic lead-in (the recorded points are reachable-
     # above-table by construction; the current-pose→start interpolation is not).
@@ -673,37 +675,49 @@ def replay_trajectory(ctx, args: dict[str, Any]) -> None:
             return False
         return float(t[2]) + tool_tip_rise_world_z_m(ik, q6, n, rot) < fz - _FLOOR_MARGIN
 
-    segmented = resegment_trajectory(
-        points, speed, lead_in_from=lead_in, lead_in_floor_check=_lead_floor,
-        point_floor_check=_lead_floor,
-        with_velocities=REPLAY_PUBLISHES_VELOCITIES,   # False — see the constant
-        num_arm_joints=n, velocity_limit=_velocity_limit(ctx))
-    if not segmented:
-        raise WorkflowError('Die Aufnahme enthält keine Bewegung.')
-    _refuse_if_replay_crosses_a_zone(ctx, segmented, n)
-    # The camera tower: the lead-in and the take as ONE polyline, before the
-    # first chunk (the lead-in is the straight joint line from the arm's pose
-    # to the take's start, each recorded pair a straight line too).
-    guard = getattr(ctx, 'fixture_guard', None)
-    if guard is not None:
-        path = ([lead_in[:n + 1]] if lead_in is not None else []) + [p[:n + 1] for p in points]
-        judge_replay_tower(guard, path, n, notice=ctx.log, should_stop=ctx.should_stop)
+    def _judged_from(lead_in):
+        """The whole way from ``lead_in``, every refusal raised."""
+        if lead_in is not None:
+            refuse_wrapped_lead_in(
+                lead_in, points[0], getattr(getattr(ctx, 'ik', None), 'joint_limits', None),
+                num_arm_joints=n)
+        segmented = resegment_trajectory(
+            points, speed, lead_in_from=lead_in, lead_in_floor_check=_lead_floor,
+            point_floor_check=_lead_floor,
+            with_velocities=REPLAY_PUBLISHES_VELOCITIES,   # False — see the constant
+            num_arm_joints=n, velocity_limit=_velocity_limit(ctx))
+        if not segmented:
+            raise WorkflowError('Die Aufnahme enthält keine Bewegung.')
+        _refuse_if_replay_crosses_a_zone(ctx, segmented, n)
+        # The camera tower: the lead-in and the take as ONE polyline, before the
+        # first chunk (the lead-in is the straight joint line from the arm's pose
+        # to the take's start, each recorded pair a straight line too).
+        guard = getattr(ctx, 'fixture_guard', None)
+        if guard is not None:
+            path = ([lead_in[:n + 1]] if lead_in is not None else []) + [p[:n + 1] for p in points]
+            judge_replay_tower(guard, path, n, notice=ctx.log, should_stop=ctx.should_stop)
+        return segmented
 
-    # Serialize against the main stack + hat handlers through the ONE acquire
-    # helper (motion._hold_motion_lock), exactly like motion._publish_motion.
-    # This was a raw ``acquire(timeout=10.0)`` that answered a Stop with a
-    # „Bewegung blockiert" error naming a RESTART as the remedy — a Stop
-    # reported to the student as a lock error, advising the one action that
-    # reproduces it identically.
-    acquired = _hold_motion_lock(ctx)
     try:
-        ok = chunked_publish(
-            publisher=ctx.publisher,
-            points=segmented,
-            should_stop=ctx.should_stop,
-        )
-    finally:
-        _release_motion_lock(ctx, acquired)
+        segmented = _judged_from(lead_in)
+    except TowerCheckStopped:
+        raise
+    except WorkflowError:
+        # From the observation pose, behind the robot, the straight way to the
+        # take's start may be refused: then over the Grundstellung, once the
+        # rest from there is judged.
+        via = home_from_observation(ctx, lead_in) if lead_in is not None else None
+        if via is None:
+            raise
+        segmented = _judged_from(via)
+        ctx.log(_REPLAY_OVER_HOME_DE)
+        home(ctx, {})
+
+    ok = chunked_publish(
+        publisher=ctx.publisher,
+        points=segmented,
+        should_stop=ctx.should_stop,
+    )
     if not ok:
         raise WorkflowError('Workflow wurde gestoppt.')
     # Chain subsequent motion from the final replayed pose.

@@ -58,10 +58,12 @@ import {
   signOutStudent,
   logoutBlockReason,
   LOGOUT_BLOCK_TITLES_DE,
+  LOGOUT_UNSAVED_DE,
 } from './utils/signOut';
 import {
   selectWorkflowRunning,
   selectCalibrationHasUnsolvedCaptures,
+  selectHasUnsavedWork,
 } from './features/workshop/workshopSlice';
 import { isCapabilityVisible, robotGateDecision } from './utils/navGating';
 import { studentAuthGateDecision } from './utils/authGate';
@@ -177,6 +179,7 @@ function StudentApp() {
   // about, because it never appears in `tasks.taskStatus`.
   const workflowRunning = useSelector(selectWorkflowRunning);
   const calibrationCapturing = useSelector(selectCalibrationHasUnsolvedCaptures);
+  const unsavedWork = useSelector(selectHasUnsavedWork);
 
   const isFirstLoad = useRef(true);
 
@@ -342,6 +345,7 @@ function StudentApp() {
   const [offlineOverride, setOfflineOverride] = React.useState(false);
 
   const handleLogout = () => {
+    if (unsavedWork && !window.confirm(LOGOUT_UNSAVED_DE)) return;
     setHandoverStarted(true);
     dispatch(signOutStudent());
   };

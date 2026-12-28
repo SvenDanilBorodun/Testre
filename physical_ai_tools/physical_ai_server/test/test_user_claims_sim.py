@@ -285,9 +285,13 @@ def test_lift_warning_names_grundstellung_only_at_home(monkeypatch, pid):
 # test; the hat rows, whose outcome depends on how long a body takes, use the
 # in-body put-back of ``test_hat_rearm`` or real time.
 
-WAIT_LINE = 'Warte auf „Würfel" — bitte ein Objekt in den Greifbereich legen.'
+# In every one of these the arm stands in the tower camera's picture while it waits.
+HIDES = ('der Arm steht im Bild und verdeckt vielleicht ein Objekt. Setze im Programm davor '
+         'den Block „Arm aus dem Bild fahren“ ein, oder lege ein Objekt so in den Greifbereich, '
+         'dass der Arm es nicht verdeckt.')
+WAIT_LINE = f'Warte auf „Würfel" — {HIDES}'
 DONE_LINE = ('„Würfel" ist schon erledigt — zum erneuten Greifen mindestens 5 cm '
-             'vom Ablageort entfernt hinlegen.')
+             f'vom Ablageort entfernt hinlegen. Oder {HIDES}')
 
 
 def _put_back_run(monkeypatch, body_root, *, putbacks=2, delay_s=1.0, stop_after=8.0,
@@ -354,7 +358,7 @@ def test_skipped_instance_gets_its_own_sentence(monkeypatch):
     rig = Rig(monkeypatch, 'omx_full', objects=[far])
     assert rig.run(payload, stop_after=1.5) == 'stopped'
     skipped = ('„Würfel" wurde übersprungen (hier nicht greifbar) — zum erneuten '
-               'Versuch um mindestens 2 cm verschieben.')
+               f'Versuch um mindestens 2 cm verschieben. Oder {HIDES}')
     assert rig.logs().count(skipped) == 1, rig.logs()
     assert not [m for m in rig.logs() if 'erledigt' in m]
     sim = Rig(monkeypatch, 'omx_full', objects=[far], simulated=True)
@@ -498,7 +502,7 @@ def test_a_frame_crossing_one_second_between_two_reads_keeps_waiting(monkeypatch
     with pytest.raises(M.WorkflowError) as exc:
         pb.grasp_object(ctx, {'object_type': 'wuerfel'})
     assert str(exc.value) == 'Workflow wurde gestoppt.'
-    assert rig.logs() == [WAIT_LINE]
+    assert rig.logs() == ['Warte auf „Würfel" — bitte ein Objekt in den Greifbereich legen.']
 
 
 def test_the_look_right_before_the_motion_stays_strict(monkeypatch):

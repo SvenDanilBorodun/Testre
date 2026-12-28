@@ -46,6 +46,7 @@ from physical_ai_server.workflow.handlers.motion import (
     _TEMPO_MIN,
     position_joint_route,
     resolve_destination_z,
+    start_pose,
 )
 from physical_ai_server.workflow import claims as claims_mod
 from physical_ai_server.workflow.code_program import (
@@ -321,6 +322,8 @@ class WorkflowContext:
     # same reason gripper_knob_warned is — an undeclared ctx field is a branch
     # that silently never runs.
     all_done_notified: set = field(default_factory=set)
+    # The tag numbers the program was told lie on the mat twice.
+    same_number_warned: set = field(default_factory=set)
     # ── Text programs (code_rpc) ─────────────────────────────────────────────
     # rpc_handles — Greifziel handle → Detection for a run driven over the data
     #   socket (a text program cannot hold a Detection, it holds an int the
@@ -1266,7 +1269,7 @@ class WorkflowManager:
                 # Apply the synchronous seed so hat threads start with a
                 # realistic last_full_joints rather than [0]*6.
                 if seeded_joints is not None:
-                    ctx.last_full_joints = seeded_joints
+                    ctx.last_full_joints = start_pose(ctx, seeded_joints)
 
                 # Spawn hat-block handler threads. Each grabs a per-handler
                 # event and runs its body whenever the event fires.
@@ -1382,7 +1385,7 @@ class WorkflowManager:
                         vals = [float(v) for v in joints[:width]]
                         if (all(math.isfinite(v) for v in vals)
                                 and any(abs(v) > 1e-6 for v in vals)):
-                            ctx.last_full_joints = begins_at(self._publisher, vals)
+                            ctx.last_full_joints = start_pose(ctx, begins_at(self._publisher, vals))
                             return
                 except Exception:  # noqa: BLE001 — best-effort seed
                     pass

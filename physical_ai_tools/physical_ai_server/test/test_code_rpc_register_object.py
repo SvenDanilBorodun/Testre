@@ -84,7 +84,7 @@ def _register(session, name, label, tag_ids, hoehe, tiefe, close=None, anfahr=No
 class _OneTagPerception:
     """Returns ONE named-object detection with world_xyz_m + tag_yaw preset (the
     SimPerception shape), so _attach_named_world's calib-absent path preserves
-    it and _multiframe_tag_yaw returns the fallback yaw."""
+    it and _grasp_yaw returns the fallback yaw."""
 
     def __init__(self, tag_id, xyz):
         self.tag_id, self.xyz = tag_id, xyz

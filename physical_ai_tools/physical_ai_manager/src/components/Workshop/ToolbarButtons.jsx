@@ -12,6 +12,7 @@ import { DE } from './blocks/messages_de';
 import { THEME_KEYS, applyTheme } from './themes';
 import Icon from '../icons/Icon';
 import { saveStatusLabel } from './saveStatus';
+import { readProgramFile } from './loadProgram';
 
 // `st-tbtn`: the Sucher key look (studio.css, scoped to the student build).
 const BUTTON_BASE =
@@ -50,7 +51,9 @@ function persistTheme(name) {
  * Toolbar above the editor. Provides undo/redo, save, export, import, the
  * theme switcher and the save status (`saveStatus`, the page's
  * `{ savedAt, dirty }` of the CLOUD save — saveStatus.js). Acts on the Blockly
- * workspace; keeps no internal state about the workflow.
+ * workspace; keeps no internal state about the workflow. An imported program
+ * replaces the open document, so the page opens it (`onImport(json)`, true when
+ * it did) and says why it cannot be right now (`importLockedReason`).
  *
  * In a CODE document (`codeMode`) „Rückgängig"/„Wiederholen" act on the
  * CodeMirror history through `codeCommandsRef` (the lazy CodeEditor sets
@@ -68,6 +71,8 @@ function ToolbarButtons({
   onSave,
   saving = false,
   onExportPdf = null,
+  onImport = null,
+  importLockedReason = null,
   extra = null,
   leading = null,
 }) {
@@ -192,26 +197,16 @@ function ToolbarButtons({
   const handleFile = useCallback((e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
-    if (!file || !workspace) return;
+    if (!file || !onImport) return;
     const reader = new FileReader();
-    reader.onerror = () => toast.error('Datei konnte nicht gelesen werden.');
+    reader.onerror = () => toast.error(DE.IMPORT_UNREADABLE);
     reader.onload = () => {
-      let state;
-      try {
-        state = JSON.parse(reader.result);
-      } catch (err) {
-        toast.error('Ungültige JSON-Datei.');
-        return;
-      }
-      try {
-        Blockly.serialization.workspaces.load(state, workspace);
-        toast.success('Workflow importiert.');
-      } catch (err) {
-        toast.error(`Import fehlgeschlagen: ${err.message || err}`);
-      }
+      const { json, error } = readProgramFile(reader.result, file.name);
+      if (error) toast.error(error);
+      else if (onImport(json)) toast.success(DE.IMPORT_DONE);
     };
     reader.readAsText(file);
-  }, [workspace]);
+  }, [onImport]);
 
   const handleThemeChange = useCallback((e) => {
     const name = e.target.value;
@@ -298,7 +293,9 @@ function ToolbarButtons({
             type="button"
             className={BUTTON_BASE}
             onClick={handleImport}
-            title={DE.TOOLBAR_IMPORT}
+            // No canvas yet: its blocks are not known to the page either.
+            disabled={!workspace || !!importLockedReason}
+            title={importLockedReason || DE.TOOLBAR_IMPORT}
             aria-label={DE.TOOLBAR_IMPORT}
           >
             <Icon name="fileImport" />
@@ -326,6 +323,7 @@ function ToolbarButtons({
             type="file"
             accept="application/json,.json"
             className="hidden"
+            data-testid="import-file"
             onChange={handleFile}
           />
 

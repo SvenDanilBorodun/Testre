@@ -930,8 +930,8 @@ def _descend_the_guard_refuses(arm, ik, guard):
 def test_wiring_a_pickup_whose_descend_the_guard_refuses_stops_at_the_hover(arm, monkeypatch):
     """Verify R-1 (fails when the choke point judges nothing): with the real guard (no arm check yet), a pickup whose
     hover leg is clear and whose descend the guard refuses — judged only at the publish choke point — is refused
-    with TOWER_TOO_CLOSE_DE after the open and the hover: nothing descends, closes or lifts into the refused
-    region."""
+    with TOWER_TOO_CLOSE_DE before the arm moves at all; and were that judgement missing, the choke point still refuses
+    it after the open and the hover: nothing descends, closes or lifts into the refused region."""
     monkeypatch.setattr(M, 'chunked_publish', _fast_publish)
     ik = _arm_ik(arm)
     guard = _guard_on(arm, ik, calibrated=False)
@@ -939,6 +939,10 @@ def test_wiring_a_pickup_whose_descend_the_guard_refuses_stops_at_the_hover(arm,
     assert found is not None
     grasp_xyz, grasp, hover = found
     ctx = _Run(arm, [float(v) for v in H.HOME[arm]] + [H.GR[arm]['open']], guard=guard, ik=ik)
+    with pytest.raises(M.WorkflowError) as excinfo:
+        M._execute_pickup(ctx, grasp_xyz, M.DEFAULT_APPROACH_HEIGHT_M, M.GRASP_ROLL_RAD, H.GR[arm]['closed'])
+    assert str(excinfo.value) == _TOO_CLOSE_DE and ctx.published == []
+    monkeypatch.setattr(M, '_refuse_grasp_at_the_tower', lambda *_a: None)
     with pytest.raises(M.WorkflowError) as excinfo:
         M._execute_pickup(ctx, grasp_xyz, M.DEFAULT_APPROACH_HEIGHT_M, M.GRASP_ROLL_RAD, H.GR[arm]['closed'])
     assert str(excinfo.value) == _TOO_CLOSE_DE
@@ -1245,7 +1249,7 @@ def test_wiring_a_stored_tower_pose_moves_the_jog_refusal_by_the_columns_arc(tmp
 
 def _replay_node(arm, guard_fn=None, ik=None):
     """a stub node for /workshop/replay with the real callback (and ``_fixture_guard`` when given)."""
-    fns = _node_fns('workshop_replay_callback')
+    fns = _node_fns('workshop_replay_callback', extra={'_ARM_FREED_DE': _FREED_DE})
     node = types.SimpleNamespace()
     node.published, node.replay_runs, node.notices = [], [], []
     node._arm_profile = PROFILES[arm]
@@ -1265,6 +1269,7 @@ def _replay_node(arm, guard_fn=None, ik=None):
     node._assert_no_other_active = lambda mode: (True, '')
     node._manual_leader_blocks = lambda: (False, '')
     node._profile_n = lambda: 5
+    node._manual_freed_gen = None
     model = ik if ik is not None else _arm_ik(arm)
     node._build_ik_solver = lambda: model
     node._build_replay_lead_floor_check = lambda: None
@@ -1598,15 +1603,19 @@ def test_wiring_the_chunked_replay_check_refuses_exactly_what_the_whole_polyline
 
 _REPLAY_ENDED_DE = ('Wiedergabe abgebrochen — der Handbetrieb wurde beendet, bevor sich der Arm bewegt hat. Bitte '
                     'erneut abspielen.')
+_FREED_DE = 'der Arm wurde inzwischen freigeschaltet und bleibt frei beweglich.'
+_REPLAY_FREED_DE = f'Wiedergabe abgebrochen — {_FREED_DE}'
 
 
+@pytest.mark.parametrize('who', ['beenden', 'weich'])
 @pytest.mark.parametrize('when', ['take', 'lead_in'])
-def test_wiring_a_stop_during_a_manual_replays_tower_check_starts_nothing(when):
+def test_wiring_a_stop_during_a_manual_replays_tower_check_starts_nothing(when, who):
     """X-REPLAYCHECK (R-5): „Stopp" (the universal manual abort, hand_guide(false), which bumps the exit generation)
     while /workshop/replay judges the take ends the check at its next chunk, and one that lands after the take's
     last chunk (here: while the lead-in is judged) refuses the claim: the answer is the stop sentence, no replay
     thread starts and no claim is left behind. Before, the replay claimed with the generation of AFTER the Stop and
-    drove the whole take."""
+    drove the whole take. A „weich" answered yes in that check is the same, with its own sentence: the arm is limp in
+    somebody's hand by then."""
     arm = 'v1'
     ik = _arm_ik(arm)
     g = H.GR[arm]['open']
@@ -1618,11 +1627,12 @@ def test_wiring_a_stop_during_a_manual_replays_tower_check_starts_nothing(when):
         if k == (1 if when == 'take' else 2):
             with node._mode_lock:
                 node._manual_exit_gen += 1
+                node._manual_freed_gen = node._manual_exit_gen if who == 'weich' else None
     spy = _Counting(_guard_on(arm, ik), on_call=beenden)
     node = _replay_node(arm, guard_fn=lambda: spy, ik=ik)
     node.joints = rows[0][:6]
     resp = node.callback(_replay_request(rows), _response())
-    assert resp.success is False and resp.message == _REPLAY_ENDED_DE, resp.message
+    assert resp.success is False and resp.message == (_REPLAY_ENDED_DE if who == 'beenden' else _REPLAY_FREED_DE)
     assert node.replay_runs == [] and node.published == []
     assert node._manual_transient_ops == 0 and node.on_manual is False
     if when == 'take':

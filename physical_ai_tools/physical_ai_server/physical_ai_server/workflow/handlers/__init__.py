@@ -20,6 +20,7 @@ from physical_ai_server.workflow.handlers import trajectory as trajectory_handle
 STATEMENT_HANDLERS: dict[str, callable] = {
     # Motion
     'edubotics_home': motion_handlers.home,
+    'edubotics_clear_view': motion_handlers.clear_view,
     'edubotics_open_gripper': motion_handlers.open_gripper,
     'edubotics_close_gripper': motion_handlers.close_gripper,
     'edubotics_move_to': motion_handlers.move_to,
@@ -56,6 +57,20 @@ STATEMENT_HANDLERS: dict[str, callable] = {
     'edubotics_counter_reset': counter_handlers.reset,
     'edubotics_counter_add': counter_handlers.add,
 }
+
+
+def statement_command(block) -> str | None:
+    """The key in ``STATEMENT_HANDLERS`` of what a block does: its type, except
+    the block of the Grundstellung with its other choice, „Arm aus dem Bild
+    fahren". That command is no block type of its own because a page older than it
+    loads a program only up to the first type it does not know; so it opens the
+    whole program, and there the arm drives to the Grundstellung
+    (React: ``blocks/homeChoice.js``)."""
+    kind = block.get('type')
+    fields = block.get('fields')
+    if kind == 'edubotics_home' and isinstance(fields, dict) and fields.get('WOHIN') == 'CLEAR_VIEW':
+        return 'edubotics_clear_view'
+    return kind
 
 
 VALUE_EVALUATORS: dict[str, callable] = {

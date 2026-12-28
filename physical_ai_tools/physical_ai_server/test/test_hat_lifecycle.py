@@ -33,8 +33,10 @@ from pathlib import Path
 
 import pytest
 
+from physical_ai_server import robot_profiles
 from physical_ai_server.workflow import workflow_manager as WM
 from physical_ai_server.workflow import trajectory_builder
+from physical_ai_server.workflow.handlers import motion
 from physical_ai_server.workflow.workflow_manager import WorkflowManager
 
 
@@ -521,6 +523,27 @@ def test_a_program_on_a_held_arm_begins_at_what_the_arm_was_told(monkeypatch, re
     assert _phase(status) == 'finished'
     assert published and {tuple(q[:5]) for q in published} == {tuple(told[:5])}
     assert published[0][5] < 0.05, 'and the claw opens from its goal, not from the cube'
+
+
+@pytest.mark.parametrize('reading_after_s', (0.0, 0.3))
+def test_what_the_arm_was_told_decides_whether_it_stands_at_the_observation_pose(monkeypatch, reading_after_s):
+    """The arm hangs too far below that pose for the reading alone, and it was sent there all the same."""
+    profile = robot_profiles.resolve('v1_studio')
+    observe = [float(q) for q in profile.observe_pose_joints]
+    hangs = [q + 1.4 * motion._STANDS_THERE_RAD for q in observe] + [0.0]
+    published, status, since = [], [], time.monotonic()
+
+    def publisher(points):
+        published.extend(q for q, *_ in points)
+    monkeypatch.setattr(trajectory_builder, '_takes_whole', {})
+    trajectory_builder.takes_whole_movements(publisher, lambda: None, lambda at: [q + 0.002 for q in observe] + at[5:])
+    mgr = WorkflowManager(
+        publisher=publisher, emit_status=status.append, load_calibration=lambda: {'z_table': 0.0}, arm_profile=profile,
+        get_follower_joints=lambda: hangs if time.monotonic() - since >= reading_after_s else None)
+    mgr.start(_ws([_chain(_wait(1.0), {'type': 'edubotics_open_gripper'})]), 'wf')
+    _drain(mgr, status)
+    assert _phase(status) == 'finished'
+    assert published and {tuple(q[:5]) for q in published} == {tuple(observe)}
 
 
 # ── RS-56A — the client's trajectory payload wins ───────────────────────

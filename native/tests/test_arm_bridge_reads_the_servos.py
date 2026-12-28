@@ -82,7 +82,7 @@ def test_an_arm_that_somebody_else_switched_on_is_called_stiff_and_nothing_is_do
             assert there.board.softboard.view()["torque_mask"] == sum(1 << servo - 1 for servo in servos or range(1, 7))
         since = len(there.said)
         time.sleep(1.0)
-        assert set(there.commands()) <= {"STOP"} and there.board.stiff(), "nobody asked for a torque, nor for an off"
+        assert there.commands() == [] and there.board.stiff(), "nobody asked for a torque, nor for an off"
         assert not [torqued for torqued, _ in there.said[since:] if torqued is not True]
 
 

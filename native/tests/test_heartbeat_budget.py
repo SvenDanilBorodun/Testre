@@ -81,10 +81,9 @@ def test_the_numbers_are_the_code_s_own():
     assert budget._POWER_S == 1.5 + link_iface.REQUEST_S + 0.1
     assert "\nNODE_BEFORE_S = 0.5 " in torque and 0.5 + link_iface.REQUEST_S + 0.1 < 3.0 - 0.3, "the node gives it 3.0 s"
     assert "\nREADING_S = 1.2 " in torque
-    turn_and_stop = 1.2 + link_iface.REQUEST_S + link_iface.REQUEST_S
-    rail = turn_and_stop + link_iface.REQUEST_S
+    rail = link_iface.REQUEST_S + 1.2 + link_iface.REQUEST_S
     assert [budget.GROUPS[name].worst_block_s for name in ("bridge:rail", "bridge:svc", "bridge:tick")] == pytest.approx(
-        [rail, budget._POWER_S + 1.2 + turn_and_stop, budget._POWER_S + rail + link_iface.REQUEST_S])
+        [rail, budget._POWER_S + 1.2 + rail, budget._POWER_S + rail + link_iface.REQUEST_S])
 
 
 @pytest.fixture

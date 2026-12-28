@@ -351,12 +351,12 @@ class FrameWatch:
 class FrameReader:
     """One frame at a time from the engine's end: ``on_frame(body, arrival_ns)`` with the arm link's stamp,
     taken right after ``recv_bytes`` returns. ``empty_ns``: when nothing was in the pipe the last time. Whatever is read now
-    was sent after it, however long this process stood still in between. ``on_empty()`` is told each time."""
+    was sent after it, however long this process stood still in between."""
 
-    def __init__(self, conn, clock, on_frame, watch: FrameWatch, on_empty=lambda: None):
+    def __init__(self, conn, clock, on_frame, watch: FrameWatch):
         self._conn = conn
         self._clock = clock
-        self._on_frame, self._on_empty = on_frame, on_empty
+        self._on_frame = on_frame
         self._watch = watch
         self.empty_ns = clock.monotonic_ns()
 
@@ -369,7 +369,6 @@ class FrameReader:
                 looked_ns = self._clock.monotonic_ns()
                 if not self._conn.poll(0):
                     self.empty_ns = looked_ns
-                    self._on_empty()
                     if timeout_s <= 0 or not self._conn.poll(timeout_s):
                         return False
                 self._watch.begun_ns = self._clock.monotonic_ns()

@@ -43,7 +43,8 @@ _here = threading.local()
 
 @contextlib.contextmanager
 def on_purpose():
-    """What this thread does in here may lead out."""
+    """What this thread does in here may lead out. It opens no way for what asks by ``HTTPS_PROXY`` (urllib, httpx, requests): that needs
+    a child with ``way_out()``."""
     _here.means_it = True
     try:
         yield

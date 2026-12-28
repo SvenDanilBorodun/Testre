@@ -155,12 +155,12 @@ class Services:
 
 
 class Power:
-    def __init__(self, link, readings, generation, turn, take_back, asked_for: bool, *, held, unseen, tell, changed, stiff) -> None:
-        """``generation()``: the number of whoever moved or stopped the arm last. ``turn(within_s)``, ``take_back()``: the rail's.
-        ``asked_for``: a student's click brought this environment up. ``held()``: heartbeats reach the board. ``unseen()``: why
-        there is no reading. ``tell(within_s)``: whether the station has heard that the torque is ``coming`` to an arm that is held.
-        ``changed()`` is called when ``refusal`` is another one, ``stiff()`` when the arm came under power by itself."""
-        self._link, self._readings, self._generation, self._turn, self._take_back = link, readings, generation, turn, take_back
+    def __init__(self, link, readings, generation, turn, asked_for: bool, *, held, unseen, tell, changed, stiff) -> None:
+        """``generation()``: the number of whoever moved or stopped the arm last. ``turn(within_s)``: ``Rail.turn``.
+        ``asked_for``: a student's click brought this environment up. ``held()``: heartbeats reach the board. ``unseen()``: why there is no reading. ``tell(within_s)``: whether
+        the station has heard that the torque is ``coming`` to an arm that is held. ``changed()`` is called when ``refusal`` is
+        another one, ``stiff()`` when the arm came under power by itself."""
+        self._link, self._readings, self._generation, self._turn = link, readings, generation, turn
         self._held, self._unseen, self._tell, self._changed, self._stiff = held, unseen, tell, changed, stiff
         self.refusal: Optional[Answer] = None    # what stands between the arm and its power
         self._by_the_look = False                # and it is a look's: nobody asked the board
@@ -256,11 +256,8 @@ class Power:
                 if (off := self._let_go) is not None and (guided or off.at >= set_out):      # stiff for a moment after it
                     self._let_go = off._replace(at=time.monotonic())
                 return OVERTAKEN, True
-            elif answer.code == "busy":
-                if self._seen(self.has_power):
-                    answer = Answer(True)
-                else:                            # the student reads a „no“, and may take the limp arm into his hands
-                    self._take_back()
+            elif answer.code == "busy" and self._seen(self.has_power):
+                answer = Answer(True)
         if answer.ok:
             self.by_itself = False
         if answer is not OVERTAKEN:

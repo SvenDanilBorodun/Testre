@@ -55,13 +55,13 @@ GROUPS = {
     "own:_signal_status_tick": Group(EXCLUSIVE, 0.0, "a dictionary goes out"),
     # the arm bridge's: a request to the arm link is answered or given up after 2.0 s (``link_iface.REQUEST_S``)
     "bridge:hb": Group(EXCLUSIVE, 0.0, "a heartbeat is handed over, never waited for"),
-    "bridge:rail": Group(EXCLUSIVE, 7.2, "a request, before it the stop that is due, and before that the turn of whoever has the rail: a "
-                                         "torque-on reads the arm in it, 1.2 s, and asks"),
-    "bridge:svc": Group(REENTRANT, _POWER_S + 6.4, "a press: the turn of whoever has the rail, the stop that is due, 1.2 s for a reading, "
-                                                   "then the torque; its way home has a thread of its own"),
-    "bridge:tick": Group(EXCLUSIVE, _POWER_S + 9.2,
-                         "the board's mode and the stop that is due as the rail's, once the question what it found on its servos, then "
-                         "one try to put the arm under power"),
+    "bridge:rail": Group(EXCLUSIVE, 5.2, "a request, and before it the turn of whoever has the rail: a torque-on reads the arm in it, "
+                                         "1.2 s, and asks"),
+    "bridge:svc": Group(REENTRANT, _POWER_S + 6.4, "a press: the turn of whoever has the rail, 1.2 s for a reading, then the torque; "
+                                                   "its way home has a thread of its own"),
+    "bridge:tick": Group(EXCLUSIVE, _POWER_S + 7.2,
+                         "the board's mode as the rail's, once the question what it found on its servos, then one try to put "
+                         "the arm under power"),
 }
 
 # Who can block at once, by what the arm is doing: the node lets one of recording, program, hand and cloud run at a time.

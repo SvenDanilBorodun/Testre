@@ -138,6 +138,9 @@ class Tower:
         refused = max(abs(a[0]), abs(b[0])) > 1.0
         return types.SimpleNamespace(refused=refused, reason='too_close' if refused else None, sentence_de='…')
 
+    def judge_pose(self, q, gripper):
+        return self.judge_leg(q, q, gripper, gripper)
+
 
 def test_the_tower_is_asked_with_the_claw_and_its_no_ends_it():
     guard = Tower()

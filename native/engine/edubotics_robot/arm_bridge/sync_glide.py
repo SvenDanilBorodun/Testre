@@ -102,6 +102,7 @@ class SyncGlide:
             start = Start(refused_de=over.refused_de)
         finally:
             if not start.follows:
+                self.rail.take_back()            # the robot may stay active, and the way there lie in the pipe
                 self.link.teleop_off()
         return start
 

@@ -806,6 +806,27 @@ class Fence(RigCase):
         self.assertEqual(replies[9202][0], "ok")
         self.assertFalse([e for e in rig.events if e.code == "traj_done"])
 
+    def test_the_worker_gets_a_request_only_when_nothing_lies_behind_it(self):
+        """The process stood still, and whoever asked has given up meanwhile: his stop lies in the pipe behind the request. The worker is a
+        thread of its own, and took the request up while the reader had not come to the stop yet."""
+        stop = ipc.encode_op_fields("stop", {"value": G.ENUMS["stop_kind"]["path_decel"]})
+        for op, frame, answer in (("traj", "TRAJ", ("ok", 1)), ("energise", "ENERGISE", ("busy", 0))):
+            with self.subTest(op):
+                rig = self.rig(leader_pose=None, energise=op == "traj")
+                link, t0 = rig.link, rig.now_s()
+                rig.raw_request(9231, op, PriorityLane._traj(self, rig) if op == "traj" else knows(rig, op))
+                self.assertTrue(link.reader.read_once(0.0))
+                self.assertIsNone(link.next_request(0.0), "nobody has looked whether something lies behind it")
+                rig.raw_request(9232, "stop", stop)
+                replies = PriorityLane._answered(self, rig, 9231, 9232)
+                rig.run_for(0.3)
+                self.assertEqual(rig.board_frames(frame, since_s=t0), [])
+                self.assertEqual(replies[9231], answer)
+                rig.raw_request(9233, op, PriorityLane._traj(self, rig) if op == "traj" else knows(rig, op))
+                self.assertTrue(link.reader.read_once(0.0))
+                self.assertFalse(link.reader.read_once(0.0))
+                self.assertEqual(link.next_request(0.0)[0], 9233, "and at once when nothing does")
+
     def test_an_energise_queued_before_a_torque_off_never_lands_after_it(self):
         rig = self.rig(leader_pose=None, energise=False)
         t0 = rig.now_s()

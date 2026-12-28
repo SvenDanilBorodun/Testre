@@ -251,6 +251,12 @@ export const LOGOUT_BLOCK_TITLES_DE = Object.freeze({
     + 'z. B. auf „Start" wechseln, dann kannst du dich abmelden.',
 });
 
+// Asked before a sign-out with unsaved work in Roboter Studio. The draft stays
+// on THIS PC and comes back after the next login here; no other PC has it.
+export const LOGOUT_UNSAVED_DE =
+  'Dein Programm im Roboter Studio hat Änderungen, die nicht gespeichert sind. '
+  + 'An einem anderen PC sind sie nicht da. Trotzdem abmelden?';
+
 /**
  * Pure decision: `'task' | 'workflow' | 'calibration' | null`.
  *

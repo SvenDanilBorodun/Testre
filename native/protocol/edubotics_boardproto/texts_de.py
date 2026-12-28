@@ -223,7 +223,7 @@ def _dfu_unconfirmed(probe_code=None, **params) -> str:
 
 
 _SENTENCES = {
-    # refusals 1–42
+    # refusals 1–43
     "torque_off": "[WARNUNG] Trajektorie verworfen: Drehmoment ist aus (Hand-Führung aktiv?).",
     "bus_fault": "[WARNUNG] Trajektorie verworfen: Servobus antwortet nicht (siehe Fehlermeldung oben).",
     "bad_mode": ("Der Roboterarm ist gerade in einer anderen Betriebsart und kann diesen Befehl jetzt nicht "
@@ -236,6 +236,8 @@ _SENTENCES = {
     "collision_latched": ("[STOPP] Nach einer Kollision bewegt sich der Arm erst wieder, wenn der Roboter neu "
                           "aktiviert wird."),
     "latched": "Der Arm hat angehalten und bewegt sich erst wieder, wenn der Roboter neu aktiviert wird.",
+    "stopped_since": ("Der Arm hat inzwischen angehalten oder ist neu gestartet. Bitte auf der Startseite „Roboter "
+                      "aktivieren“ drücken."),
     "edge": lambda offenders: _edge(offenders, self_healing=False),
     "read": lambda missing: (
         f"[FEHLER] Servo(s) {missing} antworten nicht — das Drehmoment "
@@ -379,8 +381,9 @@ _SENTENCES = {
     "idle_torque_off": ("[WARNUNG] Der Arm war fünf Minuten lang ohne Verbindung zur App und wurde deshalb "
                         "stromlos geschaltet. Er kann dabei in sich zusammengesunken sein. Zum Weitermachen den "
                         "Roboter neu aktivieren."),
-    "restart_hold": ("[WARNUNG] Die Steuerplatine des Arms ist neu gestartet. Der Arm hält seine Stellung und "
-                     "bewegt sich erst wieder, wenn er neu aktiviert wird."),
+    "restart_hold": ("[WARNUNG] Die Steuerplatine des Arms ist neu gestartet, oder ein anderes Programm hat den Arm "
+                     "eingeschaltet. Der Arm hält seine Stellung. Drücke auf der Startseite auf „Roboter aktivieren“, dann "
+                     "geht es weiter."),
     "dfu_aborted": ("Die Firmware-Aktualisierung wurde abgebrochen. Der Arm arbeitet mit der bisherigen "
                     "Firmware weiter. Bitte die Aktualisierung erneut starten."),
     "traj_aborted": ("[WARNUNG] Die Bewegung wurde abgebrochen, weil ein Teil von ihr nicht beim Roboterarm "

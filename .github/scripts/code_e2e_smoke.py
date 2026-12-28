@@ -236,7 +236,7 @@ MATRIX = {
                                      'finished', None, None, ['weiter']),
     'java_compile_symbol': ('java', _java_main('        Robot.moveAboev(null);'),
                             'error', 'Zeile 4 in Main.java: Der Java-Compiler meldet einen Fehler '
-                            '— bitte die Meldung unten lesen.', 'symbol: method moveAboev', []),
+                            '— bitte die Meldung unten lesen.', 'Symbol nicht gefunden — Symbol: Methode moveAboev', []),
     'java_log_values': ('java', _java_main('        Robot.log(java.util.List.of(1, "b"));\n'
                                            '        Robot.log(new int[] {1, 2});\n'
                                            '        Robot.log((Object) null);'),

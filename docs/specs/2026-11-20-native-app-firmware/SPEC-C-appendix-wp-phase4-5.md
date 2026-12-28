@@ -2110,7 +2110,7 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   `EDUBOTICS_ARM_TRIM` forwarding → C6-01, T16's Playwright step and T17's close guard → C4-12, T17's rest-pose
   question → C5-04, T18 and T19 → C5-05, T23 → C6-02). (Built: the kinds are what a fact is about, one row has several, and
   they come from things that ran: `kit_tier.note_what_runs` notes every function that began in the tier's process, so „live“
-  means that it ran in a lesson. Of the carried ones only C5-04's and C4-12b's are left, Appendix 2.) **A completeness fence,
+  means that it ran in a lesson. Of the carried ones only C5-04's are left, Appendix 2.) **A completeness fence,
   `::test_no_tower_piece_is_unlisted`,** fails when any of these is named by no row: (a) a file under
   `PKG/workflow/autocal/`, `PKG/workflow/{scene_fixture,fixture_guard,arm_cells,arm_model,studio_camera,calibration_preview,home_planner}.py`,
   `RAS/gui/app/{scene_split,camera_bridge,capture_clock,win_camera,tower_stop_dialog}.py`,
@@ -2260,6 +2260,11 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
 - **Built in two halves (the conductor, 2026-12-25).** C4-12a: the host, the station's half of it, RC-8, acceptance 1 to 7 and 10 to 13, with
   stand-ins for the robot's children. C4-12b, after C4-11: acceptance 8, the Playwright run, acceptance 9 with a real recording, and everything
   that needs the tower's kit.
+- **C4-12b as built (2026-12-25; `.claude/rules/native-phase4-lessons.md`).** „The fake link“ of acceptance 6, 8 and 9 is spec B's soft board
+  with its simulated servos behind the real arm link, and the arm is asked, not the page. The V1 records since C5-01, from a simulated
+  leader on a line of its own; the page has no switch for it before C5-02, so acceptance 6 and 9 borrow that from `native/tests/tools/lesson_leader.py`;
+  `test_phase4_doubles.py` is red on the day it comes.
+  „This keeps React unchanged“ held for C4-12a; the lessons found sentences that were not true, and those changed (Appendix 2, T16 and T17).
 - **The window is our own, with WebView2 through its COM interface (`docs/decisions/D-20261225-window-through-com.md`; the C# trial the owner approved
   ran as one of three candidates, run 51690425697).** Where this package's text said pywebview, `webview2_native.py`, `load_html`, `requirements-host`
   or `edubotics-host:` links, C4-12a corrected it below; the rules are `.claude/rules/native-host.md`.
@@ -2429,7 +2434,8 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   same crash is what a dead browser is already: a window that comes back while the robot goes on.
 - **Its place.** After C4-12b and C5-04, which both change `host.py`, and before C7-01, whose launcher waits for a process and reads its exit code: that process stays the HOST.
 - **Summary.** The nine calls `host.py`'s docstring lists and the events the window tells its listener go over the pipe there is (`edubotics_proc.channel`, JSON lines), the window
-  started by `spawn_child`, WITH a kill-on-close job: it has nothing to save. One new file for the window's `__main__`, one class in the host that has the nine calls and writes them on
+  started by `spawn_child`, WITH a kill-on-close job: it has nothing to save. That job also holds it to normal priority, and `jobs.hold_to`, which C4-12b needs
+  because nobody starts the browser there, goes. One new file for the window's `__main__`, one class in the host that has the nine calls and writes them on
   the pipe; `app_window.py` and the glue stay as they are. `machine.py` gets one event, „the window is gone“, which counts among the broken pages (`WINDOWS_MAX`
   in `WINDOWS_WITHIN_S`, then the student's word, for which a box is left, since no panel is). The one-time key goes over the pipe, never in `argv`. The answer to a second start
   (`SHOWN` / `CLOSING`) is given by the window, so it is told when the host begins to close. The mutex and `host.lock` stay the host's. A window whose message loop hangs can be ended and
@@ -2814,6 +2820,13 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C5-02 — Teleop is a state: activation `home → sync → teleop`, the gates re-keyed, link loss
+**The gap in the leader's rows (B11, 2026-12-27) is known, tested, and has no rule.** When the rows pause and come again the follower
+goes to the new one at once: 33° after 0.3 s, 72° after 0.8 s (simulated); from 1 s on the board ends the teleoperation. The owner
+decided „executed as is" (PLAN §2.4), and a limit would end a lesson at every short stand-still. What counts is the arm link's own gap,
+for it reads the leader in a process of its own at high priority, and the robot tier's stand-stills are not in it: 10 ms apart, 27 ms at
+most for 99 of 100, 30 ms at the longest beside other suites on a Mac; not measured on a school PC. The owner says before a release
+with teleoperation whether it stays so. `teleop_on()` names the `stops` of the reading the activation judged, like every order
+(appendix protocol §2), and `stopped_since` there is a start that was overtaken, not a fault of the leader.
 **„Leader prüfen“ (E2E-20, 2026-12-15; owner O4 Q3, `LEADER-DESIGN-O4.md` §6.6) is in this package:** a read-only
 check on the System page with the leader in its printed holder: PREPARE's reads (the fingerprint and one sample;
 no motion, nothing written), the mapped pose compared with HOME at 0.05 rad per joint, B11's provisioning record
@@ -2995,6 +3008,11 @@ as data; the three German sentences of §6.6. No calibration step for students.
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C5-04 — The orderly end: glide to the rest pose, then torque off; and the end with a dead robot tier
+- **From C4-12b (2026-12-25): the sentences that change with it.** Until here „Stoppen“, the reset and the X leave the arm's power as it is, and
+  the page says so: `towerHintCopy.js::STATION_STOP_BACK_DE`, `STATION_STOP_UNKNOWN_DE`, `STATION_STOP_FORWARD_DE`,
+  `armFallsCopy.js::STATION_RESET_DE`, `StationCloseGuard.jsx::CLOSE_DE`. Once the torque goes off at the press they are wrong. The lessons'
+  `stops` (`native/tests/e2e/phase4.spec.mjs`) asks the servos for it and is red then; `everySentenceIsTrue.test.jsx` has each sentence's
+  condition (`letGo`, `motorsOff`).
 - **Summary.**
   **The rest pose (owner R9, F-23; its placement amended by OQ-C6 — revision 7, owner answers 2026-12-06).** Add
   `REST_POSE = {'v1': (…)}` BELOW the fixture contract block in `scene_fixture.py`, in a section of its own after

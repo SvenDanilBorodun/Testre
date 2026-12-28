@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-28",
+ "reason": "C7-01: the libraries inside the interpreter bring their licence texts",
+ "changes": [
+  ".claude/rules/licensing.md: paths added ['native/packaging/python-*-licenses.rst']",
+  ".claude/rules/licensing.md: mentions added ['native/packaging/python.pin']",
+  ".claude/rules/licensing.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

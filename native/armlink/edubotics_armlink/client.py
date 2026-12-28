@@ -31,6 +31,11 @@ the engine's ordinary callback groups, never on the heartbeat's. Callbacks (``on
 ``on_health``, ``on_event``, ``on_link_state``, ``on_teleop_state``, ``on_currents``) run on the client's reader thread and must
 not block; an exception in one is logged and swallowed.
 
+**The stops an order knows of.** ``FollowerSample.stops`` is the board's count of its own stops. Whoever judges a reading and
+then asks for power, motion or a cleared latch hands in that reading's number as ``stops``: the board does none of it once
+it has stopped or started since (``stopped_since``). Without one a request names the newest sample's, which is right for a
+bench program that judges and asks in one thread, and for nobody else.
+
 **The firmware update** (``firmware_update``, B10) is many requests, one after the other, on its caller's thread; heartbeats,
 setpoints and stops go on beside it.
 
@@ -110,6 +115,7 @@ class FollowerSample(NamedTuple):
     missed_mask: int
     last_cmd_id: int
     queue_free: int
+    stops: int
 
 
 class LeaderSample(NamedTuple):
@@ -238,6 +244,7 @@ class ArmLinkClient:
         self._queue = collections.deque()
         self._replies = {}
         self._abandoned = set()
+        self._stops = 0                             # the newest sample's
         self._hello_ack = None
         self._next_req = 1
         self._hb_seq = 0
@@ -411,11 +418,12 @@ class ArmLinkClient:
                 self._hello_ack = f
                 self._cond.notify_all()
         elif name == "I_FOLLOWER":
+            self._stops = f["stops"]
             self._call(self.on_follower, FollowerSample(
                 f["board_us"], f["arrival_mono_ns"], f["boot_id"], f["cycle"], f["kernel_state"], f["mode"],
                 f["torque_mask"], f["latch_mask"], f["flags"], tuple(f["q"]), tuple(f["dq"]), tuple(f["load_frac"]),
                 tuple(f["goal_tick"]), tuple(f["goal_q"]), tuple(f["status"]), f["missed_mask"], f["last_cmd_id"],
-                f["queue_free"]))
+                f["queue_free"], f["stops"]))
         elif name == "I_LEADER":
             self._call(self.on_leader, LeaderSample(
                 f["request_mono_ns"], f["arrival_mono_ns"], f["seq"], f["ok_mask"], tuple(f["leader_tick"]),
@@ -464,12 +472,15 @@ class ArmLinkClient:
                 self.pump_io()
         return True
 
-    def _request(self, op: str, payload: bytes = b"", timeout_s: Optional[float] = None):
-        """``(code name, detail, op payload, sentence params)`` of one request (``REQUEST_TIMEOUT_S`` by default)."""
+    def _request(self, op: str, payload: bytes = b"", timeout_s: Optional[float] = None, unless=None):
+        """``(code name, detail, op payload, sentence params)`` of one request (``REQUEST_TIMEOUT_S`` by default). ``unless()`` is asked
+        in the very step that gives the request its place in the pipe, and a yes keeps it out."""
         timeout_s = REQUEST_TIMEOUT_S if timeout_s is None else timeout_s
         if self._gone:
             return "armlink_gone", 0, b"", {}
         with self._cond:
+            if unless is not None and unless():
+                return "ok", SUPERSEDED_DETAIL, b"", {}
             req = self._next_req
             self._next_req = self._next_req % 0xFFFFFFFF + 1
             self._queue.append(ipc.encode("I_REQUEST", {"req": req, "op": ipc.OPS[op], "op_payload": payload}))
@@ -486,8 +497,8 @@ class ArmLinkClient:
         code, detail, tail = reply
         return _CODE_NAME.get(code, str(code)), detail, tail, None
 
-    def _result(self, op: str, payload: bytes = b"", fixed_size: int = 0) -> Result:
-        code, detail, tail, params = self._request(op, payload)
+    def _result(self, op: str, payload: bytes = b"", fixed_size: int = 0, unless=None) -> Result:
+        code, detail, tail, params = self._request(op, payload, unless=unless)
         if params is None:
             params = ipc.split_params(tail[fixed_size:])
         return Result(code == "ok", code, detail, sentence(code, params))
@@ -510,35 +521,44 @@ class ArmLinkClient:
             return Result(False, "ipc_version", self._hello_ack["ipc_version"], sentence("ipc_version"))
         return Result(True, "ok")
 
-    def energise(self) -> Result:
-        return self._result("energise")
+    def _knew(self, stops: Optional[int]) -> int:
+        return self._stops if stops is None else stops
+
+    def energise(self, stops: Optional[int] = None, unless=None) -> Result:
+        """``unless()``: somebody has let go of the arm since the caller looked. The board's ``stops`` do not tell of an „off“, and the arm link
+        keeps a torque-on from landing behind one only when it was asked for before it: so the caller is asked here, in the step
+        that gives the two their order. A yes is ``ok`` with ``SUPERSEDED_DETAIL``, and nothing was sent. It must not wait."""
+        return self._result("energise", ipc.encode_op_fields("energise", {"stops": self._knew(stops)}), unless=unless)
 
     def torque_off(self, mask: int = 0x3F) -> Result:
         return self._result("torque_off", ipc.encode_op_fields("torque_off", {"value": mask}))
 
-    def traj(self, joint_names, points, *, mode: str = "replace", purpose: str = "program") -> Result:
-        """A rail message (main spec §8.3, §8.6): ``points = [(t_s, positions), …]``; ``mode`` is ``replace``."""
+    def traj(self, joint_names, points, *, mode: str = "replace", purpose: str = "program",
+             stops: Optional[int] = None, unless=None) -> Result:
+        """A rail message (main spec §8.3, §8.6): ``points = [(t_s, positions), …]``; ``mode`` is ``replace``. ``unless()`` as for
+        ``energise``: the caller has stopped this motion already. A stop overtakes only what was asked for before it."""
         if mode != "replace":
             raise ValueError("traj mode: only 'replace' (main spec §8.3, revision 9)")
         points = [(float(t), [float(v) for v in positions]) for t, positions in points]
         names = list(joint_names)
         if R.too_large(names, points) or len(names) > 255 or any(len(p) > 255 for _t, p in points):
             return Result(False, "traj_too_large", 0, sentence("traj_too_large"))
-        payload = ipc.encode_traj(names, points, 0, G.ENUMS["traj_purpose"][purpose])
-        return self._result("traj", payload)
+        payload = ipc.encode_traj(names, points, self._knew(stops), 0, G.ENUMS["traj_purpose"][purpose])
+        return self._result("traj", payload, unless=unless)
 
-    def mode(self, m: str) -> Result:
-        return self._result("mode", ipc.encode_op_fields("mode", {"value": G.ENUMS["mode"][m]}))
+    def mode(self, m: str, stops: Optional[int] = None) -> Result:
+        """``hold`` stops the arm: the board asks it for no number."""
+        return self._result("mode", ipc.encode_op_fields("mode", {"value": G.ENUMS["mode"][m], "stops": self._knew(stops)}))
 
     def stop(self, kind: str) -> Result:
         kinds = {"path": "path_decel", "hold": "hold_commanded", "hold_measured": "hold_measured"}
         return self._result("stop", ipc.encode_op_fields("stop", {"value": G.ENUMS["stop_kind"][kinds[kind]]}))
 
-    def clear_latch(self, keys) -> Result:
+    def clear_latch(self, keys, stops: Optional[int] = None) -> Result:
         mask = 0
         for key in keys:
             mask |= 1 << G.BITS["latch"][key]
-        return self._result("clear_latch", ipc.encode_op_fields("clear_latch", {"value": mask}))
+        return self._result("clear_latch", ipc.encode_op_fields("clear_latch", {"value": mask, "stops": self._knew(stops)}))
 
     def config_tighten(self, key: str, value) -> Result:
         if key == "collision_scope_add" and not isinstance(value, int):
@@ -559,8 +579,8 @@ class ArmLinkClient:
         result = Result(code == "ok", code, detail, sentence(code, ipc.split_params(rest)))
         return TeleopPrep(follower_q, leader_q, f_age, l_age, leader_ok, code, speed, result)
 
-    def teleop_on(self) -> Result:
-        return self._result("teleop_on")
+    def teleop_on(self, stops: Optional[int] = None) -> Result:
+        return self._result("teleop_on", ipc.encode_op_fields("teleop_on", {"stops": self._knew(stops)}))
 
     def teleop_off(self) -> Result:
         return self._result("teleop_off")

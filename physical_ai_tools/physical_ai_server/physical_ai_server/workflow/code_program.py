@@ -494,7 +494,7 @@ class CodeProgram:
         relayed = str(info.get('detail_line') or '') if kind == 'robot' else ''
         text = code_errors_de.sentence(
             kind, file=file, line=line, name=name, suggestion=suggestion,
-            relayed=relayed, exc_type=exc_type)
+            relayed=relayed, exc_type=exc_type, detail=str(info.get('detail_line') or ''))
         if file and line:
             try:
                 on_block_change(f'{file}:L{line}', 'error', 1.0)

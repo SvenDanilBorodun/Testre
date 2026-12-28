@@ -78,7 +78,7 @@ class Counting(unittest.TestCase):
             rows += [dict(row, t_us=row["t_us"] + 30_000_000) for row in pushed_again]
             tight = with_theta(TRUE, (60.0, 60.0, 120.0, 60.0, 60.0))
             board = [k for k, _mask in b6_fit.replay_trips(tight, rows)]
-            mine = O.trips(b6_fit.through(tight, rows), O.both_ways(tight.theta))
+            mine = O.trips(b6_fit.through(tight, rows), O.either_way(tight.theta))
             with self.subTest(seed=seed):
                 self.assertGreater(sum(k > 3000 for k in board), 20, "it trips beside lost replies, too")
                 self.assertEqual(mine, board)
@@ -120,7 +120,7 @@ class AForceAtTheClaw(unittest.TestCase):
 
 class TheThreeOthers(unittest.TestCase):
     def rules(self):
-        return {O.TODAY: O.both_ways(ALLOWED), O.EMPTY: O.both_ways(ROOM), O.DOWN: O.only_downwards(M, ROOM, GRAMS)}
+        return {O.TODAY: O.either_way(ALLOWED), O.EMPTY: O.either_way(ROOM), O.DOWN: O.only_downwards(M, ROOM, GRAMS)}
 
     def first_newton(self, rule, sign, q=b6.HOME):
         row = at(q)
@@ -148,18 +148,18 @@ class TheThreeOthers(unittest.TestCase):
     def test_how_much_earlier(self):
         """A push that grows by 2 N a second: 3.2 N are there after 1.6 s, 1.25 N 1 s earlier."""
         cycles = ramp(2.0)
-        board = O.trips(cycles, O.both_ways(ALLOWED))[0]
+        board = O.trips(cycles, O.either_way(ALLOWED))[0]
         ms, share = O.earlier(cycles, board, O.only_downwards(M, ROOM, GRAMS), model.N)
         self.assertAlmostEqual(ms, 975, delta=30)
         self.assertAlmostEqual(share, 0.44, delta=0.03, msg="15 cycles after 1.25 of 3.2 N, both: 1.53 of 3.48")
-        self.assertEqual(O.earlier(cycles, board, O.both_ways(ALLOWED), model.N), [0, 1.0], "the board's own, at the same cycle")
-        self.assertIsNone(O.earlier(cycles, board, O.both_ways([999.0] * 5), model.N))
+        self.assertEqual(O.earlier(cycles, board, O.either_way(ALLOWED), model.N), [0, 1.0], "the board's own, at the same cycle")
+        self.assertIsNone(O.earlier(cycles, board, O.either_way([999.0] * 5), model.N))
 
     def test_as_one_force_has_its_bar_from_what_nothing_touched(self):
         r = random.Random(5)
         still = [(at(POSES[k // 200 % len(POSES)], k), [r.gauss(0.0, 4.0) for _ in range(model.N)], 0x3F) for k in range(2000)]
         cycles = ramp(2.0)
-        board = O.trips(cycles, O.both_ways(ALLOWED))[0]
+        board = O.trips(cycles, O.either_way(ALLOWED))[0]
         found = O.compare(TODAYS, ROOM, [4.0] * 5, GRAMS, b6_fit.MAX_MARGIN, {"a": still}, [], {"the presses": {"one": (cycles, board)}})
         self.assertEqual(found[O.AS_ONE]["trips_untouched"], 0)
         self.assertGreater(found["one_force_bar_n"], 0.0)

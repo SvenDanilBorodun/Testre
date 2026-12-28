@@ -59,7 +59,7 @@ def synthetic(lag_s, seconds=60.0, seed=1, board_offset_us=-7_654_321, drift_ppm
         there = q(s - lag_s)
         position = tuple(round(x / spec.RAD_PER_TICK) * spec.RAD_PER_TICK for x in there)
         followers.append(FollowerSample(int(s * 1e6 * (1 + drift_ppm / 1e6)) + board_offset_us, int((s + rng.uniform(0.0004, 0.003)) * 1e9), 1, k, 0, 0, 0x3F,
-                                        0, 0, position, (0.0,) * 6, (0.0,) * 6, ticks, there, (0,) * 6, 0, 0, 0))
+                                        0, 0, position, (0.0,) * 6, (0.0,) * 6, ticks, there, (0,) * 6, 0, 0, 0, 1))
     return leaders, followers
 
 
@@ -224,7 +224,7 @@ class Noise(PairCase):
             k = max((i for i in range(max(0, c - 3), min(c + 2, 12000)) if leaders[i].arrival_mono_ns <= now * 1000), default=0)
             late += c > 5 and k != c - 1
             followers.append(FollowerSample(now, now * 1000 + 400_000, 1, c, 0, 0, 0x3F, 0, 0, (0.0,) * 6, (0.0,) * 6, (0.0,) * 6, pair.goal_of(leaders[k]),
-                                            (0.0,) * 6, (0,) * 6, 0, 0, 0))
+                                            (0.0,) * 6, (0,) * 6, 0, 0, 0, 1))
         numbers, failures, why = x12.judge(leaders, followers)
         self.assertIsNone(why)
         self.assertEqual(numbers["period_error_p99_us"], 12_000)

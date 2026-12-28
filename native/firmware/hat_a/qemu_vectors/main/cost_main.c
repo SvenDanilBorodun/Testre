@@ -130,6 +130,7 @@ static void path(uint8_t flags, uint64_t start_at, uint32_t t0)
 {
     bp_msg_t *m = message(BP_TYPE_TRAJ);
     int k, j;
+    m->u.traj.stops = g_kernel.stops;
     m->u.traj.flags = flags;
     m->u.traj.start_at_us = start_at;
     m->u.traj.n = BP_TRAJ_POINTS_MAX;
@@ -197,7 +198,11 @@ static void report(const char *name)
 static void simple(uint8_t type, int32_t value)
 {
     bp_msg_t *m = message(type);
-    if (type == BP_TYPE_MODE) m->u.mode.mode = (uint8_t)value;
+    if (type == BP_TYPE_ENERGISE) m->u.energise.stops = g_kernel.stops;
+    if (type == BP_TYPE_MODE) {
+        m->u.mode.stops = g_kernel.stops;
+        m->u.mode.mode = (uint8_t)value;
+    }
     if (type == BP_TYPE_STOP) m->u.stop.kind = (uint8_t)value;
     if (type == BP_TYPE_DIAG_STATE_RING) m->u.diag_state_ring.count = (uint16_t)value;
     if (type == BP_TYPE_CONFIG) {

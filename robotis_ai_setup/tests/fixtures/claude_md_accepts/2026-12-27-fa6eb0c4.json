@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-27",
+ "reason": "B11, the board's half: what stops the arm and what an order must know (the number stops, the silent servo, STATE's torque_mask, the board's two looks); the bench's sentence about torque_mask follows",
+ "changes": [
+  ".claude/rules/native-firmware.md: mentions added ['native/protocol/edubotics_boardproto/arm_spec_gen.py']",
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 7 added or changed (see git diff)"
+ ]
+}

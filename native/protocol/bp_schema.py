@@ -116,15 +116,18 @@ def tail(name):
     return {"name": name, "kind": "tail"}
 
 
-def ack(cls, deadline_ms, resends, plus_field=None):
-    """ACK deadline and re-send budget of a command (appendix protocol §3.4, FX-A3)."""
-    rule = {"class": cls, "deadline_ms": deadline_ms, "resends": resends}
+def ack(cls, deadline_ms, patience=2, plus_field=None):
+    """How long a command's ACK is waited for (appendix protocol §3.4, FX-A3): after ``deadline_ms`` the command is sent again, each
+    next wait is twice the last, and after ``patience`` times ``deadline_ms`` it is given up."""
+    rule = {"class": cls, "deadline_ms": deadline_ms, "patience": patience}
     if plus_field is not None:
         rule["plus_field"] = plus_field
     return rule
 
 
-RAM = ack("ram", 100, 2)          # RAM-only commands: 100 ms, re-sent at most twice
+# RAM-only commands: sent at 0, 100, 300 and 700 ms, given up after 1 s, T_LINK_US: a board that has heard nothing for that long
+# has stopped the arm by itself. Ever more rarely, since on a line that stands still every copy waits and arrives at once.
+RAM = ack("ram", 100, patience=10)
 # The two commands that check a signature. Under QEMU 1.0 to 1.9 s for a whole image (2.6 s at load 60) and 0.5 to 0.7 s for
 # the gate; nobody has timed the chip (native/bench/unmeasured.json).
 END_DEADLINE_MS = 5000
@@ -149,6 +152,13 @@ def command_id():
     """The command id a host sends: never 0 (appendix protocol §2 "cmd_id u32 ≠ 0"; FW-5) — both codecs
     refuse 0 as bad_value, so no command is ACKed and never run."""
     return f("cmd_id", "u32", nonzero=True)
+
+
+def stops():
+    """The board's count of its own stops: every latch it sets moves it, also one that is set already, and a start begins at its
+    random boot_id. STATE tells it, and whoever gives power or motion or clears a latch names the number of the reading it
+    judged. Another number, and the board does nothing (`stopped_since`; appendix protocol §2). 0 is nobody's number."""
+    return f("stops", "u32")
 
 
 SIX = 6                           # servos per arm; joint order joint1..joint5, claw
@@ -216,10 +226,11 @@ MESSAGES = [
     ], frozen="B01"),
 
     # §3.2 torque and motion
-    msg(0x04, "ENERGISE", "H2B", "F", [command_id()], ack_rule=RAM),
+    msg(0x04, "ENERGISE", "H2B", "F", [command_id(), stops()], ack_rule=RAM),
     msg(0x05, "TORQUE_OFF", "H2B", "F", [command_id(), f("mask", "u8"), f("reserved", "u8")], ack_rule=RAM),
     msg(0x07, "TRAJ", "H2B", "V", [
         command_id(),
+        stops(),
         f("flags", "u8"),
         f("purpose", "u8"),
         f("start_at_us", "u64"),
@@ -232,9 +243,9 @@ MESSAGES = [
         f("v_ff", "i16", SIX),
         f("span_us", "u32"),
     ]),
-    msg(0x09, "MODE", "H2B", "F", [command_id(), f("mode", "u8"), f("reserved", "u8")], ack_rule=RAM),
+    msg(0x09, "MODE", "H2B", "F", [command_id(), stops(), f("mode", "u8"), f("reserved", "u8")], ack_rule=RAM),
     msg(0x0A, "STOP", "H2B", "F", [command_id(), f("kind", "u8"), f("reserved", "u8")], ack_rule=RAM),
-    msg(0x0B, "CLEAR_LATCH", "H2B", "F", [command_id(), f("mask", "u16")], ack_rule=RAM),
+    msg(0x0B, "CLEAR_LATCH", "H2B", "F", [command_id(), stops(), f("mask", "u16")], ack_rule=RAM),
     msg(0x0C, "CONFIG", "H2B", "F", [
         command_id(), f("key", "u8"), f("reserved", "u8"), f("value", "i32"),
     ], ack_rule=RAM),
@@ -247,6 +258,7 @@ MESSAGES = [
         f("mode", "u8"),
         f("torque_mask", "u8"),
         f("latch_mask", "u16"),
+        stops(),
         f("flags", "u8"),
         f("missed_mask", "u8"),
         f("last_cmd_id", "u32"),
@@ -301,18 +313,18 @@ MESSAGES = [
     ]),
 
     # §3.5 provisioning passthrough
-    msg(0x10, "PROV_CHALLENGE", "H2B", "F", [command_id()], ack_rule=ack("flash", 1000, 1)),
+    msg(0x10, "PROV_CHALLENGE", "H2B", "F", [command_id()], ack_rule=ack("flash", 1000)),
     msg(0x50, "PROV_CHALLENGE_ACK", "B2H", "F", [
         cmd_id(), raw("nonce", 32), raw("mac", 6), f("counter", "u32"), f("expires_in_ms", "u16"),
     ]),
-    msg(0x11, "PROV_UNLOCK", "H2B", "F", [command_id(), raw("sig", 64)], ack_rule=ack("flash", UNLOCK_DEADLINE_MS, 1)),
+    msg(0x11, "PROV_UNLOCK", "H2B", "F", [command_id(), raw("sig", 64)], ack_rule=ack("flash", UNLOCK_DEADLINE_MS)),
     msg(0x12, "PASSTHROUGH", "H2B", "V", [
         command_id(),
         f("timeout_ms", "u16"),
         f("expected_replies", "u8"),
         f("pkt_len", "u8"),
         var("pkt", "pkt_len", 0, 250, raw("byte")),
-    ], ack_rule=ack("passthrough", 100, 1, plus_field="timeout_ms")),
+    ], ack_rule=ack("passthrough", 100, plus_field="timeout_ms")),
     msg(0x52, "PASSTHROUGH_REPLY", "B2H", "V", [
         cmd_id(),
         f("n_replies", "u8"),
@@ -325,18 +337,18 @@ MESSAGES = [
     # §3.6 update (frozen after the P7 bench, B10)
     msg(0x20, "DFU_BEGIN", "H2B", "F", [
         command_id(), f("size", "u32"), raw("sha256", 32), f("build_number", "u32"),
-    ], ack_rule=ack("flash", 5000, 1), frozen="P7"),
+    ], ack_rule=ack("flash", 5000), frozen="P7"),
     msg(0x21, "DFU_DATA", "H2B", "V", [
         command_id(),
         f("offset", "u32", multiple_of=512),
         f("len", "u16"),
         var("data", "len", 1, 512, raw("byte")),
-    ], ack_rule=ack("flash", 2000, 1), frozen="P7"),     # the first chunk erases two sectors, 400 ms each by the datasheet
-    msg(0x22, "DFU_END", "H2B", "F", [command_id()], ack_rule=ack("flash", END_DEADLINE_MS, 1), frozen="P7"),
+    ], ack_rule=ack("flash", 2000), frozen="P7"),     # the first chunk erases two sectors, 400 ms each by the datasheet
+    msg(0x22, "DFU_END", "H2B", "F", [command_id()], ack_rule=ack("flash", END_DEADLINE_MS), frozen="P7"),
     # an image on trial is let go in the flash before the ACK (core/dfu.h, bp_dfu_let_go)
-    msg(0x23, "REBOOT", "H2B", "F", [command_id()], ack_rule=ack("flash", 1000, 1), frozen="P7"),
+    msg(0x23, "REBOOT", "H2B", "F", [command_id()], ack_rule=ack("flash", 1000), frozen="P7"),
     msg(0x24, "DFU_CONFIRM", "H2B", "F", [command_id(), f("build_number", "u32")],
-        ack_rule=ack("flash", 1000, 1), frozen="P7"),
+        ack_rule=ack("flash", 1000), frozen="P7"),
 
     # §3.7 diagnostics
     msg(0x30, "DIAG_BUS_TIMING", "H2B", "F", [
@@ -403,6 +415,7 @@ MESSAGES = [
         f("mode", "u8"),
         f("torque_mask", "u8"),
         f("latch_mask", "u16"),
+        stops(),
         f("flags", "u8"),
         f("missed_mask", "u8"),
         f("last_cmd_id", "u32"),
@@ -536,7 +549,7 @@ CODES = [
     (29, "not_in_variant"), (30, "executing"), (31, "app_too_old"), (32, "firmware_too_old"),
     (33, "torque_off_failed"), (34, "link_stale"), (35, "stop_key_held"), (36, "dfu_rejected"),
     (37, "wrong_variant"), (38, "update_only_session"), (39, "challenge_expired"), (40, "dfu_unconfirmed"),
-    (41, "dfu_image"), (42, "dfu_flash"),
+    (41, "dfu_image"), (42, "dfu_flash"), (43, "stopped_since"),
     # arm-link refusals 50–99
     (50, "non_finite"), (51, "teleop_not_synced"), (52, "leader_absent"), (53, "leader_fingerprint"),
     (54, "leader_torqued"), (55, "engine_silent"), (56, "port_busy"), (57, "no_board"),

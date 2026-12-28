@@ -249,12 +249,11 @@ def js_text(source: str, name: str) -> str:
 def _of_the_page() -> dict:
     guard = (REACT / "StationCloseGuard.jsx").read_text("utf-8")
     falls = (REACT / "ArmFalls" / "armFallsCopy.js").read_text("utf-8")
-    tower = (REACT / "TowerHint" / "towerHintCopy.js").read_text("utf-8")
     station = (REACT / "System" / "stationModel.js").read_text("utf-8")
     title, anyway, refused = js_text(falls, "STATION_ARM_TITLE_DE"), js_text(guard, "anyway"), js_text(guard, "refusedTitle")
     return {"silent": sentences(js_text(falls, "STATION_SILENT_ARM_DE"))} | {phase: [above, *sentences(below), *buttons] for phase, above, below, buttons in (
         ("running", title, js_text(guard, "running"), [anyway]), ("rest", title, js_text(falls, "STATION_ARM_DE"), [anyway]),
-        ("tower", js_text(tower, "TOWER_HINT_STOP_TITLE_DE"), js_text(tower, "TOWER_HINT_STOP_DE"), [js_text(tower, "TOWER_STOP_ANYWAY_DE")]),
+        ("tower", title, js_text(guard, "running") + " " + js_text(guard, "back"), [anyway]),        # the robot says that the arm would fall back
         ("closing", js_text(guard, "title"), js_text(guard, "closing"), []),
         ("refused", refused, js_text(guard, "refused"), [anyway]), ("unanswered", refused, js_text(station, "unreachable"), [anyway]))}
 
@@ -287,10 +286,6 @@ def on_the_screen(world: World, screen: m.Screen) -> list:
 
 def _trouble(name: str):
     return lambda look: look.w.trouble == name
-
-
-def _the_tower(look: "Look") -> bool:
-    return look.w.guard == "tower"
 
 
 def _hopeless(look: Look) -> bool:
@@ -358,7 +353,9 @@ SENTENCES = {
     # ── the browser ──
     "EduBotics braucht die „Microsoft Edge WebView2 Runtime“.": _trouble("webview2 missing"),
     "Sie fehlt auf diesem PC oder ist gesperrt.": _trouble("webview2 missing"),
-    "Bitte die IT bitten, sie zu installieren.": _trouble("webview2 missing"),
+    "Bitte im Browser nach „WebView2 Runtime herunterladen“ suchen, auf der Seite von Microsoft den „Evergreen Bootstrapper“ herunterladen und öffnen "
+    "und danach hier auf „Erneut versuchen“ klicken.": _trouble("webview2 missing"),
+    "Wer auf diesem PC nichts installieren darf, bittet die IT darum.": _trouble("webview2 missing"),
     "Die „Microsoft Edge WebView2 Runtime“ auf diesem PC ist zu alt.": _trouble("webview2 too old"),
     "Bitte die IT bitten, sie zu aktualisieren.": _trouble("webview2 too old"),
     "Die „Microsoft Edge WebView2 Runtime“ auf diesem PC antwortet nicht.": _trouble("webview2 silent"),
@@ -384,11 +381,9 @@ SENTENCES = {
     "EduBotics antwortet nicht mehr.": lambda look: look.w.guard == "silent",
     "EduBotics antwortet gerade nicht.": lambda look: look.w.guard == "unanswered",
     "Bitte kurz warten und noch einmal versuchen.": lambda look: look.w.guard == "unanswered",
-    # „Stoppen“'s own question, whose verdict is the robot's (``stopNeedsTowerWarning``)
-    "Achtung: Beim Stoppen wird der Arm weich": _the_tower, "Beim Stoppen wird der Arm weich.": _the_tower,
-    "Aus dieser Lage würde er nach hinten zum Kameraturm fallen.": _the_tower,
-    "Fahre ihn zuerst auf der Startseite mit „Grundstellung erneut anfahren“ in die Grundstellung oder halte ihn beim Stoppen fest.": _the_tower,
-    "Trotzdem stoppen": _the_tower,
+    # which word of the robot's it follows: ``everySentenceIsTrue.test.jsx``
+    "Aus dieser Lage würde er nach hinten zum Kameraturm fallen: Bring ihn vorher auf der Startseite nach vorne oder halte ihn fest, sobald "
+    "EduBotics beendet ist.": lambda look: look.w.guard == "tower" and look.w.ours and look.w.used,
     # ── the buttons: one that is there does something anybody can see (the walk presses each of them) ──
     "Erneut versuchen": lambda look: True,
     "Mit neuem Anschluss starten": lambda look: look.w.refused is not None and any("new_port" in str(each) for each in look.does(m.NEW_PORT)),
@@ -407,7 +402,12 @@ BOXES = {
     "NO_WINDOW_DE": ("Windows gives no window", "test_a_pc_without_a_window_says_one_sentence_in_a_box"),
     "LINK_BLOCKED_DE": ("Windows opened nothing for it", "test_a_link_never_holds_the_window_and_a_failure_is_said"),
     "LOGOFF_DE": ("a station of ours is told to end; what it saves nobody knows", "test_a_logoff_is_let_through_and_waited_for_and_a_setup_program_is_not"),
+    "SAC_BLOCKS_PILOT_DE": ("nobody signed this build, and Windows says that Smart App Control is on or may switch itself on",
+                            "test_an_unsigned_app_starts_nothing_where_smart_app_control_would_stop_it"),
 }
+# What the window never says: the self-test's words, and the launcher's (C7-01). ``test_selftest.py`` and ``test_launcher.py`` hold them.
+SELFTEST = {"IN_ORDER_DE", "WORKS_DE", "NOT_STARTED_DE", "APP_RUNS_DE", "NO_DESKTOP_DE", "PROGRAMS_SILENT_DE", "INSTALL_DAMAGED_DE", "POLICY_BLOCK_DE",
+            "VANISHED_DE", "APP_GONE_DE", "CHECK_BEGINS_DE"}
 
 
 def what_is_not_true(look: Look, screen: m.Screen) -> list:

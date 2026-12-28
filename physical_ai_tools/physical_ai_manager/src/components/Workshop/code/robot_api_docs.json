@@ -21,6 +21,25 @@
       "example_java": "Robot.home();"
     },
     {
+      "name": "clear_view",
+      "java_name": "clearView",
+      "block_type": "edubotics_clear_view",
+      "table": "statement",
+      "returns": "none",
+      "doc_de": "Fährt den Arm aus dem Bild der Turm-Kamera; der Greifer bleibt, wie er ist. Sonst verdeckt der Arm einen Teil der Matte, und was dort liegt, sieht der Roboter nicht. Am besten direkt vor sees, count, find oder grasp.",
+      "params": [],
+      "signature_py": "robot.clear_view()",
+      "signatures_java": [
+        "void Robot.clearView()"
+      ],
+      "example": {
+        "args": [],
+        "var": null
+      },
+      "example_py": "robot.clear_view()",
+      "example_java": "Robot.clearView();"
+    },
+    {
       "name": "open_gripper",
       "java_name": "openGripper",
       "block_type": "edubotics_open_gripper",
@@ -362,7 +381,7 @@
       "block_type": "edubotics_grasp_object",
       "table": "statement",
       "returns": "none",
-      "doc_de": "Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, schließen, prüfen. Ist keines zu sehen, wird gewartet, bis eines zu sehen ist — so lange geht das Programm hier nicht weiter; Stopp beendet das Warten (im Simulator wird nicht gewartet).",
+      "doc_de": "Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, schließen, prüfen. Ist keines zu sehen, wird gewartet, bis eines still im Greifbereich liegt — so lange geht das Programm hier nicht weiter; Stopp beendet das Warten (im Simulator wird nicht gewartet).",
       "params": [
         {
           "name": "obj",

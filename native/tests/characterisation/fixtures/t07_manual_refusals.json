@@ -1,0 +1,150 @@
+{
+ "case": "t07_manual_refusals",
+ "image": {
+  "ref": "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "id": "sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "repo_digests": [
+   "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c"
+  ]
+ },
+ "recorded_by": "native/tests/characterisation/transcripts.py --record",
+ "ros_packages": [
+  "ros-jazzy-rcl 9.2.7-1noble.20250623.171853",
+  "ros-jazzy-rclpy 7.1.4-1noble.20250623.172252",
+  "ros-jazzy-rosbridge-library 2.4.2-1noble.20260126.182733",
+  "ros-jazzy-rosbridge-server 2.4.2-1noble.20260126.202430",
+  "ros-jazzy-web-video-server 2.1.1-1noble.20260126.190945"
+ ],
+ "recorded_on": {
+  "machine": "arm64",
+  "system": "Darwin",
+  "amd64_emulated": true
+ },
+ "observation": {
+  "answers": [
+   [
+    "a leader's take",
+    {
+     "op": "service_response",
+     "service": "/workshop/record",
+     "values": {
+      "success": false,
+      "sample_count": 0,
+      "duration_s": 0.0,
+      "points_json": "",
+      "message": "Dieser Roboter hat keinen Leader-Arm."
+     },
+     "result": true,
+     "id": "call-1"
+    }
+   ],
+   [
+    "an unknown action",
+    {
+     "op": "service_response",
+     "service": "/workshop/record",
+     "values": {
+      "success": false,
+      "sample_count": 0,
+      "duration_s": 0.0,
+      "points_json": "",
+      "message": "Unbekannte Aufnahme-Aktion."
+     },
+     "result": true,
+     "id": "call-2"
+    }
+   ],
+   [
+    "a pose nobody knows",
+    {
+     "op": "service_response",
+     "service": "/workshop/capture_pose",
+     "values": {
+      "success": false,
+      "world_x": 0.0,
+      "world_y": 0.0,
+      "world_z": 0.0,
+      "message": "Aktuelle Position ist unbekannt \u2014 bitte den Roboter bewegen und erneut versuchen.",
+      "joint_positions": [],
+      "joint_names": []
+     },
+     "result": true,
+     "id": "call-3"
+    }
+   ],
+   [
+    "a playback of nothing",
+    {
+     "op": "service_response",
+     "service": "/workshop/replay",
+     "values": {
+      "success": false,
+      "message": "Keine Aufnahme angegeben."
+     },
+     "result": true,
+     "id": "call-4"
+    }
+   ],
+   [
+    "a playback of a ruin",
+    {
+     "op": "service_response",
+     "service": "/workshop/replay",
+     "values": {
+      "success": false,
+      "message": "Aufnahme-Daten sind ung\u00fcltig."
+     },
+     "result": true,
+     "id": "call-5"
+    }
+   ],
+   [
+    "the arm let go",
+    {
+     "op": "service_response",
+     "service": "/workshop/hand_guide",
+     "values": {
+      "success": false,
+      "message": "Arm konnte nicht freigeschaltet werden \u2014 bitte die Umgebung neu starten."
+     },
+     "result": true,
+     "id": "call-6"
+    }
+   ],
+   [
+    "a jog out of range",
+    {
+     "op": "service_response",
+     "service": "/workshop/jog",
+     "values": {
+      "success": false,
+      "joints": [],
+      "world_x": 0.0,
+      "world_y": 0.0,
+      "world_z": 0.0,
+      "message": "Arm konnte nicht verriegelt werden \u2014 bitte die Umgebung neu starten."
+     },
+     "result": true,
+     "id": "call-7"
+    }
+   ],
+   [
+    "the way home",
+    {
+     "op": "service_response",
+     "service": "/workshop/jog",
+     "values": {
+      "success": false,
+      "joints": [],
+      "world_x": 0.0,
+      "world_y": 0.0,
+      "world_z": 0.0,
+      "message": "Arm konnte nicht verriegelt werden \u2014 bitte die Umgebung neu starten."
+     },
+     "result": true,
+     "id": "call-8"
+    }
+   ]
+  ]
+ }
+}

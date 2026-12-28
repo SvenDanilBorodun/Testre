@@ -91,12 +91,15 @@ class Served:
         self.url = "socket://127.0.0.1:%d" % self.server.getsockname()[1]
         self.server.settimeout(0)
         self.stopping = False
+        self.stood_still_s = 0.0                 # the longest its thread had no turn: a real board stops for no computer
         self.thread = threading.Thread(target=self._serve, name="served-board")
         self.thread.start()
 
     def _serve(self):
-        host = None
+        host, turn = None, time.monotonic()
         while not self.stopping:
+            turn, before = time.monotonic(), turn
+            self.stood_still_s = max(self.stood_still_s, turn - before)
             data = self.port.read(65536)
             try:
                 if host is None:
@@ -199,12 +202,12 @@ class B4(BenchCase):
             "    bp_exec_note(&k->exec, k->goal, k->board_us);\n")], "changed after the hold"),
         "it lets a joint go": ("glide:suspend-2.0", [("kernel.c",
             "        path_decel(k);\n        event(k, BP_CODE_LINK_LOST",
-            "        path_decel(k);\n        k->torque_mask = 0x3E;\n        event(k, BP_CODE_LINK_LOST")], "a servo let go"),
+            "        path_decel(k);\n        { uint8_t unknown; k->torque_mask = 0x3E; (void)torque_off(k, 1u, &unknown); }\n        event(k, BP_CODE_LINK_LOST")], "a servo let go"),
         "it takes a motion under the latch": ("glide:suspend-2.0", [("kernel.c",
             "    if (k->latch & L_DEFINED) return BP_CODE_LATCHED;\n", "")], "before the latch was cleared"),
         "a silent host slows the path": ("glide:suspend-0.5", [("kernel.c",
-            "        uint8_t f = bp_exec_cycle(&k->exec, k->board_us, g);\n",
-            "        uint8_t f = bp_exec_cycle(&k->exec, k->board_us -\n"
+            "    if (moving_state(k->state)) f = bp_exec_cycle(&k->exec, k->board_us, g);\n",
+            "    if (moving_state(k->state)) f = bp_exec_cycle(&k->exec, k->board_us -\n"
             "            (k->board_us - k->watch.last_hb_us > 200000 ? 20000 : 0), g);\n")], "beside the path"),
         "SETPOINT gives up without rows": ("setpoint", [("kernel.c", "    } else if (stream && k->state == S_TELEOP) {",
             "    } else if (stream && mode_state(k->state)) {")], "left SETPOINT"),
@@ -421,11 +424,15 @@ class Killed(BenchCase):
     """B4's killed host for real: a process of its own drives the soft board over a socket, on the wall clock, and is killed. What is judged is the
     board's own clock, so it holds on a busy computer as it does on a quiet one: the program's rule, and no allowance of the test's."""
 
-    def kill(self, *args, **kw):
-        """``once`` until this computer did not hang through it: that costs the program's case its verdict, as it must."""
+    SILENT_S = hat_arm.HatArm.state.__defaults__[0] / 2      # half of what the program waits for a word of the board
+
+    def kill(self, *args, verdict=True, **kw):
+        """``once`` until this computer did not hang through it: that costs the program's case its verdict, as it must (``verdict=False``: a case that has
+        none on a quiet computer either). And until the board spoke all the while: it is a thread of this process, and one without a turn is a board that
+        sends nothing, which the program rightly calls a failure."""
         for _ in range(6):
             ended, summary = self.once(*args, **kw)
-            if not summary["not_measured"]:
+            if self.board_stood_still_s < self.SILENT_S and not (verdict and summary["not_measured"]):
                 break
         return ended, summary
 
@@ -460,6 +467,7 @@ class Killed(BenchCase):
         with gzip.open(os.path.join(the_record(records), "raw", "ring.csv.gz"), "rt", encoding="utf-8") as fh:
             rows = list(csv.DictReader(fh))
         served.close()
+        self.board_stood_still_s = served.stood_still_s
         self.memory = [(int(r["board_us"]) // 1000, r["kernel_state"], r["goal_tick_id1"], r["pos_tick_id1"]) for r in rows[::10]]
         return (code, doc["verdict_by_script"]), doc["summary"]
 
@@ -478,7 +486,7 @@ class Killed(BenchCase):
                 self.assertIn("after the last word the board heard", " ".join(summary["failures"]))
 
     def test_a_host_that_never_sees_its_heartbeat_taken_is_no_verdict(self):
-        ended, summary = self.kill(150, seen_s=0.0)
+        ended, summary = self.kill(150, seen_s=0.0, verdict=False)
         self.assertEqual((ended, summary["failures"], summary["not_measured"]), ((0, "no_bar"), [], ["glide:kill"]))
         self.assertIn("the board did not show", summary["not_run"]["glide:kill"])
 

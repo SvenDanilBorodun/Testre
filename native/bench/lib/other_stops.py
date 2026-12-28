@@ -83,7 +83,7 @@ def pulls(row):
     return _pulls(tuple(row[f"pos{j}"] for j in range(1, 7)))
 
 
-def both_ways(allowed):
+def either_way(allowed):
     """Today's rule, with these allowances (load units, joints 1 to 5)."""
     return lambda row, residuals: [None if r is None else rests(row, j) and abs(r) >= allowed[j] for j, r in enumerate(residuals)]
 
@@ -156,7 +156,7 @@ def rules(m, room, noise, grams, untouched, margin):
     def as_one(row, residuals):
         value = one(row, residuals)
         return [None if value is None else value > bar]
-    return {TODAY: (both_ways(m.theta), model.N), EMPTY: (both_ways(room), model.N), DOWN: (only_downwards(m, room, grams), model.N), AS_ONE: (as_one, 1)}, bar
+    return {TODAY: (either_way(m.theta), model.N), EMPTY: (either_way(room), model.N), DOWN: (only_downwards(m, room, grams), model.N), AS_ONE: (as_one, 1)}, bar
 
 
 def earlier(cycles, at, rule, channels):

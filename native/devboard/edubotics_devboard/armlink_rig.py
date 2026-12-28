@@ -87,6 +87,7 @@ class RailRig:
             raise RuntimeError(f"the soft board refused the session: {result.code}")
         self._next_hb = None
         self.heartbeat()
+        self.run_until(lambda: self.states)            # an order names the stops a reading told of
         if torque_on:
             done = self.command("ENERGISE")
             if done.code != "ok":

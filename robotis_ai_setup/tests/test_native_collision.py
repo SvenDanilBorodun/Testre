@@ -19,7 +19,8 @@ contact trips at cycle 15 ± 1 in TELEOP and, only when CONFIG adds them, in SET
 go missing (each trial equal to the reference's) and after a mode's or a path's end until the arm rests
 (``PathEnd``, owner decision 2026-12-14); the trip freezes the source, holds in place, once more at +0.35 s,
 latches ``COLLISION`` and raises ``collision`` with the joints and residuals; the settle window follows
-ENERGISE, a mode entry and CLEAR_LATCH.
+ENERGISE, a mode entry and CLEAR_LATCH. A trip is one of the board's counted stops (``ACollisionIsAStop``): no order from before
+it is done.
 """
 
 from __future__ import annotations
@@ -752,6 +753,7 @@ print(json.dumps(out))
 
 # ── the kernel's stop on the soft board ─────────────────────────────────────
 from test_native_kernel_scenarios import KernelCase, first_state_with, stream  # noqa: E402
+from test_native_kernel_stops import ORDERS  # noqa: E402
 
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.rig import HOME  # noqa: E402
@@ -822,6 +824,23 @@ class CollisionCase(KernelCase):
                               points=[{"t_us": 0, "tick": list(HOME)}, {"t_us": span_us, "tick": list(HOME)}]), "ok")
         r.run_us(SETTLE_US + 100_000)
         self.assertEqual(r.state, "moving")
+        return r
+
+    def latch_then_contact(self, cause, defines=()):
+        """TELEOP at HOME pressed on joint 2 while ``cause`` ends it: the stop key pressed with the contact, or the
+        contact beginning 50 ms before the silent stream times out (TELEOP_LOST). The rig."""
+        r = self.held(1, defines=defines)
+        if cause == "stop_key":
+            r.bus.set_external_load(2, CONTACT)
+            r.sb.io0_low = True
+            stream(r, HOME, 600_000)
+            r.sb.io0_low = False
+            r.cycles(5)
+        else:
+            r.setpoint(HOME)                                # the stream's last frame
+            r.run_us(spec.T_STREAM_US - 50_000)
+            r.bus.set_external_load(2, CONTACT)
+            r.run_us(1_000_000)                             # TELEOP_LOST 50 ms in, the rest of the count in the tail
         return r
 
     def press(self, r, sid=2, permille=CONTACT, run_us=600_000, q=HOME):
@@ -1541,23 +1560,6 @@ class PathEnd(CollisionCase):
                 self.assertGreaterEqual(armed[-1]["board_us"] - ended, TAIL_REST_US - 20_000, "judged the rest time")
                 self.assertLessEqual(armed[-1]["board_us"] - ended, TAIL_REST_US + 20_000, "and no longer")
 
-    def latch_then_contact(self, cause, defines=()):
-        """TELEOP at HOME pressed on joint 2 while ``cause`` ends it: the stop key pressed with the contact, or the
-        contact beginning 50 ms before the silent stream times out (TELEOP_LOST). The rig."""
-        r = self.held(1, defines=defines)
-        if cause == "stop_key":
-            r.bus.set_external_load(2, CONTACT)
-            r.sb.io0_low = True
-            stream(r, HOME, 600_000)
-            r.sb.io0_low = False
-            r.cycles(5)
-        else:
-            r.setpoint(HOME)                                # the stream's last frame
-            r.run_us(spec.T_STREAM_US - 50_000)
-            r.bus.set_external_load(2, CONTACT)
-            r.run_us(1_000_000)                             # TELEOP_LOST 50 ms in, the rest of the count in the tail
-        return r
-
     def test_a_latch_that_ends_teleop_is_followed_by_collision(self):
         # The tail judges after TELEOP ended for any reason, a latch included: a contact that persists trips there and
         # COLLISION joins the first latch (safe: the trip's measured hold releases what the commanded hold keeps
@@ -1642,6 +1644,83 @@ class Teleop(CollisionCase):
                 self.assertEqual(r.latch, COLLISION, "and does not clear the latch")
                 self.assertEqual(r.do("CLEAR_LATCH", mask=COLLISION), "ok")
                 self.assertEqual(r.latch, 0)
+
+
+class ACollisionIsAStop(CollisionCase):
+    """The board counts its stops, and an order names those its asker knew of (B11, ``test_native_kernel_stops.py``). A trip is one:
+    whoever asked for power, for a motion or for the clear before it had not seen it. The number moves once for a trip, not
+    again for the second hold at +0.35 s nor for the setpoints that still come."""
+
+    def tripped(self, mode=1, scope=0):
+        """(rig, the number before the press) 0.7 s after it: tripped, held twice, the source still streaming."""
+        r = self.held(mode, scope)
+        knew = r.last_state()["stops"]
+        since = self.press(r, run_us=700_000)
+        trip = first_state_with(r, since, lambda st: st["latch_mask"] & COLLISION)
+        self.assertIsNotNone(trip)
+        self.assertEqual(trip["stops"], knew + 1, "the latch and its number stand in one STATE")
+        return r, knew
+
+    def test_a_trip_counts_once(self):
+        for mode, scope in ((1, 0), (2, SCOPE["setpoint"])):
+            with self.subTest(mode=mode):
+                r, knew = self.tripped(mode, scope)
+                self.assertEqual({st["stops"] for st in r.states() if st["latch_mask"] & COLLISION}, {knew + 1})
+                self.assertEqual(len(r.events("collision")), 1)
+
+    def test_an_order_from_before_it_does_nothing(self):
+        r, knew = self.tripped()
+        mark = r.mark()
+        for order, (name, fields) in ORDERS.items():
+            with self.subTest(order=order):
+                self.assertEqual(r.do(name, stops=knew, **fields), "stopped_since")
+        r.run_us(300_000)
+        self.assertEqual((r.writes(mark), r.latch, r.state), ([], COLLISION, "hold"), "no servo was written, no latch cleared")
+        # whoever has seen the trip is told of it, and gets on once he has cleared it
+        path = ORDERS["a path"][1]
+        self.assertEqual(r.do("TRAJ", **path), "collision_latched")
+        r.bus.set_external_load(2, 0.0)
+        self.assertEqual(r.do("CLEAR_LATCH", mask=COLLISION), "ok")
+        self.assertEqual(r.do("TRAJ", **path), "ok")
+
+    def test_a_trip_in_the_very_cycle_of_the_order(self):
+        """The order waits in the board's queue while the count reaches its last cycle: the stop judges first (§5.2)."""
+        for order, (name, fields) in ORDERS.items():
+            with self.subTest(order=order):
+                r = self.held(1)
+                knew, since, rest = r.view()["stops"], len(r.states()), r.states()[-1]["load"][1]
+                r.bus.set_external_load(2, CONTACT)
+                while sum(1 for st in r.states()[since:] if abs(st["load"][1] - rest) > 300) < DEBOUNCE - 1:
+                    r.setpoint(HOME)
+                    r.cycles(1)
+                self.assertEqual((r.latch, r.view()["stops"]), (0, knew), "not yet")
+                self.assertEqual(r.do(name, stops=knew, **fields), "stopped_since")
+                self.assertEqual(r.latch, COLLISION)
+
+    def test_the_clear_of_the_stop_before_it_leaves_it(self):
+        """TELEOP ends by the STOP key, and the arm still presses: the trip in the tail is a second stop, which the clear of the
+        first knows nothing of."""
+        r = self.latch_then_contact("stop_key")
+        first = first_state_with(r, 0, lambda st: st["latch_mask"])
+        self.assertEqual((first["latch_mask"], r.last_state()["stops"]), (LATCH["stop_key"], first["stops"] + 1))
+        self.assertEqual(r.do("CLEAR_LATCH", mask=LATCH["stop_key"] | COLLISION, stops=first["stops"]), "stopped_since")
+        self.assertEqual(r.latch, LATCH["stop_key"] | COLLISION)
+
+    def test_an_arm_it_cannot_judge_does_not_go_on(self):
+        """Without one servo's place there is no gravity model, and the stop judges no load of joints 2 to 4. The motion ends by
+        itself, once its goal has left the silent servo ``SILENT_GOAL_TICKS`` behind, and no servo is written another goal."""
+        r = self.held(2, SCOPE["setpoint"])
+        knew, q = r.last_state()["stops"], list(HOME)
+        r.bus.set_silent(4, True)
+        r.bus.set_external_load(2, CONTACT)
+        while r.state == "setpoint" and q[3] < HOME[3] + 3 * spec.SILENT_GOAL_TICKS:
+            q[3] += 5
+            stream(r, q, 10_000)
+        self.assertEqual((r.state, r.latch, r.last_state()["stops"]), ("hold", LATCH["bus_fault"], knew + 1))
+        self.assertLessEqual(q[3] - HOME[3], spec.SILENT_GOAL_TICKS + 10)
+        mark = r.mark()
+        r.run_us(1_000_000)
+        self.assertEqual((r.events("collision"), r.goal_writes(mark)), ([], []))
 
 
 class Names(unittest.TestCase):

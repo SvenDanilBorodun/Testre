@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "C6-01: after a restart of the board the card shows restart_hold's own sentence only when nothing was moving",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

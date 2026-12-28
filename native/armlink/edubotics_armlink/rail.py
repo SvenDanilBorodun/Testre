@@ -53,6 +53,9 @@ the board did apply it. A STATE cannot tell: its ``last_cmd_id`` counts every an
 included, and streaming on behind a refused APPEND would drive the straight line across the gap that one
 APPEND in flight exists to prevent.
 
+**The stops it knows of.** Every frame of a message names the board's ``stops`` its sender had read (``submit``'s
+``stops``): a message from before a STOP never runs after it, whatever had cleared its latch.
+
 **The STOP an aborted or superseded message owes** is dropped once a later motion command took the board over
 (``motion_taken_over`` of the message's epoch): a STOP, TORQUE_OFF or MODE HOLD at once — each stops the board
 itself — and a MODE or JUMP, the rail's own next message included, only once the board answered it ``ok``; while
@@ -135,10 +138,10 @@ def interpolate_trajectory(points: list[tuple[list[float], float]],
 
 def ipc_payload_size(joint_names, points) -> int:
     """The bytes of the I_REQUEST payload that carries this rail message (appendix protocol §3.8): ``req``,
-    ``op``, then ``flags``, ``purpose``, the names (u8 length + ASCII each) and every point as ``t_s`` f64,
+    ``op``, then ``stops``, ``flags``, ``purpose``, the count of the names, the names (u8 length + ASCII each) and every point as ``t_s`` f64,
     ``n_pos`` u8 and the positions as f64."""
     names = sum(1 + len(str(name).encode("utf-8")) for name in joint_names)
-    return 4 + 1 + 3 + names + 2 + sum(8 + 1 + 8 * len(positions) for _t, positions in points)
+    return 4 + 1 + 7 + names + 2 + sum(8 + 1 + 8 * len(positions) for _t, positions in points)
 
 
 def too_large(joint_names, points) -> bool:
@@ -286,10 +289,11 @@ class Rail:
         self.pump()
 
     # ── a new message ──────────────────────────────────────────────────────
-    def submit(self, joint_names, points, *, purpose: str = "program") -> bc.Pending:
+    def submit(self, joint_names, points, *, purpose: str = "program", stops: Optional[int] = None) -> bc.Pending:
         """A rail message: ``points`` = ``[(t_s, positions)]``, positions aligned to ``joint_names``. Returns
         the JUMP's ``Pending`` (done with its ACK), or one already done with the refusal; a refused message
-        sends nothing and leaves the running trajectory as it is."""
+        sends nothing and leaves the running trajectory as it is. ``stops``: what the sender knew of (None: the client's
+        newest)."""
         purpose_id = PURPOSES[purpose]
         if too_large(joint_names, points):
             return self._refused("traj_too_large")
@@ -299,6 +303,9 @@ class Rail:
         if verdict.code != "ok":
             return self._refused(verdict.code)
         frames = convert.traj_frames(plan(verdict.installed), purpose_id)
+        if stops is not None:
+            for frame in frames:
+                frame["stops"] = stops
         with self._send_lock:
             with self._lock:
                 self.stats["appends_dropped"] += len(self._frames)

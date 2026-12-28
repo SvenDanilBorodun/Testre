@@ -724,6 +724,7 @@ class Lift(B6Case):
         for grams, tripped in ((2.2 * b6.LIFT["grams"], True), (b6.LIFT["grams"], False)):
             _verdict, doc = self.lift(theta, grams=grams, cases=["3:1"], records_dir=folder)
             self.assertEqual(doc["summary"]["cases"]["3:1"]["tripped"], tripped)
+            self.assertEqual(len(self.trips), 1, "a record of its own when the program ends, not one that waits for the next program")
         one, = self.trips
         self.assertTrue(trips.false(one))
         self.assertEqual((one["parameters"]["run"], one["parameters"]["case"], one["parameters"]["grams"]), ("lift", "3:1", b6.LIFT["grams"]))

@@ -37,8 +37,8 @@ BOARDS = {
     "60 ms late one time in three": [("kernel.c", "static void watchdogs(bp_kernel_t *k)\n{\n", "static int g_stops;\nstatic void watchdogs(bp_kernel_t *k)\n{\n"),
                                      ("kernel.c", "    link = bp_watch_link_expired(&k->watch, k->board_us);\n",
                                       "    link = bp_watch_link_expired(&k->watch, k->board_us - (g_stops % 3 == 1 ? 60000 : 0));\n"),
-                                     ("kernel.c", "        k->latch = (uint16_t)(k->latch | L_LINK_LOST);\n",
-                                      "        k->latch = (uint16_t)(k->latch | L_LINK_LOST);\n        g_stops++;\n")],
+                                     ("kernel.c", "        latch(k, L_LINK_LOST);\n",
+                                      "        latch(k, L_LINK_LOST);\n        g_stops++;\n")],
     "takes a command late": [("kernel.c", WAITS, WAITS + "    static uint32_t since; if (!bp_spsc_waiting(&k->command_pos)) since = k->cycle;\n"
                               "    if (k->cycle - since < 10u && k->state == S_MOVING) return;\n")],
 }

@@ -6,7 +6,7 @@
  */
 
 import React, {
-  useEffect, useState, useCallback, useId, useMemo, useRef, Suspense, lazy,
+  useEffect, useLayoutEffect, useState, useCallback, useId, useMemo, useRef, Suspense, lazy,
 } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import toast, { useToasterStore } from 'react-hot-toast';
@@ -74,17 +74,22 @@ import SubmitButton from '../components/Workshop/code/SubmitButton';
 import { CODE_DE } from '../components/Workshop/code/codeMessagesDe';
 import { STARTER_FILES, isCodeLanguage, validateProject } from '../components/Workshop/code/codeProject';
 import { slimSavePayload } from '../utils/blocklyPayload';
+import { sameJson } from '../utils/sameJson';
 import {
   clearCounters,
   clearVariables,
+  leaveWork,
+  leftWorkSaved,
   openWorkflow,
   selectWorkflowRunning,
   setUnsavedBlocklyJson,
   setSelectedWorkflowId,
+  takeLeftWork,
   markWorkflowSaved,
   selectCalibrated,
   selectTowerScene,
   setDebuggerVisible,
+  setUnsavedOnPage,
 } from '../features/workshop/workshopSlice';
 import {
   closeDrawer,
@@ -227,6 +232,10 @@ function WorkshopPage({ isActive }) {
   const [calibPanelOpen, setCalibPanelOpen] = useState(false);
   const selectedWorkflowId = useSelector((s) => s.workshop.selectedWorkflowId);
   const unsavedBlocklyJson = useSelector((s) => s.workshop.unsavedBlocklyJson);
+  // What this student left here before another tab, and the student this page
+  // belongs to: the one it came up for (workshopSlice.js::studentEpoch).
+  const leftWork = useSelector((s) => s.workshop.leftWork);
+  const [studentEpoch] = useState(useSelector((s) => s.workshop.studentEpoch));
   const accessToken = useSelector((s) => s.auth?.session?.access_token);
   // Effects key on whether a token EXISTS, never on its value: Supabase
   // rotates the string on every TOKEN_REFRESHED (~hourly), and a hydrate keyed
@@ -295,7 +304,7 @@ function WorkshopPage({ isActive }) {
   // never injects) the Blockly canvas, and a Blockly workflow never mounts a
   // blank canvas it will remount a moment later. Seeded from the props, not
   // `false`: the first render happens BEFORE the hydrate effect can say so.
-  const [hydrating, setHydratingState] = useState(() => !!(selectedWorkflowId && accessToken));
+  const [hydrating, setHydratingState] = useState(() => !!(leftWork || (selectedWorkflowId && accessToken)));
   // Read by every save (review round 5, MD2): set in the same call as the
   // state, so a save a moment after the pick is refused, not raced.
   const documentLoadingRef = useRef(hydrating);
@@ -421,6 +430,22 @@ function WorkshopPage({ isActive }) {
   // pointermove of an object drag) compares it instead of re-serializing the
   // canvas. The save's completion recomputes everything once.
   const lastDocRef = useRef(null);
+  // The open Blockly document as it is now: the live canvas (only while it was
+  // mounted for this document), else its last reported edit (this page's, else
+  // the store's copy, cleared when a saved program opens), else what it opened
+  // with — never another document's leftover (review round 5).
+  const blocklyJsonNow = useCallback(() => {
+    const ws = workspaceDocTokenRef.current === docTokenRef.current ? workspaceRef.current : null;
+    let json = null;
+    if (ws) {
+      try {
+        json = Blockly.serialization.workspaces.save(ws);
+      } catch (_) {
+        json = null;
+      }
+    }
+    return json || editorJsonRef.current || unsavedJsonRef.current || initialJsonRef.current;
+  }, []);
   // The open document's content, serialized the way runSave sends it: a
   // Blockly document's slimmed JSON (the live canvas only while it was mounted
   // for this document), a code document's files and Ziele.
@@ -429,18 +454,9 @@ function WorkshopPage({ isActive }) {
       const entries = codeStoreRef.current ? codeStoreRef.current.getEntries() : [];
       return JSON.stringify({ files: codeFilesRef.current, ziele: serializeState(entries) });
     }
-    let json = null;
-    const ws = workspaceDocTokenRef.current === docTokenRef.current ? workspaceRef.current : null;
-    if (ws) {
-      try {
-        json = Blockly.serialization.workspaces.save(ws);
-      } catch (_) {
-        json = null;
-      }
-    }
-    if (!json) json = editorJsonRef.current || unsavedJsonRef.current || initialJsonRef.current;
+    const json = blocklyJsonNow();
     return JSON.stringify(json ? slimSavePayload(json) : null);
-  }, []);
+  }, [blocklyJsonNow]);
   const simSnapshot = useCallback(() => JSON.stringify(simSceneRef.current), []);
   const contentSnapshot = useCallback(() => ({ doc: docSnapshot(), sim: simSnapshot() }), [docSnapshot, simSnapshot]);
   // An edit was made: dirty unless both halves equal the baseline. The page
@@ -457,7 +473,12 @@ function WorkshopPage({ isActive }) {
     noteChange({ doc: lastDocRef.current, sim: simSnapshot() });
   }, [docSnapshot, noteChange, simSnapshot]);
   // Another document is now open: nothing of the last one's baseline counts.
-  const markOpened = useCallback((savedAt, dirty) => {
+  // `rowStamp` is its row's `updated_at` as the CLOUD last said it (never a
+  // PC's clock); `unchecked`: the document comes from this PC's disk, and its
+  // row may have moved on or be gone — the first save looks (runSave).
+  const rowRef = useRef({ stamp: null, unchecked: false });
+  const markOpened = useCallback((savedAt, dirty, { rowStamp = null, unchecked = false } = {}) => {
+    rowRef.current = { stamp: rowStamp, unchecked };
     baselineRef.current = null;
     lastDocRef.current = null;
     setSaveMark({ savedAt: Number.isFinite(savedAt) ? savedAt : null, dirty: !!dirty });
@@ -499,6 +520,9 @@ function WorkshopPage({ isActive }) {
     applyCodeFiles(null);
     setCodeDestinationStore(null);
   }, [applyCodeFiles, bumpDocToken, noteDocEdit]);
+  // A saved program's draft while its row is loaded (openDraft → the hydrate
+  // effect): what is shown when the cloud does not answer.
+  const draftRef = useRef(null);
   // „Neu ▾" has been used this mount: the student has CHOSEN what the editor
   // holds, so a crash-recovery draft arriving a moment later must not overrule
   // them (the read is async; the click is not).
@@ -556,6 +580,15 @@ function WorkshopPage({ isActive }) {
     toast.error(reason);
     return true;
   }, []);
+  // What every way that puts another program on the canvas asks at the click,
+  // before anything is cloned or restored in the cloud: no lock, and a program
+  // that is not saved is replaced only when the student says so. Ctrl+Z cannot
+  // bring one back: a load records no undo step for its Ziele.
+  // `rowId`: the program to be opened; the one that is open loses nothing.
+  const mayReplaceProgram = useCallback((rowId = null) => !refuseSwitch()
+    && (!saveMarkRef.current.dirty
+      || (!!rowId && rowId === openDocIdRef.current && !documentLoadingRef.current)
+      || window.confirm(DE.UNSAVED_REPLACE_CONFIRM)), [refuseSwitch]);
   // [label_de, type_name] pairs from GetObjectCatalog, threaded to SimScene's
   // object palette (the same source the Blockly dropdowns use).
   const [objectCatalog, setObjectCatalog] = useState([]);
@@ -908,8 +941,38 @@ function WorkshopPage({ isActive }) {
     return undefined;
   }, [isActive, subscriptions, subscriptions?.connected]);
 
-  // Hydrate the editor with: (a) selected cloud workflow, then
-  // (b) unsavedBlocklyJson from Redux, then (c) blank workspace.
+  // Another content for the open Blockly document — a draft, a restored
+  // version, an imported file: the canvas mounts anew with it, so its undo
+  // history begins with it too, and nothing of the last edit stands in for it.
+  const replaceBlocklyJson = useCallback((json) => {
+    bumpDocToken();
+    setEditorJson(null);
+    setInitialJsonForEditor(json);
+    setEditorKey((k) => k + 1);
+    setUnsavedJson(json);
+  }, [bumpDocToken, setEditorJson, setInitialJsonForEditor, setUnsavedJson]);
+
+  // Work that comes from the store (left before another tab) or from this PC's
+  // disk (a draft): exactly that, in its own row, as saved as it was.
+  const openLeftWork = useCallback((left) => {
+    documentChosenRef.current = true;             // no crash-recovery draft over it
+    setOpenDocId(left.workflowId);
+    if (isCodeLanguage(left.language)) {
+      setUnsavedJson(null);
+      openCodeDocument(left);
+      if (left.sendsZiele) codeZieleSendRef.current = true;
+      setEditorKey((k) => k + 1);
+    } else {
+      replaceBlocklyJson(left.blocklyJson);
+    }
+    setSimScene(left.simScene || EMPTY_SIM_SCENE);
+    markOpened(left.savedAt, left.unsaved, left);
+    setHydrating(false);
+  }, [setOpenDocId, setUnsavedJson, openCodeDocument, replaceBlocklyJson, markOpened, setHydrating]);
+
+  // Hydrate the editor with: (a) what the student left here without a save,
+  // then (b) selected cloud workflow, then (c) unsavedBlocklyJson from Redux,
+  // then (d) blank workspace.
   // Bumping editorKey forces BlocklyWorkspace to remount so initialJson
   // is re-applied — Blockly only consumes initialJson on mount.
   useEffect(() => {
@@ -922,6 +985,17 @@ function WorkshopPage({ isActive }) {
       skipHydrateForIdRef.current = null;
       return undefined;
     }
+    if (leftWork) {
+      // The save from before the tab change decides: what was left may be
+      // exactly what it wrote, or may just have got its row.
+      if (leftWork.saving) return undefined;
+      dispatch(takeLeftWork());
+      const moved = !!leftWork.workflowId && leftWork.workflowId !== selectedWorkflowId;
+      if (moved && !leftWork.saved) skipHydrateForIdRef.current = leftWork.workflowId;
+      if (moved) dispatch(setSelectedWorkflowId(leftWork.workflowId));
+      if (!leftWork.saved) openLeftWork(leftWork);
+      if (moved || !leftWork.saved) return undefined;
+    }
     // The live editor IS this document — the page just created it; a re-fetch
     // would remount the workspace and drop anything captured during the save
     // round-trip. Consumed once, so a later re-open hydrates normally.
@@ -929,6 +1003,9 @@ function WorkshopPage({ isActive }) {
       skipHydrateForIdRef.current = null;
       return undefined;
     }
+    // The draft of a saved program, whose row is loaded instead (openDraft).
+    const draft = draftRef.current && draftRef.current.workflowId === selectedWorkflowId ? draftRef.current : null;
+    draftRef.current = null;
     const token = accessTokenRef.current;
     if (selectedWorkflowId && token) {
       // Another document is on its way: an insertion still loading its
@@ -964,12 +1041,20 @@ function WorkshopPage({ isActive }) {
             blocklyJson: w?.blockly_json,
           });
           // The row as the cloud holds it: saved at its updated_at.
-          markOpened(Date.parse(w?.updated_at), false);
+          markOpened(Date.parse(w?.updated_at), false, { rowStamp: w?.updated_at });
           setEditorKey((k) => k + 1);
           setHydrating(false);
         })
         .catch((e) => {
           if (cancelled) return;
+          if (draft) {
+            // No answer: the draft is that program. Deleted meanwhile: it is
+            // all that is left of it.
+            const gone = e?.status === 404;
+            if (gone) toast(DE.DRAFT_ROW_GONE, { icon: toastIcon('save') });
+            openLeftWork(gone ? { ...draft, workflowId: null, savedAt: null, unsaved: true, unchecked: false } : draft);
+            return;
+          }
           toast.error(`Workflow konnte nicht geladen werden: ${e.message || e}`);
           // What the editor shows now is NOT that row: it holds no cloud row,
           // so a save creates one instead of overwriting the row that failed
@@ -996,8 +1081,9 @@ function WorkshopPage({ isActive }) {
     // to seed once per workflow-id change. The change-listener inside
     // BlocklyWorkspace keeps Redux in sync after that. The token is read
     // through its ref: only its PRESENCE is a dependency (see hasAccessToken).
+    // leftWork is there when the page comes up; only its save's end is awaited.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isActive, selectedWorkflowId, hasAccessToken]);
+  }, [isActive, selectedWorkflowId, hasAccessToken, !!leftWork?.saving]);
 
   // BlocklyWorkspace reports every change with its Blockly event. Only a
   // content change (not a selection, a scroll or an opened flyout) is an edit
@@ -1237,7 +1323,7 @@ function WorkshopPage({ isActive }) {
   // Nothing is created here: a student who changes their mind before saving
   // leaves no row behind.
   const handleNewProgram = useCallback((choice) => {
-    if (refuseSwitch()) return;
+    if (!mayReplaceProgram()) return;
     documentChosenRef.current = true;
     dispatch(setSelectedWorkflowId(null));
     // A new document shows no values of the last one — also from one
@@ -1255,7 +1341,7 @@ function WorkshopPage({ isActive }) {
       : { language: '' });
     markOpened(null, false);
     setEditorKey((k) => k + 1);
-  }, [dispatch, openCodeDocument, refuseSwitch, setOpenDocId, setEditorJson, setInitialJsonForEditor,
+  }, [dispatch, openCodeDocument, mayReplaceProgram, setOpenDocId, setEditorJson, setInitialJsonForEditor,
     setUnsavedJson, markOpened]);
 
   // Camera click → Ziel, without a prompt. CameraFeedOverlay asks for the
@@ -1385,54 +1471,85 @@ function WorkshopPage({ isActive }) {
     toast.success(formatDe(DE.SIM_ZIEL_CREATED, res.entry.name));
   }, [robotType]);
 
+  // „Importieren": the file's program (loadProgram.js has judged it) becomes
+  // the open document's content. It keeps its cloud row, and nothing is saved.
+  const handleImportProgram = useCallback((json) => {
+    if (!mayReplaceProgram()) return false;
+    replaceBlocklyJson(json);
+    markOpened(saveMarkRef.current.savedAt, true, { rowStamp: rowRef.current.stamp, unchecked: rowRef.current.unchecked });
+    return true;
+  }, [mayReplaceProgram, replaceBlocklyJson, markOpened]);
+
   // Autosave hook. Restores the most-recent local state if the parent
   // hasn't already loaded a server workflow. Scoped per user so two
   // students sharing a browser don't see each other's drafts.
-  const handleAutosaveRestore = useCallback(
-    (state) => {
-      if (selectedWorkflowId) return;  // server workflow takes precedence
-      if (initialJsonForEditor) return;
-      // The draft replaces the (empty) unsaved document — and it is not saved.
-      bumpDocToken();
-      setEditorJson(null);
-      setInitialJsonForEditor(state);
-      setEditorKey((k) => k + 1);
-      setUnsavedJson(state);
-      markOpened(null, true);
-    },
-    [selectedWorkflowId, initialJsonForEditor, bumpDocToken, setEditorJson, setInitialJsonForEditor,
-      setUnsavedJson, markOpened]
-  );
-  // The local crash recovery only; the toolbar shows the CLOUD save (saveMark).
-  useAutosave({
-    workspace,
-    enabled: isActive && (calibrated || simMode),
-    scopeKey: userId,
-    onRestore: handleAutosaveRestore,
-  });
-
+  // A draft is the program it was: a changed one opens in its row at once; of
+  // a saved one the row itself is loaded, as somebody else may have left it.
+  // One without a mark (written before 2.41.18) counts as not saved.
+  const openDraft = useCallback((draft) => {
+    if (selectedWorkflowId || documentChosenRef.current) return;  // server workflow takes precedence
+    documentChosenRef.current = true;
+    const { workflowId = null } = draft;
+    const work = { ...draft, workflowId, unsaved: draft.unsaved !== false, unchecked: !!workflowId };
+    if (workflowId && !work.unsaved && accessTokenRef.current) {
+      draftRef.current = work;
+      dispatch(openWorkflow(workflowId));
+      return;
+    }
+    if (workflowId) {
+      skipHydrateForIdRef.current = workflowId;
+      dispatch(openWorkflow(workflowId));
+    }
+    openLeftWork(work);
+  }, [dispatch, selectedWorkflowId, openLeftWork]);
+  const handleAutosaveRestore = useCallback((state, facts) => {
+    if (initialJsonRef.current) return;
+    openDraft({ ...facts, language: '', blocklyJson: state });
+  }, [openDraft]);
+  // What a draft remembers beside its content (`holder`: the canvas or the
+  // files it was taken from): its row, whether it was saved, or „Neu" would ask
+  // about changes nobody made each time the window was closed in between, and
+  // the simulator table. Null while the holder is not the open document's any
+  // more.
+  const aboutDraft = useCallback((holder) => {
+    const isOpen = holder === codeFilesRef.current
+      || (holder === workspaceRef.current && workspaceDocTokenRef.current === docTokenRef.current);
+    if (!isOpen) return null;
+    return {
+      unsaved: saveMarkRef.current.dirty,
+      savedAt: saveMarkRef.current.savedAt,
+      workflowId: openDocIdRef.current,
+      rowStamp: rowRef.current.stamp,
+      sendsZiele: codeZieleSendRef.current,
+      simScene: simSceneRef.current,
+    };
+  }, []);
+  // The table moves with the pointer; the draft follows when it rests.
+  const [restingScene, setRestingScene] = useState(simScene);
+  useEffect(() => {
+    const t = setTimeout(() => setRestingScene(simScene), 750);
+    return () => clearTimeout(t);
+  }, [simScene]);
+  const draftChanged = useMemo(() => ({ saveMark, restingScene }), [saveMark, restingScene]);
+  // „Abmelden" (StudentApp) asks about it. What another program on its way
+  // replaces was let go of.
+  const holdsUnsaved = saveMark.dirty && !hydrating;
+  useEffect(() => {
+    if (!holdsUnsaved) return undefined;
+    dispatch(setUnsavedOnPage(true));
+    return () => { dispatch(setUnsavedOnPage(false)); };
+  }, [dispatch, holdsUnsaved]);
   // The same crash recovery for a CODE document, which `useAutosave` cannot
   // give it: that hook is keyed on the Blockly workspace, and a code workflow
   // renders CodeWorkspace instead (see code/useCodeAutosave.js). Gated exactly
   // as the Blockly restore is — a selected cloud workflow takes precedence —
   // plus the two cases the Blockly one cannot meet: the student has already
   // chosen a document with „Neu ▾", or one is already open.
-  const handleCodeAutosaveRestore = useCallback(
-    (draft) => {
-      if (selectedWorkflowId) return;
-      if (documentChosenRef.current) return;
-      if (isCodeLanguage(codeLanguage)) return;
-      openCodeDocument({
-        language: draft.language,
-        files: draft.files,
-        blocklyJson: draft.destinations ? { [DESTINATIONS_SERIALIZER_NAME]: draft.destinations } : null,
-      });
-      markOpened(null, true);
-      setEditorKey((k) => k + 1);
-    },
-    [selectedWorkflowId, codeLanguage, openCodeDocument, markOpened]
-  );
-  useCodeAutosave({
+  const handleCodeAutosaveRestore = useCallback(({ destinations, ...draft }) => {
+    if (isCodeLanguage(codeLanguageRef.current)) return;
+    openDraft({ ...draft, blocklyJson: destinations ? { [DESTINATIONS_SERIALIZER_NAME]: destinations } : null });
+  }, [openDraft]);
+  const codeDraftRead = useCodeAutosave({
     language: codeLanguage,
     files: codeFiles,
     // The draft carries the document's Ziele beside its files (041).
@@ -1440,6 +1557,20 @@ function WorkshopPage({ isActive }) {
     enabled: isActive && (calibrated || simMode),
     scopeKey: userId,
     onRestore: handleCodeAutosaveRestore,
+    about: aboutDraft,
+    changed: draftChanged,
+  });
+
+  // The local crash recovery only; the toolbar shows the CLOUD save (saveMark).
+  // After the code draft was read: that one is on the disk only while a code
+  // document is the open one, so it is the newer of the two.
+  useAutosave({
+    workspace,
+    enabled: isActive && (calibrated || simMode) && codeDraftRead,
+    scopeKey: userId,
+    onRestore: handleAutosaveRestore,
+    about: aboutDraft,
+    changed: draftChanged,
   });
 
   // ONE save path. The Speichern button, Strg+S, and every caller that needs a
@@ -1458,6 +1589,48 @@ function WorkshopPage({ isActive }) {
   const saveStateRef = useRef({
     inflight: null, followUp: null, followUpToast: false, followUpErrorToast: false, followUpToken: null,
   });
+  // What the last save sent and of which document (its token), and what this
+  // page held when it was taken down (null while it is up).
+  const sentRef = useRef(null);
+  const heldAtTheEndRef = useRef(null);
+  // A save that began before „Neu" is the program's before, not this one's.
+  const sentIsOpenDocument = useCallback(() => !!sentRef.current && sentRef.current.token === docTokenRef.current, []);
+  // Another tab takes this page down. Unsaved work goes into the store with its
+  // row, and the page coming up opens it; so does a canvas that has no row to
+  // be loaded from, saved or not. Not while another program loads: the
+  // student has let go of this one. A layout effect: the canvas is taken down
+  // by an effect, so it is still there.
+  useLayoutEffect(() => () => {
+    const held = contentSnapshot();
+    heldAtTheEndRef.current = held;
+    const saving = !!saveStateRef.current.inflight && sentIsOpenDocument();
+    // Blockly reports an edit a frame late; a click on the tab can be faster.
+    const reported = editorJsonRef.current;
+    const dirty = saveMarkRef.current.dirty
+      || (!!reported && held.doc !== JSON.stringify(slimSavePayload(reported)));
+    const rowless = !openDocIdRef.current && !!unsavedJsonRef.current;
+    if (documentLoadingRef.current || !(dirty || saving || rowless)) return;
+    const language = codeLanguageRef.current;
+    const ziele = isCodeLanguage(language) && codeStoreRef.current ? codeStoreRef.current.getEntries() : [];
+    dispatch(leaveWork({
+      epoch: studentEpoch,
+      // A copy of its own: the store freezes what it is given.
+      work: JSON.parse(JSON.stringify({
+        workflowId: openDocIdRef.current,
+        savedAt: saveMarkRef.current.savedAt,
+        rowStamp: rowRef.current.stamp,
+        unchecked: rowRef.current.unchecked,
+        unsaved: dirty,
+        saving,
+        saved: false,
+        language,
+        files: codeFilesRef.current,
+        sendsZiele: codeZieleSendRef.current,
+        blocklyJson: isCodeLanguage(language) ? { [DESTINATIONS_SERIALIZER_NAME]: serializeState(ziele) } : blocklyJsonNow(),
+        simScene: simSceneRef.current,
+      })),
+    }));
+  }, [dispatch, studentEpoch, contentSnapshot, blocklyJsonNow, sentIsOpenDocument]);
 
   // Every failure returns its German reason as `error` (a caller that shows
   // the failure itself — the drawer's rename — passes toastOnError: false, so
@@ -1497,24 +1670,10 @@ function WorkshopPage({ isActive }) {
       const projectError = validateProject(saveFiles, saveLanguage);
       if (projectError) return fail(projectError, new Error(projectError));
     }
-    let json = null;
-    // The live canvas only while it still shows the open document.
-    const ws = workspaceDocTokenRef.current === docTokenRef.current ? workspaceRef.current : null;
     const codeEntries = savingCode && codeStoreRef.current ? codeStoreRef.current.getEntries() : [];
-    if (savingCode) {
-      json = codeEntries.length > 0 ? { [DESTINATIONS_SERIALIZER_NAME]: serializeState(codeEntries) } : {};
-    } else if (ws) {
-      try {
-        json = Blockly.serialization.workspaces.save(ws);
-      } catch (_) {
-        json = null;
-      }
-    }
-    // No live canvas (it is being mounted): the document's last reported edit
-    // (this page's, else the store's copy of it — cleared when a saved
-    // program opens), else what it opened with — never another document's
-    // leftover (review round 5).
-    if (!json) json = editorJsonRef.current || unsavedJsonRef.current || initialJsonRef.current;
+    let json;
+    if (savingCode) json = codeEntries.length > 0 ? { [DESTINATIONS_SERIALIZER_NAME]: serializeState(codeEntries) } : {};
+    else json = blocklyJsonNow();
     if (!json) return fail('Workflow ist leer.', new Error('Workflow ist leer.'));
     // The DOCUMENT — `blocks`, `variables`, the student's canvas notes
     // (`workspaceComments`) and the Ziele/Positionen (`edubotics-destinations`)
@@ -1532,6 +1691,9 @@ function WorkshopPage({ isActive }) {
     // fence in utils/__tests__/blocklyPayload.test.js reads them line by line,
     // and a one-line object literal reads as an unslimmed writer.
     const documentJson = slimSavePayload(json);
+    // Taken with it: nothing below reads the page again once it has waited.
+    const simScene = simSceneRef.current;
+    const sendsZiele = codeZieleSendRef.current;
     // What THIS save sends, serialized like docSnapshot/simSnapshot: once it
     // succeeds it is the save status's baseline (an edit made during the
     // round-trip then still reads „Nicht gespeichert").
@@ -1539,7 +1701,7 @@ function WorkshopPage({ isActive }) {
       doc: savingCode
         ? JSON.stringify({ files: saveFiles, ziele: serializeState(codeEntries) })
         : JSON.stringify(documentJson),
-      sim: JSON.stringify(simSceneRef.current),
+      sim: JSON.stringify(simScene),
     };
     // Only while that document is still the open one (the same check as
     // markWorkflowSaved).
@@ -1561,44 +1723,53 @@ function WorkshopPage({ isActive }) {
     // the open one when the answer comes back.
     const targetId = openDocIdRef.current;
     const targetToken = docTokenRef.current;
+    const isStillOpen = () => docTokenRef.current === targetToken && !heldAtTheEndRef.current;
+    sentRef.current = { ...sentBaseline, token: targetToken };
+    // The word for a row this work can no longer go into; it gets one of its own.
+    let word = null;
     try {
       if (targetId) {
-        if (savingCode) {
-          // The PATCH echoes the document's OWN language (the cloud answers
-          // 409 on any other value; it is immutable after create) and carries
-          // the Ziele beside the files — never a Blockly key (041) — but only
-          // when there is something to say about them (codeZieleSendRef).
-          await updateWorkflow(token, targetId, codeZieleSendRef.current
-            ? {
-              code_language: saveLanguage,
-              code_files: saveFiles,
-              blockly_json: documentJson,
-              sim_scene: simSceneRef.current,
-            }
-            : {
-              code_language: saveLanguage,
-              code_files: saveFiles,
-              sim_scene: simSceneRef.current,
+        const rowStamp = rowRef.current.unchecked ? rowRef.current.stamp : null;
+        try {
+          const row = rowStamp ? await getWorkflow(token, targetId) : null;
+          // Saved since: by somebody else, or by this very program, whose
+          // window was closed before the answer came. Then it holds the same.
+          if (row && row.updated_at !== rowStamp && !sameJson(
+            [row.code_files || {}, slimSavePayload(row.blockly_json), row.sim_scene || EMPTY_SIM_SCENE],
+            [savingCode ? saveFiles : {}, documentJson, simScene],
+          )) word = DE.SAVE_ROW_NEWER;
+          if (!word) {
+            // A code PATCH echoes the document's OWN language (the cloud answers
+            // 409 on any other value; it is immutable after create) and carries
+            // the Ziele beside the files — never a Blockly key (041) — but only
+            // when there is something to say about them (codeZieleSendRef).
+            const updated = await updateWorkflow(token, targetId, {
+              ...(savingCode ? { code_language: saveLanguage, code_files: saveFiles } : {}),
+              ...(!savingCode || sendsZiele ? {
+                blockly_json: documentJson,
+              } : {}),
+              sim_scene: simScene,
             });
-        } else {
-          await updateWorkflow(token, targetId, {
-            blockly_json: documentJson,
-            sim_scene: simSceneRef.current,
-          });
+            if (docTokenRef.current === targetToken) rowRef.current = { stamp: updated?.updated_at || null, unchecked: false };
+            if (isStillOpen()) {
+              dispatch(markWorkflowSaved());
+              settleSaveMark();
+            }
+            if (toastOnSuccess) toast.success('Gespeichert.');
+            return { ok: true, workflowId: targetId, created: false };
+          }
+        } catch (e) {
+          // Deleted meanwhile, or somebody else's (the cloud says 404 for both).
+          if (e?.status !== 404) throw e;
+          word = DE.SAVE_ROW_GONE;
         }
-        if (docTokenRef.current === targetToken) {
-          dispatch(markWorkflowSaved());
-          settleSaveMark();
-        }
-        if (toastOnSuccess) toast.success('Gespeichert.');
-        return { ok: true, workflowId: targetId, created: false };
       }
       const created = await createWorkflow(token, savingCode
         ? {
           name: CODE_DE.NEW_PROGRAM_NAME,
           description: '',
           blockly_json: documentJson,
-          sim_scene: simSceneRef.current,
+          sim_scene: simScene,
           code_language: saveLanguage,
           code_files: saveFiles,
         }
@@ -1606,7 +1777,7 @@ function WorkshopPage({ isActive }) {
           name: 'Neuer Workflow',
           description: '',
           blockly_json: documentJson,
-          sim_scene: simSceneRef.current,
+          sim_scene: simScene,
         });
       if (!created || !created.id) {
         return fail('Speichern fehlgeschlagen: keine Workflow-ID erhalten.',
@@ -1617,21 +1788,23 @@ function WorkshopPage({ isActive }) {
       // unsaved one": a workflow picked meanwhile keeps the editor, and so does
       // a „Neu" document opened meanwhile (both unsaved, and forcing the id
       // over it put THAT document under the new id at the next save).
-      if (docTokenRef.current === targetToken && openDocIdRef.current === null) {
+      if (docTokenRef.current === targetToken) rowRef.current = { stamp: created.updated_at || null, unchecked: false };
+      if (isStillOpen() && openDocIdRef.current === targetId) {
         skipHydrateForIdRef.current = created.id;
         setOpenDocId(created.id);
         dispatch(setSelectedWorkflowId(created.id));
         dispatch(markWorkflowSaved());
         settleSaveMark();
       }
-      if (toastOnSuccess) toast.success('Gespeichert.');
+      if (word) toast(word, { icon: toastIcon('save'), duration: 6000 });
+      else if (toastOnSuccess) toast.success('Gespeichert.');
       return { ok: true, workflowId: created.id, created: true };
     } catch (e) {
       return fail(`Speichern fehlgeschlagen: ${e.message || e}`, e);
     } finally {
       setSaving(false);
     }
-  }, [dispatch, setOpenDocId, contentSnapshot, setSaveMark]);
+  }, [dispatch, blocklyJsonNow, setOpenDocId, contentSnapshot, setSaveMark]);
 
   // A save never JOINS a save in flight — a join reported `ok` for a document
   // it never sent. A caller arriving mid-save gets ONE coalesced follow-up that
@@ -1643,6 +1816,18 @@ function WorkshopPage({ isActive }) {
       const p = runSave({ toastOnSuccess: toastFlag, toastOnError: errorToastFlag });
       st.inflight = p;
       p.finally(() => { if (st.inflight === p) st.inflight = null; });
+      p.then((result) => {
+        // The page went down meanwhile: what it left in the store is told.
+        const held = heldAtTheEndRef.current;
+        if (!held || !sentIsOpenDocument()) return;
+        dispatch(leftWorkSaved({
+          epoch: studentEpoch,
+          workflowId: result.ok ? result.workflowId : null,
+          savedAt: Date.now(),
+          rowStamp: rowRef.current.stamp,
+          same: result.ok && held.doc === sentRef.current.doc && held.sim === sentRef.current.sim,
+        }));
+      });
       return p;
     };
     if (!st.inflight) return start(toastOnSuccess, toastOnError);
@@ -1660,14 +1845,15 @@ function WorkshopPage({ isActive }) {
         st.followUpToken = null;
         // Another document was opened while the follow-up waited: the one it
         // would serialise now is not the one this save was asked for.
-        if (docTokenRef.current !== queuedFor) {
+        // A page that went down sends no more: it left what it held.
+        if (docTokenRef.current !== queuedFor || heldAtTheEndRef.current) {
           return { ok: false, error: new Error('Inzwischen wurde ein anderer Workflow geöffnet.') };
         }
         return start(toastFlag, errorToastFlag);
       });
     }
     return st.followUp;
-  }, [runSave]);
+  }, [dispatch, runSave, sentIsOpenDocument, studentEpoch]);
   const handleSave = useCallback(() => { saveWorkflowNow(); }, [saveWorkflowNow]);
 
   // A version the cloud restored, applied to the editor — ONLY when it still
@@ -1700,20 +1886,15 @@ function WorkshopPage({ isActive }) {
         blocklyJson: updated.blockly_json,
       });
       // The restore wrote the cloud row: that version is saved.
-      markOpened(Date.parse(updated.updated_at) || Date.now(), false);
+      markOpened(Date.parse(updated.updated_at) || Date.now(), false, { rowStamp: updated.updated_at });
       setEditorKey((k) => k + 1);
       return;
     }
     if (updated.blockly_json) {
-      bumpDocToken();
-      setEditorJson(null);
-      setInitialJsonForEditor(updated.blockly_json);
-      setEditorKey((k) => k + 1);
-      setUnsavedJson(updated.blockly_json);
-      markOpened(Date.parse(updated.updated_at) || Date.now(), false);
+      replaceBlocklyJson(updated.blockly_json);
+      markOpened(Date.parse(updated.updated_at) || Date.now(), false, { rowStamp: updated.updated_at });
     }
-  }, [restoreForId, restoreForToken, openCodeDocument, bumpDocToken, setEditorJson,
-    setInitialJsonForEditor, setUnsavedJson, markOpened]);
+  }, [restoreForId, restoreForToken, openCodeDocument, replaceBlocklyJson, markOpened]);
 
   // Why the history takes no restore right now, or null: a program runs or
   // starts, the opened program is still loading (it would restore the ROW
@@ -2240,11 +2421,16 @@ function WorkshopPage({ isActive }) {
                     view switch + „Öffnen". */}
                 <div className="st-toolbar px-3 sm:px-4 py-1.5 flex items-center gap-2 flex-wrap border-b border-[var(--line)] bg-white shrink-0">
                   {viewTabs}
-                  <OpenWorkflowPopover onPicked={handlePickWorkflow} lockedReason={switchLockReason} />
+                  <OpenWorkflowPopover
+                    onPicked={handlePickWorkflow}
+                    lockedReason={switchLockReason}
+                    mayReplace={mayReplaceProgram}
+                  />
                 </div>
                 <div className="flex-1 min-h-0 p-3 sm:p-4 overflow-auto">
                   <GalleryTab
                     lockedReason={switchLockReason}
+                    mayReplace={mayReplaceProgram}
                     onPicked={(wf) => {
                       handlePickWorkflow(wf);
                       setView('editor');
@@ -2264,6 +2450,8 @@ function WorkshopPage({ isActive }) {
                   saveStatus={hydrating ? LOADING_SAVE_STATUS : saveMark}
                   onSave={handleSave}
                   saving={saving}
+                  onImport={handleImportProgram}
+                  importLockedReason={switchLockReason}
                   leading={
                     <>
                       {viewTabs}
@@ -2272,7 +2460,11 @@ function WorkshopPage({ isActive }) {
                         disabled={!!switchLockReason}
                         disabledReason={switchLockReason}
                       />
-                      <OpenWorkflowPopover onPicked={handlePickWorkflow} lockedReason={switchLockReason} />
+                      <OpenWorkflowPopover
+                        onPicked={handlePickWorkflow}
+                        lockedReason={switchLockReason}
+                        mayReplace={mayReplaceProgram}
+                      />
                     </>
                   }
                   extra={
@@ -2281,6 +2473,7 @@ function WorkshopPage({ isActive }) {
                         workflowId={openDocId}
                         lockedReason={historyLockReason}
                         onRestoringChange={handleRestoringChange}
+                        mayReplace={mayReplaceProgram}
                         onRestore={handleVersionRestored}
                       />
                       {/* There is no camera to recalibrate in the simulator

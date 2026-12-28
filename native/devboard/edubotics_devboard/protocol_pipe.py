@@ -163,8 +163,10 @@ class FarEnd:
 
     def _somebody_there(self) -> bool:
         if not self._open and _winapi.WaitForSingleObject(self._asked.event, 0) == _winapi.WAIT_OBJECT_0:
-            self._asked.GetOverlappedResult(True)
-            self._open = True
+            if self._asked.GetOverlappedResult(True)[1] == _winapi.ERROR_OPERATION_ABORTED:
+                self._listen()              # nobody came: the thread that waited has ended, and Windows ended its waiting with it
+            else:
+                self._open = True
         return self._open
 
     def _nobody_any_more(self, error):
@@ -188,9 +190,10 @@ class FarEnd:
             self._nobody_any_more(error)
             return b""
 
-    def write(self, data: bytes) -> None:
+    def write(self, data: bytes) -> int:
+        """All of it is taken, or lost: the pipe has room for six seconds of a board."""
         if not self._somebody_there():
-            return
+            return len(data)
         try:
             asked, _error = _winapi.WriteFile(self._handle, data, True)
             if _winapi.WaitForSingleObject(asked.event, 1000) != _winapi.WAIT_OBJECT_0:
@@ -198,6 +201,7 @@ class FarEnd:
             asked.GetOverlappedResult(True)
         except OSError as error:
             self._nobody_any_more(error)
+        return len(data)
 
     def pull(self):
         handle, self._handle = self._handle, None

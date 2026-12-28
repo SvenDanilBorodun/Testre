@@ -17,8 +17,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "devboard"))
 from edubotics_devboard import children, long_run  # noqa: E402
 
 pytestmark = pytest.mark.stack
-# Asked by a line on its standard input for 20 MB of zeros in small pieces, 40 files and 5 threads, and then idle.
-HOLDS_MORE = """
+# What the child takes when it is asked. The number shows it, but never to the byte: a process takes first from what it had freed itself (of the
+# 20,480 KB Linux shows 17,864, Windows 20,408), small pieces cost more than their size (macOS shows 27,000), and the helper threads that
+# Windows' loader keeps in every process leave after 30 s without work. By itself an idle child moves by 480 KB at most and by no handle and
+# no thread (24 of them on macOS, 24 on Linux, 6 s each; not measured on Windows).
+TAKES = {"memory_kb": 20_480, "handles": 40, "threads": 20}
+HOLDS_MORE = f"""
 import multiprocessing.connection as connections, threading, time
 from edubotics_armlink import ipc
 orders, kept = ipc.connection_from_handle(int(sys.argv[1])), []
@@ -26,11 +30,11 @@ orders.send("ready")
 while True:
     what = orders.recv()
     if what == "memory":
-        kept += [bytearray(4096) for _ in range(5120)]
+        kept += [bytearray(4096) for _ in range({TAKES['memory_kb'] // 4})]
     elif what == "handles":
-        kept += [open(sys.executable, "rb") for _ in range(40)]
+        kept += [open(sys.executable, "rb") for _ in range({TAKES['handles']})]
     else:
-        for _ in range(5):
+        for _ in range({TAKES['threads']}):
             threading.Thread(target=time.sleep, args=(1e6,), daemon=True).start()
     orders.send("done")
 """
@@ -55,16 +59,18 @@ def child():
     child.kill()
 
 
-@pytest.mark.parametrize("what, by, at_most", [("memory_kb", 20_480, 32_000), ("handles", 40, 44), ("threads", 5, 5)])
-def test_what_a_process_takes_and_keeps_shows(child, what, by, at_most):
+@pytest.mark.parametrize("what", TAKES)
+def test_what_a_process_takes_and_keeps_shows(child, what):
     """On Windows a thread IS handles, two of them in Python (82 to 92 for five, run 51733661267). So a thread that is never given back
     shows twice in the long run there, which is no false alarm: it asks whether a number goes on growing, and one that stays does not."""
     now, hold = child
     before = now()
     after = hold(what.removesuffix("_kb"))
-    assert by <= after[what] - before[what] <= at_most, (before, after)
-    its_own = 2 * by if what == "threads" and sys.platform == "win32" else 0
-    others = {name for name in ("handles", "threads") if name != what and abs(after[name] - before[name] - its_own) > 2}
+    moved = {name: after[name] - before[name] for name in TAKES}
+    assert TAKES[what] / 2 < moved[what] < TAKES[what] * 1.5, (before, after)
+    if what == "threads" and sys.platform == "win32":
+        moved["handles"] -= 2 * TAKES["threads"]
+    others = {name for name in ("handles", "threads") if name != what and abs(moved[name]) > TAKES[name] / 4}
     assert not others, (before, after)
 
 

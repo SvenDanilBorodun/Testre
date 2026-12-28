@@ -143,7 +143,7 @@ class TheList(unittest.TestCase):
                 if e["file"] == ARM_SPEC:
                     actual = plain(getattr(arm_spec, e["constant"]))
                 else:
-                    self.assertRegex(e["file"], r"^native/(firmware/(core|hat_a)|bench|capture|armlink|protocol)/")
+                    self.assertRegex(e["file"], r"^native/(firmware/(core|hat_a)|bench|capture|armlink|protocol|engine)/")
                     with open(os.path.join(_REPO, e["file"]), encoding="utf-8") as fh:
                         actual = value_in(fh.read(), e["constant"])
                 self.assertIsNotNone(actual, "no such constant")

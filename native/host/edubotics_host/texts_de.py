@@ -7,7 +7,9 @@ What the page says of the same moment is said here word for word (``test_host_se
 
 from __future__ import annotations
 
-APP_DE = "EduBotics"
+# The app's name wherever a person sees one: its window, its icons, „Installierte Apps“, the installer. The one place: build.ps1 hands it on
+# to the launcher and the installer. The WSL product beside it on the same PC is „EduBotics“.
+APP_DE = "EduBotics V1"
 _ASK_THE_IT = "Bitte EduBotics neu installieren oder die IT ansprechen."
 _NOT_STARTED = "EduBotics konnte nicht gestartet werden"
 
@@ -55,7 +57,9 @@ PANELS_DE = {
     "closing": ("EduBotics wird beendet", "E" + _SAVES[1:] + _MINUTES + " Danach schließt sich dieses Fenster von selbst."),
     "closing soon": ("EduBotics wird beendet", ""),
     "webview2 missing": (_NOT_STARTED, "EduBotics braucht die „Microsoft Edge WebView2 Runtime“. Sie fehlt auf diesem PC oder ist "
-                         "gesperrt. Bitte die IT bitten, sie zu installieren."),
+                         "gesperrt. Bitte im Browser nach „WebView2 Runtime herunterladen“ suchen, auf der Seite von Microsoft den „Evergreen "
+                         "Bootstrapper“ herunterladen und öffnen und danach hier auf „Erneut versuchen“ klicken. Wer auf diesem PC nichts "
+                         "installieren darf, bittet die IT darum."),
     "webview2 too old": (_NOT_STARTED, "Die „Microsoft Edge WebView2 Runtime“ auf diesem PC ist zu alt. Bitte die IT bitten, sie zu "
                          "aktualisieren."),
     "webview2 silent": (_NOT_STARTED, "Die „Microsoft Edge WebView2 Runtime“ auf diesem PC antwortet nicht. Bitte noch einmal versuchen. "
@@ -69,6 +73,9 @@ BUTTONS_DE = {                               # machine.RETRY, NEW_PORT, STAY, RE
     "close": "Trotzdem schließen",
 }
 
+# The self-test says a panel's words where no panel and no button is: in the installer, in a text that is sent on.
+WITHOUT_BUTTONS_DE = ((" und danach hier auf „Erneut versuchen“ klicken", ""), ("Hilft „Erneut versuchen“ nicht, bitte", "Bitte"))
+
 # Boxes of Windows: there is no window to say it in.
 RUNS_HERE_DE = ("EduBotics läuft schon, antwortet aber gerade nicht. Bitte einen Moment warten und dann noch einmal auf das Symbol klicken. Hilft das "
                 "nicht, bitte den PC neu starten.")
@@ -80,3 +87,57 @@ LINK_BLOCKED_DE = "Der Link konnte nicht geöffnet werden: {}"
 
 # Windows shows it while a logoff waits for the app, beside its own „Trotzdem abmelden“.
 LOGOFF_DE = "EduBotics wird beendet und speichert vielleicht noch eine Aufnahme."
+
+# ``selftest.py``: a teacher reads it and sends it on, and the installer shows the last line.
+PARTS_DE = {
+    "engine": "Roboter, Aufnahme und Modelle", "capture": "Kameras", "station": "Start und Ende", "window": "Fenster",
+    "programs": "Python- und Java-Programme",
+}
+IN_ORDER_DE = "in Ordnung"
+WORKS_DE = "EduBotics {} funktioniert auf diesem PC."
+NOT_STARTED_DE = "EduBotics startet auf diesem PC nicht. " + _ASK_THE_IT
+APP_RUNS_DE = "nicht geprüft, weil EduBotics auf diesem PC gerade läuft"
+NO_DESKTOP_DE = "nicht geprüft, weil diese Prüfung ohne Bildschirm läuft"
+PROGRAMS_SILENT_DE = "Python- und Java-Programme antworten auf diesem PC nicht. Blöcke funktionieren weiter. Bitte die IT informieren."
+INSTALL_DAMAGED_DE = "Ein Teil von EduBotics fehlt oder ist beschädigt: {}. " + _ASK_THE_IT
+POLICY_BLOCK_DE = ("Windows hat EduBotics blockiert (Smart App Control oder eine Richtlinie der Schule). Bitte die IT bitten, EduBotics über das "
+                   "Installationspaket für alle Benutzer einzurichten.")
+SAC_BLOCKS_PILOT_DE = ("Auf diesem PC ist „Smart App Control“ nicht ausgeschaltet. Diese Testversion ist noch nicht signiert und läuft nur, wenn "
+                       "Smart App Control aus ist. Bitte die IT ansprechen.")
+
+# What the launcher says (``native/packaging/launcher/launcher.c``) and the installer (``installer/native_setup.iss``): ``handed_on.py`` gives both
+# their words at the build, so each has its one home here. The window is gone when the launcher speaks, and what the station still does nobody
+# tells it: it promises nothing of a recording and takes the robot for one that may move.
+VANISHED_DE = ("Das Fenster von EduBotics hat sich unerwartet geschlossen. Eine laufende Aufnahme wird noch gespeichert, wenn das noch geht. " + _MAY_MOVE
+               + " Soll EduBotics wieder geöffnet werden?")
+APP_GONE_DE = "EduBotics ist auf diesem PC nicht vollständig installiert. " + _ASK_THE_IT
+CHECK_BEGINS_DE = ("EduBotics prüft jetzt, ob es auf diesem PC funktioniert. Das dauert etwa eine Minute, und das Fenster von EduBotics öffnet sich "
+                   "dabei kurz. Danach erscheint das Ergebnis als Text, den man weitergeben kann. Bitte EduBotics vorher schließen.")
+INSTALLER_DE = {
+    "checking": "EduBotics wird geprüft. Dabei öffnet sich kurz das Fenster von EduBotics …",
+    "preparing": "Der gemeinsame Ordner des Roboters wird vorbereitet …",
+    "not installed": "wurde nicht installiert",
+    "old one stays": "Die bisherige Version bleibt auf diesem PC und startet weiter.",
+    "for all is there": (APP_DE + " ist auf diesem PC schon für alle Benutzer installiert. Eine zweite Installation nur für dieses Konto hätte eigene "
+                         "Einstellungen und eine eigene Kalibrierung. Bitte die vorhandene benutzen."),
+    "for one is there": ("Auf diesem PC haben einzelne Konten " + APP_DE + " schon nur für sich installiert. Dort startet weiter diese eigene Version, mit "
+                         "eigener Kalibrierung. Bitte sie dort unter „Installierte Apps“ entfernen. Jetzt trotzdem für alle installieren?"),
+    "runs": APP_DE + " läuft gerade auf diesem PC. Bitte es zuerst schließen, auch in anderen angemeldeten Konten.",
+    "in use": "Ein anderes Programm benutzt gerade eine Datei von " + APP_DE + ". Bitte kurz warten und dann noch einmal installieren.",
+    "as admin": ("Dieses Installationspaket installiert " + APP_DE + " nur für ein einziges Windows-Konto, und es läuft gerade mit "
+                 "Administratorrechten. Nur dieses Konto bekommt das Symbol:"),
+    "go on": "Trotzdem für dieses Konto installieren?",
+    "and more": "und weitere:",
+    "no person": ("Dieses Installationspaket ist für das Konto einer Person. Für den ganzen PC bitte das andere benutzen: "
+                  "EduBotics_Setup_Machine.exe."),
+    "these stay": ("Diese Ordner mit Aufnahmen, Modellen und Einstellungen bleiben auf diesem PC. Wer sie nicht mehr braucht, löscht sie bitte "
+                   "von Hand:"),
+    "no room": ("Auf diesem PC ist zu wenig Speicherplatz frei. Bitte Platz schaffen und dann " + APP_DE + " noch einmal installieren. Gebraucht werden "
+                "in MB:"),
+    "free room": "Frei sind:",
+    "delete data": ("Sollen auch die Aufnahmen, Modelle und Einstellungen dieses Windows-Kontos gelöscht werden? Sie lassen sich nicht wiederherstellen. "
+                    "„Nein“ lässt sie auf diesem PC."),
+    "not all deleted": "Es ließ sich nicht alles löschen. Ein anderes Programm benutzt noch etwas davon. Bitte diesen Ordner später von Hand löschen:",
+    "delete kit": ("Soll auch der gemeinsame Ordner des Roboters gelöscht werden? Die Kalibrierung aller Benutzerkonten dieses PCs wird gelöscht. „Nein“ "
+                   "lässt sie auf diesem PC."),
+}

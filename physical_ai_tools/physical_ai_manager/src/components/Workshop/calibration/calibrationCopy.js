@@ -66,7 +66,7 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
     + '(Abweichung {mm} mm). Bitte Turm und Objektiv prüfen und danach den Arm-Check starten.',
   mat_moved: 'Matte verschoben – automatisch nachgeführt.',
   camera_followed: 'Kamera leicht verschoben – automatisch nachgeführt.',
-  tag_dropped: 'Ein Marker der Matte liegt nicht flach und wurde nicht verwendet.',
+  tag_dropped: 'Mindestens ein Marker der Matte liegt nicht flach und wurde nicht verwendet.',
   zone_outside_window:
     'Ein Teil des Arbeitsbereichs liegt außerhalb des Bildausschnitts, den eine Aufnahme speichert. '
     + 'Würfel ganz am äußeren Rand sind in Aufnahmen nur teilweise zu sehen.',
@@ -76,6 +76,10 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
   too_few_poses:
     'Der Arm-Check konnte zu wenige Posen auswerten ({k} von {n}). Bitte für gleichmäßiges Licht '
     + 'sorgen, den Tisch frei räumen und den Arm-Check wiederholen.',
+  pictures_late:
+    'Von der Turm-Kamera kamen zu wenige Bilder: Nur {k} von {n} Posen ließen sich auswerten. '
+    + 'Wahrscheinlich hatte der Rechner zu viel zu tun. Bitte andere Programme schließen und den '
+    + 'Arm-Check wiederholen. Hilft das nicht, bitte das Kamerakabel prüfen.',
   lens:
     'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera mit der Tafel vermessen“ '
     + 'starten.',

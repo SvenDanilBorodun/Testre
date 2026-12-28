@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "C4-12b: which age of a picture is a promise and which only has to be from after the tile was opened, and that the height over the table is asked for",
+ "changes": [
+  ".claude/rules/native-phase4-lessons.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

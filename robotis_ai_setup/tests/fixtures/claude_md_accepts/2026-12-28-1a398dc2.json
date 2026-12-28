@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-28",
+ "reason": "C7-01: the installer's small job runs on pull requests that touch it (the check's point 12, the conductor's decision)",
+ "changes": [
+  ".claude/rules/native-packaging.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

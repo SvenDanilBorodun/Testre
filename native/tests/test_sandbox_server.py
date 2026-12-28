@@ -109,7 +109,7 @@ def test_a_fault_is_german_at_its_line(tier):
 def test_a_compile_error_is_german_at_its_line(tier):
     log, fault = tier.run("public class Main {\n  public static void main(String[] a) {\n    fehlt();\n  }\n}\n", "java")
     assert fault == tier.sentence("compile", file="Main.java", line=3)
-    assert "[TECHNIK] cannot find symbol — symbol: method fehlt()" in log
+    assert "[TECHNIK] Symbol nicht gefunden — Symbol: Methode fehlt()" in log
 
 
 def test_stopp_ends_a_program_that_wants_to_stay_within_the_deadline(tier, rig):

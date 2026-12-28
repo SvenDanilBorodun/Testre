@@ -37,12 +37,13 @@ from native_bench_hat import messages  # noqa: E402
 from native_bench_pair import SimPair, pair, resting  # noqa: E402
 from native_bench_play import Table, its_arm, seed  # noqa: E402
 from native_bench_said import unlisted  # noqa: E402
+from native_bench_watch import READS_S  # noqa: E402
 from test_native_bench_keyboard import ENERGISE, LEADERS_OWN, WAIT_S, pty  # noqa: E402
 
 import b9_register_dump as b9  # noqa: E402
 import flash_image  # noqa: E402
 import sitting  # noqa: E402
-from lib import bench_arm, bench_bus, hat_arm, keyboard, record, trial  # noqa: E402
+from lib import bench_arm, bench_bus, hat_arm, record, trial  # noqa: E402
 
 BENCH = sitting.BENCH
 RIG = ["--arm-serial", "V1-TEST"]
@@ -240,7 +241,7 @@ class EveryProgram(unittest.TestCase):
                     there((b"<<ASKED>>", asked), (stopped, 1))
                     if stopped in servos:
                         break
-                    look(lambda: False, keyboard.READ_S + 0.15)
+                    look(lambda: False, READS_S)
                     types()
                     asked += 1
                 there((stopped, 1))
@@ -263,7 +264,7 @@ class EveryProgram(unittest.TestCase):
                 if settled(servos):
                     return bytes(screen).decode(errors="replace"), bytes(servos).decode(errors="replace"), None, records
                 asked += 1                       # what he is still asked he answers
-                look(lambda: False, keyboard.READ_S + 0.15)
+                look(lambda: False, READS_S)
                 types()
             return self.over(child, look, screen, servos, records)
         except Refused:

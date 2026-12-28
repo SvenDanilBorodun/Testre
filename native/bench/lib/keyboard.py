@@ -68,11 +68,14 @@ class Keyboard:
 
     # ── the one reader ──────────────────────────────────────────────────────
     def listen(self):
-        """From now on every line is read as it is typed, and not only while a question is open."""
+        """From now on every line is read as it is typed, and not only while a question is open. It returns when the thread has the console: a question
+        asked before that would empty it beside the thread's read."""
         if not self._listens:
             self._forget()
             self._listens = True
             self._want()
+            while not (self._wanted or self._eof):
+                time.sleep(LOOK_EVERY_S)
 
     def _want(self):
         """The thread reads the next line."""

@@ -239,6 +239,13 @@ def build_kernel_lib(variant=1, tracker=False, defines=(), core=CORE):
                      *_core_sources(core), *GLUE_SOURCES], core)
 
 
+def copy_of(library):
+    """The same library once more: loaded from a path of its own it has ``static`` memory of its own."""
+    outdir = tempfile.mkdtemp(prefix="bpkernel_copy_")
+    atexit.register(shutil.rmtree, outdir, True)
+    return shutil.copy(library, outdir)
+
+
 def build_replay(variant=1, tracker=False, extra_flags=()):
     """The sanitised trace replay runner (``trace_replay.c``) for one variant (B08 acceptance 9)."""
     key = ("replay", int(variant), bool(tracker), tuple(extra_flags))

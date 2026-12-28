@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "C4-12b: a heartbeat that never comes back counts, a pupil's program moves the arm, a lesson counts when it was held, and how the drawn arm is read",
+ "changes": [
+  ".claude/rules/native-phase4-lessons.md: 2 line(s) removed or changed, 4 added or changed (see git diff)"
+ ]
+}

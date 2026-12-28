@@ -589,6 +589,23 @@ class Runner(SittingCase):
                 self.assertIn(tripped, sitting.b6.spec.COLLISION_FIT_RECORD)
                 self.assertEqual(self.left("half-hour"), [], "the quiet one is among those these numbers come from")
 
+    def test_a_quiet_half_hour_these_numbers_do_not_come_from(self):
+        """Run by hand after the evaluation: it speaks for the numbers it ran with, and for the next ones only once they are reckoned from it."""
+        for number in range(1, 6):
+            self.play(number)
+        with self.RIGHT_WEIGHTS():
+            self.evening()
+            with self.built("22", "N1"):
+                self.works(["b6_fit.py"])
+                about = sitting.b6.parameters(sitting.b6.parse_args(["soak", "--arm-serial", "V1-TEST"]))
+                self.write("B6", {"false_trips": 0, "touched_trips": 0, "kept_every": 2}, about, image=self.rig["versions"]["bench-50"])
+                self.assertEqual(self.left("half-hour"), [])
+            with self.built("33", "N2"):
+                self.assertEqual(self.left("half-hour"), ["B6"])
+            self.works(["b6_fit.py"])
+            with self.built("44", "N3"):
+                self.assertEqual(self.left("half-hour"), [])
+
     def test_he_closes_the_window_at_the_question(self):
         """The half hour leaves no record, and its trip is on the list all the same, that very evening: without his word it counts as nothing touching the arm."""
         for number in range(1, 6):

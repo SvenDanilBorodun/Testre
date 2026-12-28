@@ -8,7 +8,7 @@
 perfect arm check of exactly that kit would leave. ``KitTier`` is the robot tier as the station starts it, in a process of
 its own: the picture goes in where the capture process sends its own, the real detector finds the markers, and the page is
 on the real rosbridge. Nothing of the calibration is stood in for but the arm (``fake_link``, which needs no compiler) and
-the glass of the lens."""
+the glass of the lens. With ``arm_link`` the arm is another's: the end of a real arm link's pipe (``studio_lesson``)."""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ split = edubotics_sources.load(edubotics_sources.SCENE_SPLIT)
 PREAMBLE = "p" * 43
 ARM = "020000000001"             # the number of ``fake_link``'s board
 CAMERA = split.profile_id(95)    # how the tower's camera names itself
+WEIGHED = Path(__file__).resolve().parents[1] / "fixtures" / "weighed_kit.json"
 EVERY_S = 0.2
 LOOKS = 4                        # pictures that differ by the sensor's noise alone
 _HEADER = struct.Struct(">BIQ")
@@ -77,34 +78,60 @@ def the_dark() -> list:
     return [_taken(numpy.zeros((split.CAPTURE_H, split.CAPTURE_W)), 0)]
 
 
-def with_the_target(joints, seed: int = 0) -> tuple:
-    """The same with the calibration target on the gripper of an arm that stands so: nine tags, each on its white card."""
-    import autocal_sim
+def _lay(grey, tag: int, corners, out) -> None:
+    """A tag on its white card into the picture. ``corners``: its black square's, where the camera has them; ``out``: the same about its
+    middle, in the plane it lies in."""
     import cv2
     import numpy
     import test_autocal_detector_end_to_end as real
+
+    fine, side = 4, 40                                        # samples per pixel; of a module in the drawing that is laid on
+    x0, y0 = numpy.floor(corners.min(axis=0)).astype(int) - 12
+    x1, y1 = numpy.ceil(corners.max(axis=0)).astype(int) + 12
+    if min(x0, y0) < 0 or x1 >= split.CAPTURE_W or y1 >= split.CAPTURE_H:
+        return
+    modules = numpy.pad(numpy.where(real._modules(tag), real.INK_GREY, real.PAPER_GREY), 1, constant_values=real.PAPER_GREY)
+    drawing = numpy.kron(modules, numpy.ones((side, side))).astype(numpy.float32)
+    # Row 0 is on the side of +x, column 0 on that of +y, as on the mat (``test_autocal_detector_end_to_end._shade``).
+    at = numpy.stack([numpy.where(out[:, 1] > 0, side, 9 * side), numpy.where(out[:, 0] > 0, side, 9 * side)], axis=1)
+    place = cv2.getPerspectiveTransform((at - 0.5).astype(numpy.float32), ((corners - (x0, y0) + 0.5) * fine - 0.5).astype(numpy.float32))
+    size = (int(x1 - x0) * fine, int(y1 - y0) * fine)
+    card = cv2.warpPerspective(drawing, place, size, flags=cv2.INTER_AREA, borderValue=-1.0)
+    under = cv2.resize(grey[y0:y1, x0:x1], size, interpolation=cv2.INTER_NEAREST).astype(numpy.float32)
+    laid = cv2.resize(numpy.where(card < 0, under, card), None, fx=1 / fine, fy=1 / fine, interpolation=cv2.INTER_AREA)
+    grey[y0:y1, x0:x1] = cv2.GaussianBlur(laid, (0, 0), real.BLUR_PX)
+
+
+def with_the_target(joints, seed: int = 0, *, as_drawn: bool = False) -> tuple:
+    """The same with the calibration target on the gripper of an arm that stands so: nine tags, each on its white card. ``as_drawn``: the
+    arm has no error of its own, as the one whose claw takes the lessons' cubes (``studio_lesson.Mat``)."""
+    import dataclasses
+
+    import autocal_sim
+    import numpy
     from physical_ai_server.workflow.autocal import arm_check
 
     kit, table = _scene()
+    arm = dataclasses.replace(kit, dzero=0 * kit.dzero, tilts=0 * kit.tilts, geometry=None) if as_drawn else kit
     ids, local = arm_check.target_model("v1")
-    seen = kit.cam.project(autocal_sim.target_points(kit, numpy.asarray(joints[:5]) + kit.dzero)).reshape(-1, 4, 2)
-    grey, fine, side = table.copy(), 4, 40                    # samples per pixel; of a module in the drawing that is laid on
+    seen = kit.cam.project(autocal_sim.target_points(arm, numpy.asarray(joints[:5]) + arm.dzero)).reshape(-1, 4, 2)
+    grey = table.copy()
     for tag, corners, on_plate in zip(ids, seen, numpy.asarray(local).reshape(-1, 4, 3)):
-        x0, y0 = numpy.floor(corners.min(axis=0)).astype(int) - 12
-        x1, y1 = numpy.ceil(corners.max(axis=0)).astype(int) + 12
-        if min(x0, y0) < 0 or x1 >= split.CAPTURE_W or y1 >= split.CAPTURE_H:
-            continue
-        modules = numpy.pad(numpy.where(real._modules(tag), real.INK_GREY, real.PAPER_GREY), 1, constant_values=real.PAPER_GREY)
-        drawing = numpy.kron(modules, numpy.ones((side, side))).astype(numpy.float32)
-        # Row 0 is on the side of +x, column 0 on that of +y, as on the mat (``test_autocal_detector_end_to_end._shade``).
-        out = on_plate[:, :2] - on_plate[:, :2].mean(axis=0)
-        at = numpy.stack([numpy.where(out[:, 1] > 0, side, 9 * side), numpy.where(out[:, 0] > 0, side, 9 * side)], axis=1)
-        place = cv2.getPerspectiveTransform((at - 0.5).astype(numpy.float32), ((corners - (x0, y0) + 0.5) * fine - 0.5).astype(numpy.float32))
-        size = (int(x1 - x0) * fine, int(y1 - y0) * fine)
-        card = cv2.warpPerspective(drawing, place, size, flags=cv2.INTER_AREA, borderValue=-1.0)
-        under = cv2.resize(grey[y0:y1, x0:x1], size, interpolation=cv2.INTER_NEAREST).astype(numpy.float32)
-        laid = cv2.resize(numpy.where(card < 0, under, card), None, fx=1 / fine, fy=1 / fine, interpolation=cv2.INTER_AREA)
-        grey[y0:y1, x0:x1] = cv2.GaussianBlur(laid, (0, 0), real.BLUR_PX)
+        _lay(grey, tag, corners, on_plate[:, :2] - on_plate[:, :2].mean(axis=0))
+    return _taken(grey, seed)
+
+
+def with_cubes(cubes, height_m: float, seed: int = 0) -> tuple:
+    """The same with cubes on the mat, ``((tag, (x, y)), …)``, each with its tag on top."""
+    import numpy
+    from physical_ai_server.workflow import object_catalog, scene_fixture
+
+    kit, table = _scene()
+    half, grey = object_catalog.fixed_catalog("v1_studio").tag_size_m / 2, table.copy()
+    out = numpy.array([(half, half), (half, -half), (-half, -half), (-half, half)])
+    for tag, at in cubes:
+        top = numpy.column_stack([out + at, numpy.full(4, scene_fixture.MAT_THICKNESS_M + height_m)])
+        _lay(grey, tag, kit.cam.project(top), out)
     return _taken(grey, seed)
 
 
@@ -123,6 +150,11 @@ def an_arm_check(at: str = "2026-12-24T10:00:00Z", board=ARM) -> dict:
     """What the arm check of this kit leaves, once its target is off the gripper."""
     record = {**json.loads(_measured()), "created_utc": at, "camera_profile_id": CAMERA}
     return record if board is None else {**record, "board": board}
+
+
+def a_weighed_arm_check() -> dict:
+    """The same of a kit whose arm has weight (``studio_lesson.HANGS``), as the product measured it: ``weigh_the_kit.py``."""
+    return {**json.loads(WEIGHED.read_text("utf-8")), "camera_profile_id": CAMERA, "board": ARM}
 
 
 class Camera:
@@ -159,17 +191,20 @@ class Camera:
 
 class KitTier(RealTier):
     """``with KitTier(environment) as tier``: ready, its page connected, its camera sending. ``camera(port)`` sends the pictures
-    to the ingest there, until its ``close``."""
+    to the ingest there, until its ``close``. ``arm_link``: the client's end of an arm link's pipe, or ``fake_link``'s arm that lies in
+    ``pose`` on the board ``board``, inside the tier's process."""
 
     HEARS = (*RealTier.HEARS, ("/edubotics/calibration_state", "std_msgs/msg/String"),
              (split.STATE_TOPIC, "std_msgs/msg/String"), ("/workflow/status", "physical_ai_interfaces/msg/WorkflowStatus"))
 
-    def __init__(self, environment: dict, *, camera=Camera, board: str = ARM, pose=(0.0, 0.64, 0.64, 0.0, 0.0, 0.9)) -> None:
+    def __init__(self, environment: dict, *, camera=Camera, board: str = ARM, pose=(0.0, 0.64, 0.64, 0.0, 0.0, 0.9),
+                 arm_link=None) -> None:
         self._asks = multiprocessing.connection.Listener(("127.0.0.1", 0))
-        ours, theirs = multiprocessing.Pipe()
-        self._ours, self._camera, self.camera, self._asked = ours, camera, None, None
+        self._ours, theirs = multiprocessing.Pipe() if arm_link is None else (None, arm_link)
+        self._camera, self.camera, self._asked = camera, None, None
         super().__init__(theirs, environment, preamble=PREAMBLE, before=_BEFORE.format(
-            tools=str(Path(__file__).resolve().parent), pose=tuple(pose), board=board, address=self._asks.address))
+            tools=str(Path(__file__).resolve().parent), pose=tuple(pose) if arm_link is None else None, board=board,
+            address=self._asks.address))
 
     def __enter__(self) -> "KitTier":
         super().__enter__()
@@ -212,17 +247,18 @@ class KitTier(RealTier):
 
 # ── in the tier's own process ────────────────────────────────────────────────────────────────────────────────
 
-def begins(pose: tuple, board: str, address: tuple) -> None:
-    """The arm link has its stand-in, what runs is noted, and whoever asks gets an answer."""
-    import fake_link
-    from edubotics_proc.board_finding import Finding
-    from edubotics_robot.arm_bridge import link_adapter
+def begins(pose, board: str, address: tuple) -> None:
+    """The arm link has its stand-in, unless there is no ``pose``; what runs is noted, and whoever asks gets an answer."""
+    if pose is not None:
+        import fake_link
+        from edubotics_proc.board_finding import Finding
+        from edubotics_robot.arm_bridge import link_adapter
 
-    def an_arm(_connection):
-        arm = fake_link.FakeLink(pose)
-        arm.found = Finding(board=board)
-        return arm
-    link_adapter.LinkAdapter.from_handle = an_arm
+        def an_arm(_connection):
+            arm = fake_link.FakeLink(pose)
+            arm.found = Finding(board=board)
+            return arm
+        link_adapter.LinkAdapter.from_handle = an_arm
     note_what_runs()
     threading.Thread(target=_answers, args=(address,), daemon=True, name="asked").start()
 
@@ -310,6 +346,33 @@ def _nodes() -> dict:
 
 def node(name: str):
     return _nodes()[name]
+
+
+_said: list = []                             # every movement the node sent, ``[names, [[seconds, positions]]]``
+_asked: list = []                            # every request to the arm link, ``[what, …]``
+
+
+def listens() -> None:
+    """From here on: what the node publishes for the arm, and what the arm link is asked."""
+    from edubotics_robot.arm_bridge import link_adapter, rail
+
+    server = node("physical_ai_server")
+    server._workflow_traj_publisher = publisher = server.create_publisher(rail.JointTrajectory, rail.TOPIC, 10)
+    publishes = publisher.publish
+
+    def says(message) -> None:
+        _said.append([list(message.joint_names), [[at.time_from_start.sec + at.time_from_start.nanosec * 1e-9, list(at.positions)]
+                                                  for at in message.points]])
+        publishes(message)
+    publisher.publish = says
+
+    def heard(name: str, asks):
+        def asked(link, *given):
+            _asked.append([name, *([list(part) if isinstance(part, (list, tuple, set, frozenset)) else part for part in given if not callable(part)])])
+            return asks(link, *given)
+        return asked
+    for name in ("trajectory", "stop_on_path", "mode", "setpoint", "energise", "torque_off", "clear_latch"):
+        setattr(link_adapter.LinkAdapter, name, heard(name, getattr(link_adapter.LinkAdapter, name)))
 
 
 def bus() -> dict:

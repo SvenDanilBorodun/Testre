@@ -178,7 +178,7 @@ def test_composite_grasp_gets_the_same_direction_correct_reason():
     p = robot_profiles.resolve(_V1)
     axis = p.build_ik().base_axis_x
     ctx = _sim_ctx([{'type': 'wuerfel', 'x': axis + 0.004, 'y': 0.0, 'yaw': 0.0}])
-    with pytest.raises(GraspSkip) as excinfo:
+    with pb.no_grasp_wait(), pytest.raises(GraspSkip) as excinfo:
         pb.grasp_object(ctx, {'object_type': 'wuerfel'})
     assert 'WEITER WEG' in str(excinfo.value), str(excinfo.value)
 

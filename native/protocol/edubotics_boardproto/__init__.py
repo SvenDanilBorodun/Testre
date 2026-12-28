@@ -18,6 +18,7 @@ from . import codes, frame
 from ._generated import (
     BP_PROTOCOL_VERSION,
     IPC_VERSION,
+    MESSAGE_BY_NAME,
     SCHEMA_HASH,
     EncodeError,
     MessageError,
@@ -27,9 +28,13 @@ from ._generated import (
 from .frame import Packet
 
 __all__ = [
-    "BP_PROTOCOL_VERSION", "IPC_VERSION", "SCHEMA_HASH", "EncodeError", "MessageError", "Packet",
+    "BP_PROTOCOL_VERSION", "IPC_VERSION", "NAMES_STOPS", "SCHEMA_HASH", "EncodeError", "MessageError", "Packet",
     "codes", "decode", "encode", "frame", "pack", "unpack",
 ]
+
+# The commands that name the stops their asker knew of (``bp_schema.stops``): they give power or motion, or clear a latch.
+NAMES_STOPS = frozenset(name for name, message in MESSAGE_BY_NAME.items()
+                        if message["dir"] == "H2B" and any(field["name"] == "stops" for field in message["fields"]))
 
 
 def pack(name: str, fields: dict | None = None, seq: int = 0) -> Packet:

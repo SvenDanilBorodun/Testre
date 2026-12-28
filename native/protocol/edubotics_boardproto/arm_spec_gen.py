@@ -76,6 +76,7 @@ LINK_TIMEOUT_MS_RANGE = (200, 1000)
 TELEOP_TIMEOUT_MS_RANGE = (200, 1000)
 T_IDLE_TORQUE_OFF_US = 300000000
 T_IDLE_RETRY_US = 1000000
+SILENT_GOAL_TICKS = 100
 STOP_KEY_DEBOUNCE_CYCLES = 3
 PROBE_RETRY_US = 1000000
 SETPOINT_REFUSED_EVENT_US = 1000000
@@ -132,7 +133,7 @@ GRAVITY_FIXED_ROT = (((-3.673205103346574e-06, 0.9999999999932537, -0.0), (-0.99
 
 # The hash of every constant above (owner decision D6): the board sends its own in ARM_SPEC after
 # every HELLO_ACK of an arm-link session; the arm link refuses a board whose value differs.
-ARM_SPEC_HASH = bytes.fromhex("e1557e782173c91c")
+ARM_SPEC_HASH = bytes.fromhex("369fc43a55c60a71")
 
 
 def arm_spec_matches(arm_spec_hash) -> bool:

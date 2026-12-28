@@ -18,6 +18,7 @@ Two contracts:
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import pytest
 
@@ -156,8 +157,8 @@ def test_open_gripper_after_a_close_now_reads_MISS_on_the_sim_and_the_rig(monkey
 
 def test_sim_arm_capture_takes_the_nearest_cube_of_two():
     ik = IKSolver()
-    # 0.26 is ~60 mm from the close point, 0.22 is ~20 mm — nearest listed LAST.
-    world = _resolved_world([_cube(0.26, 0.0), _cube(0.22, 0.0)])
+    # 17 mm and 10 mm to either side of the close point — nearest listed LAST.
+    world = _resolved_world([_cube(0.217, 0.0), _cube(0.19, 0.0)])
     arm = _omx_arm(world.objects(), world=world)
     arm.publish([(_pose(ik, (0.20, 0.0, WUERFEL_GRASP_Z), GRIPPER_CLOSED_RAD), 1.0)])
     assert world.held_key() == 1
@@ -178,15 +179,19 @@ def test_sim_arm_never_captures_when_the_jaws_close_too_far_away():
     ik = IKSolver()
     world = _resolved_world([_cube(0.28, 0.0)])
     arm = _omx_arm(world.objects(), world=world)
-    # ~80 mm short of the cube — beyond the 60 mm capture radius.
+    # ~80 mm short of the cube — beyond the 20 mm capture radius.
     arm.publish([(_pose(ik, (0.20, 0.0, WUERFEL_GRASP_Z), GRIPPER_CLOSED_RAD), 1.0)])
     assert world.is_held() is False
     assert arm.get_joints()[5] == pytest.approx(GRIPPER_CLOSED_RAD)
 
 
 def test_capture_radius_is_the_documented_constant():
-    # Pinned so a silent retune is a test failure, not a behaviour change nobody sees.
-    assert _GRASP_CAPTURE_RADIUS_M == 0.06
+    # Pinned so a silent retune is a test failure, not a behaviour change nobody sees;
+    # the 3D view catches at the same distance.
+    assert _GRASP_CAPTURE_RADIUS_M == 0.02
+    scene = (Path(__file__).resolve().parents[2]
+             / 'physical_ai_manager/src/components/Workshop/SimScene.jsx').read_text(encoding='utf-8')
+    assert 'const CAPTURE_RADIUS_M = 0.02;' in scene
 
 
 # ── run reset (the cached-SimArm leak) ───────────────────────────────────────

@@ -1108,6 +1108,37 @@ class SoftBoardTransports(unittest.TestCase):
                 names += [unpack(p)[0] for p in decoder.feed(conn.recv(4096))]
         self.assertIn("HELLO_ACK", names)
 
+    def test_two_boards_of_one_process_read_their_own_servos(self):
+        """The core keeps the servos' answers in ``static`` memory, as the one bus task of a chip may. Two boards on two threads shared it:
+        18 of 6258 readings were the other arm's, and a way home set out from where the other arm lay."""
+        import threading  # noqa: PLC0415
+        places = {name: [2048 + away] * 6 for name, away in (("one", -300), ("other", 300))}
+        boards = {name: S.SoftBoard(fs.v1_arm(present=ticks)) for name, ticks in places.items()}
+        wrong, both = [], threading.Barrier(2)
+
+        def runs(name):
+            boards[name].advance(200_000)
+            both.wait(10)
+            for _ in range(3000):
+                boards[name].advance(10_000)
+                stands = boards[name].view()["goal"]                 # a limp arm's goal is its reading
+                if any(abs(a - b) > 20 for a, b in zip(stands, places[name])):
+                    wrong.append((name, stands))
+        threads = [threading.Thread(target=runs, args=(name,)) for name in boards]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(120)
+        self.assertEqual(wrong[:3], [])
+        self.assertIsNot(boards["one"].lib, boards["other"].lib)
+        held, copies = boards["one"].lib, sum(map(len, S._LIBS.values()))
+        boards["one"].close()
+        self.assertIsNone(held.whose(), "a closed board gives its copy back")
+        third = S.SoftBoard(fs.v1_arm())                     # it takes this one or that of an earlier test's board, collected just now
+        self.assertEqual(sum(map(len, S._LIBS.values())), copies, "no more copies than boards at a time")
+        for board in (third, boards["other"]):
+            board.close()
+
 
 if __name__ == "__main__":
     unittest.main()

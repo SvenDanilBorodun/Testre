@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-28",
+ "reason": "merge of main 9111f2bf3 into the collision stop's branch: a trip is one of the board's counted stops (B11's number), and what a silent servo means for it",
+ "changes": [
+  ".claude/rules/native-collision-stop.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

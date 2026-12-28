@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import ast
+import fnmatch
 import json
 from pathlib import Path
 import re
@@ -235,9 +236,31 @@ def test_today_a_tag_builds_nothing():
 
 # ── the workflow ─────────────────────────────────────────────────────────────────────────────────────────────
 
+def test_a_change_of_the_installer_is_tried_on_windows_before_it_is_merged():
+    """The script has no other run. The filter of the pull request names every file the job of the small app uses, and that job alone runs."""
+    paths = re.findall(r'"(.*?)"', re.search(r"(?m)^  pull_request:\n    branches: \[main\]\n(?:    #.*\n)*    paths:\n((?:      - .*\n)+)", WORKFLOW)[1])
+    job = WORKFLOW[WORKFLOW.index("\n  installer:\n"):WORKFLOW.index("\n  app:\n")]
+    of_the_job = {path.replace("\\", "/") for path in re.findall(r"native[\\/][\w.\\/-]+\.(?:py|ps1|lock)", job)}
+    tests = [path for path in of_the_job if "/tests/test_" in path]
+    tools = {f"native/tests/tools/{name}.py" for path in (*tests, "native/tests/tools/wizard.py")
+             for name in re.findall(r"(?m)^import (\w+)", (REPO / path).read_text("utf-8")) if (REPO / "native" / "tests" / "tools" / f"{name}.py").is_file()}
+    scripts = {name for name in re.findall(r'script\("([\w.]+)"', (REPO / "native/tests/tools/small_app.py").read_text("utf-8"))}
+    scripts |= set(re.findall(r"\$Packaging '([\w.]+)'", (PACKAGING / "installers.ps1").read_text("utf-8-sig"))) - {"launcher"}
+    of_the_script = {f"native/{'engine' if name.startswith('edubotics_proc') else 'sandbox'}/{name.replace('.', '/')}.py"
+                     for name in re.findall(r"RunNew\('(\w+\.\w+) ", OURS)}
+    used = {".github/workflows/native-build.yml", "native/packaging/installer/native_setup.iss", "native/packaging/launcher/launcher.c", *of_the_job, *tools,
+            *(f"native/packaging/{name}" for name in scripts), *of_the_script}
+    assert len(tests) == 2 and len(tools) == 4 and len(scripts) == 5 and len(of_the_script) == 2, (tests, tools, scripts, of_the_script)
+    assert all((REPO / path).is_file() for path in used)
+    assert {path for path in used if not any(fnmatch.fnmatch(path, each) for each in paths)} == set(), "a change of it would go unseen"
+    assert {each for each in paths if not any(fnmatch.fnmatch(path, each) for path in used)} == set(), "nothing of the job needs it"
+    ends = re.search(r"\n  app:\n(.*?)    steps:", WORKFLOW, re.S)[1]
+    assert "    if: github.event_name != 'pull_request'\n" in ends and "github.event_name" not in job, "the real app takes the better part of an hour"
+
+
 def test_the_build_on_github_reads_and_publishes_nothing_by_itself():
     code = "\n".join(line for line in WORKFLOW.splitlines() if not line.lstrip().startswith("#"))
-    assert "secrets." not in code and "vars." not in code and "environment:" not in code and "pull_request" not in code
+    assert "secrets." not in code and "vars." not in code and "environment:" not in code and "pull_request_target" not in code
     assert re.findall(r"(?m)^ *(?:contents|packages|id-token|actions): .*$", code) == ["  contents: read"]
     assert re.search(r"(?m)^        default: false$", code) and "if: ${{ inputs.installers }}" in code
     for name in release_gate.OF_THE_PAGE:

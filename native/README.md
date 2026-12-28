@@ -125,7 +125,7 @@ methods, out of the same archive, and `--api --check` compares.
 
 `build.ps1 -Output <dir>` makes the app out of HEAD, `<dir>\app-<version>\`, and `EduBotics_Setup_User.exe` and
 `EduBotics_Setup_Machine.exe` out of it. It runs on Windows with Visual Studio, Node and Inno Setup; `.github/workflows/native-build.yml`
-runs it, by hand or on a push to `spike/c7-**`, and then installs, tests, updates and removes the app as a standard user. What is
+runs it, by hand or on a push to `spike/c7-**` (on a pull request that touches the installer only its small half), and then installs, tests, updates and removes the app as a standard user. What is
 in the app is one list, `edubotics_sources.py::SHIPPED`. The invariants are `.claude/rules/native-packaging.md`.
 
 | Script | What |

@@ -9,8 +9,9 @@
 # It publishes nothing: contents: read, no secret, no variable, no environment. The page of a build made here speaks to an
 # address that does not exist, so what comes out of it is a trial and no app for a school.
 #
-# When it runs: by hand, and on a push to a spike/c7-** branch. Never on a pull request: it takes the better part of an hour.
-# What a pull request can break in the list of what is staged, the ordinary tests see (native/tests/test_stage_app.py).
+# When it runs: by hand, and on a push to a spike/c7-** branch. On a pull request that touches the installer, the launcher or what tries them,
+# the installers on a small app alone (ten minutes): nothing else runs that script on Windows. The real app never runs there, for it takes the
+# better part of an hour; what a pull request can break in the list of what is staged, the ordinary tests see (native/tests/test_stage_app.py).
 
 name: native-build
 
@@ -25,6 +26,28 @@ on:
         default: false
   push:
     branches: ["spike/c7-**"]
+  pull_request:
+    branches: [main]
+    # Held to what the job uses by native/tests/test_packaging_shape.py.
+    paths:
+      - ".github/workflows/native-build.yml"
+      - "native/packaging/installer/**"
+      - "native/packaging/launcher/**"
+      - "native/packaging/installers.ps1"
+      - "native/packaging/sign.ps1"
+      - "native/packaging/visual_studio.ps1"
+      - "native/packaging/handed_on.py"
+      - "native/packaging/innosetup.pin"
+      - "native/packaging/requirements-test.win.lock"
+      - "native/engine/edubotics_proc/kit_calib.py"
+      - "native/sandbox/edubotics_sandbox/win_acl.py"
+      - "native/ci/run_as_pupil.ps1"
+      - "native/tests/test_installer.py"
+      - "native/tests/test_installer_machine.py"
+      - "native/tests/tools/boxes.py"
+      - "native/tests/tools/family.py"
+      - "native/tests/tools/small_app.py"
+      - "native/tests/tools/wizard.py"
 
 permissions:
   contents: read
@@ -139,6 +162,7 @@ jobs:
 
   app:
     name: The app, built, installed and tried
+    if: github.event_name != 'pull_request'
     needs: compile
     runs-on: windows-2025
     timeout-minutes: 120

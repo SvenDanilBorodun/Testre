@@ -89,7 +89,7 @@ _Spec C, C7-01: the native app as one folder and two installers; what goes into 
 
 ## Building, signing, releasing
 
-- `native-build.yml` never runs on a pull request, has no secret and publishes nothing. Its page speaks to an address that does not exist. **An artifact of this public repository is a publication**: the installers are kept only on demand, and not before the owner has decided on the licences.
+- `native-build.yml` has no secret and publishes nothing. On a pull request that touches the installer, the launcher or what tries them it runs the small app's job alone, about ten minutes; its filter is held to what that job uses. The real app is tried by hand or on `spike/c7-**`. Its page speaks to an address that does not exist. **An artifact of this public repository is a publication**: the installers are kept only on demand, and not before the owner has decided on the licences.
 - `release_gate.py` holds back a build of a tag: a value that waits for the bench, no firmware, a page without a cloud, another version. It is asked before anything is built.
 - Whether a file is the board's firmware is for `fwcheck` alone to say; `fetch_firmware.py` hashes and verifies nothing itself, and `firmware_allowlist.py` is made by it.
 - `sign.ps1` leaves a valid signature of a publisher alone and fails when one program is left without any. An unsigned build says so of itself (`app-<version>\build.json`), and then installer and host refuse a PC whose Smart App Control is on or evaluating (`smart_app_control.py`); what cannot be read decides nothing.

@@ -724,7 +724,9 @@ class TakeIntegrity:
             self._max_gap[key] = (gap, a, b)
         if gap >= self.gap_threshold_s / 2.0:
             lst = self._intervals.setdefault(key, [])
-            if len(lst) < 64:
+            if lst and lst[-1][0] == a:                  # the same hole, one frame later
+                lst[-1] = (a, max(b, lst[-1][1]))
+            else:
                 lst.append((a, b))
 
     def _note_last(self, key: str, t: float) -> None:

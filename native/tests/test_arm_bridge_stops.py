@@ -116,7 +116,7 @@ def test_a_stop_between_the_look_at_the_rail_and_the_request(quick, what):  # no
         new = rail._new
         rail._new = lambda *given, **how: (new(*given, **how), stops_and_heals())[0]
         since = quick.bridge.home.set_out()
-        assert quick.bridge.home.glide(since) == (None, "")
+        assert quick.bridge.home.glide(since, lambda reading: "") == (None, "")
         rail._new = new
     else:
         from std_srvs.srv import SetBool

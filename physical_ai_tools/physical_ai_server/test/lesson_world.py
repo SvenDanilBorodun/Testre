@@ -121,7 +121,7 @@ class _Runner:
             threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
 
     def _serve(self, conn):
-        with conn:
+        with contextlib.closing(conn):
             frame = read_frame(conn, CONTROL_MAX_FRAME_BYTES, timeout_s=10.0)
             if (frame or {}).get('ev') != 'start':
                 write_frame(conn, {'ev': 'killed'}, CONTROL_MAX_FRAME_BYTES, timeout_s=5.0)

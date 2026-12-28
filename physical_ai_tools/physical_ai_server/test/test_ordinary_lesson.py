@@ -135,7 +135,7 @@ def test_with_the_command_a_cube_the_arm_hides_is_taken(lesson, name, how):
 def test_the_choice_on_the_canvas_is_the_command_of_the_text_programs():
     """The page writes the same two names (blocks/homeChoice.js); any other value is the Grundstellung."""
     from physical_ai_server.workflow.handlers import STATEMENT_HANDLERS, statement_command
-    page = (L._REPO / 'physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/homeChoice.js').read_text()
+    page = (L._REPO / 'physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/homeChoice.js').read_text(encoding='utf-8')
     assert "HOME_CHOICE_FIELD = 'WOHIN'" in page and "CLEAR_VIEW_CHOICE = 'CLEAR_VIEW'" in page
     assert statement_command(CLEAR) == 'edubotics_clear_view'
     assert STATEMENT_HANDLERS['edubotics_clear_view'] is motion.clear_view

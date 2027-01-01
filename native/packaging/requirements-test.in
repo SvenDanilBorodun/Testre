@@ -9,7 +9,7 @@
 # so a package both need (packaging, PyYAML, colorama) is pinned in both at the engine's version.
 # pytest, pytest-xdist and execnet at python-tests' versions (.github/workflows/ci.yml).
 pytest==9.2.0
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
 execnet==2.1.2
 # The suites' YAML reads; its version is the engine lock's (datasets and accelerate need it too).
 PyYAML
